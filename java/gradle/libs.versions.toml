@@ -15,6 +15,9 @@ micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-p
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 kafka-streams = { module = "org.apache.kafka:kafka-streams" }
 kafka-streams-test-utils = { module = "org.apache.kafka:kafka-streams-test-utils" }
+testcontainers-kafka = { module = "org.testcontainers:testcontainers-kafka" }
+testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+awaitility = { module = "org.awaitility:awaitility" }
 jackson-dataformat-yaml = { module = "tools.jackson.dataformat:jackson-dataformat-yaml" }
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }

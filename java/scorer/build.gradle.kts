@@ -19,6 +19,9 @@ dependencies {
   testImplementation(libs.spring.boot.starter.test)
   testImplementation(libs.json.schema.validator)
   testImplementation(libs.kafka.streams.test.utils)
+  testImplementation(libs.testcontainers.kafka)
+  testImplementation(libs.testcontainers.junit.jupiter)
+  testImplementation(libs.awaitility)
   testRuntimeOnly(libs.junit.platform.launcher)
 
   annotationProcessor(libs.errorprone.core)
@@ -53,6 +56,12 @@ tasks.bootJar { archiveFileName = "scorer.jar" }
 
 tasks.test {
   useJUnitPlatform()
+  // Colima (the dev laptop) needs these for Testcontainers; Docker Desktop and CI don't.
+  val colimaSocket = file("${System.getProperty("user.home")}/.colima/default/docker.sock")
+  if (colimaSocket.exists() && System.getenv("DOCKER_HOST") == null) {
+    environment("DOCKER_HOST", "unix://$colimaSocket")
+    environment("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+  }
   jvmArgs("-Xshare:off") // Mockito's agent appends to the boot classpath; avoids the CDS warning
   finalizedBy(tasks.jacocoTestReport)
 }

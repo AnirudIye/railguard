@@ -2,6 +2,7 @@ package com.railguard.scorer.config;
 
 import java.time.Duration;
 import java.util.Properties;
+import org.apache.kafka.streams.CloseOptions;
 import org.apache.kafka.streams.KafkaStreams;
 import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.Topology;
@@ -37,9 +38,12 @@ public final class ScorerStreams implements SmartLifecycle {
     running = true;
   }
 
+  /** Leaves the consumer group on a graceful stop, so a replacement takes over at once. */
   @Override
   public void stop() {
-    streams.close(Duration.ofSeconds(30));
+    streams.close(
+        CloseOptions.groupMembershipOperation(CloseOptions.GroupMembershipOperation.LEAVE_GROUP)
+            .withTimeout(Duration.ofSeconds(30)));
     running = false;
   }
 
