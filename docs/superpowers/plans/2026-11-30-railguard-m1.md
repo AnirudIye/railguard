@@ -71,7 +71,7 @@ Checks 6 and 7 run before the XSD because otherwise the XSD's own UETR pattern w
 - `SttlmInf/ClrSys/Cd` is `RTR`, and `PmtTpInf/LclInstrm/Prtry` is `RGSIM`, a fictional service code.
 - `ChrgBr` is `SLEV`, and the UETR is always present.
 
-**Q1 (needs Anirud).** Should a zero amount go to the DLQ (`PARSE_ERROR`, detail "zero amount")? That's the recommendation. Until he answers, `amounts.jsonl` holds that row with `"pending": true`, and both languages skip it.
+**Q1 (answered by Anirud on 30 Nov 2026).** A zero amount goes to the DLQ as `PARSE_ERROR` with the detail "zero amount". `amounts.jsonl` holds `{"text": "0.00", "error_code": "PARSE_ERROR"}`, and `payment_event.v1` requires `amount_cents >= 1`.
 
 ## Review Focus
 
@@ -209,7 +209,7 @@ Expected: an error, because `rg_common.pacs008` doesn't exist yet.
 - `"1.234"` (PARSE_ERROR)
 - `"-1.00"` (XSD_INVALID)
 - `"99999999999999999"`, the 18-digit overflow (PARSE_ERROR)
-- `"0.00"`, marked pending (Q1)
+- `"0.00"` (PARSE_ERROR, Q1)
 
 The invalid samples are:
 
