@@ -1,0 +1,8 @@
+{
+  "received_at_wall": 1798963000456,
+  "error_code": "MISSING_UETR",
+  "error_detail": "PmtId/UETR is missing",
+  "raw": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Document>...</Document>",
+  "kafka_partition": 0,
+  "kafka_offset": 0
+}

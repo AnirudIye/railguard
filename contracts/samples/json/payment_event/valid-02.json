@@ -1,0 +1,17 @@
+{
+  "uetr": "3c6b1d2e-9f4a-4b7c-8d1e-2f3a4b5c6d7e",
+  "msg_id": "RGSIM-20270104-000002",
+  "end_to_end_id": "E2E-000002",
+  "instr_id": "INSTR-000002",
+  "tx_id": "TX-000002",
+  "created_at": "2027-01-04T23:59:59.999Z",
+  "amount_cents": 1,
+  "currency": "CAD",
+  "debtor_account": "CA-901-000000000001",
+  "debtor_agent": "901",
+  "debtor_name": "SIM PERSON 1",
+  "creditor_account": "CA-915-000000000002",
+  "creditor_agent": "915",
+  "creditor_name": "SIM PERSON 2",
+  "remittance_text": null
+}

@@ -1,0 +1,21 @@
+{
+  "uetr": "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f",
+  "event_time": "2027-01-04T08:15:02.120Z",
+  "decision": "HOLD",
+  "score": null,
+  "model_name": null,
+  "model_version": null,
+  "rules_fired": [
+    "R000"
+  ],
+  "reasons": [
+    "AMOUNT_HIGH"
+  ],
+  "features": [],
+  "feature_spec_version": null,
+  "debtor_account": "CA-905-000000012345",
+  "creditor_account": "CA-911-000000067890",
+  "amount_cents": 1250000,
+  "decided_at_wall": 1798963000123,
+  "mode": "RULES_ONLY"
+}

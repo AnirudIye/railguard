@@ -1,0 +1,17 @@
+{
+  "uetr": "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f",
+  "msg_id": "RGSIM-20270104-000001",
+  "end_to_end_id": "E2E-000001",
+  "instr_id": "INSTR-000001",
+  "tx_id": "TX-000001",
+  "created_at": "2027-01-04T08:15:02.120Z",
+  "amount_cents": 0,
+  "currency": "CAD",
+  "debtor_account": "CA-905-000000012345",
+  "debtor_agent": "905",
+  "debtor_name": "SIM PERSON 12345",
+  "creditor_account": "CA-911-000000067890",
+  "creditor_agent": "911",
+  "creditor_name": "SIM MERCHANT 67890",
+  "remittance_text": "INVOICE 4471"
+}

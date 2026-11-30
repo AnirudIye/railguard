@@ -1,0 +1,9 @@
+# Rule set v1 (spec 9.6). Evaluated on the same inputs in Python (baselines) and Java (live).
+# M1 holds only the walking-skeleton rule R000; R001-R005 arrive in M4 and M6, and R000 is
+# retired in M4.
+version: v1
+rules:
+  - id: R000
+    outcome: HOLD
+    code: AMOUNT_HIGH
+    amount_cents_gte: 1000000

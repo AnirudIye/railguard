@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://railguard.local/contracts/dlq_record.v1.schema.json",
+  "title": "dlq_record.v1",
+  "description": "A rejected inbound message (spec 6.2). Synthetic data only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "received_at_wall", "error_code", "error_detail", "raw", "kafka_partition", "kafka_offset"
+  ],
+  "properties": {
+    "received_at_wall": { "type": "integer", "minimum": 0 },
+    "error_code": {
+      "enum": [
+        "XSD_INVALID", "PARSE_ERROR", "UNSUPPORTED_CURRENCY", "MISSING_UETR", "BAD_UETR_FORMAT"
+      ]
+    },
+    "error_detail": { "type": "string", "maxLength": 500 },
+    "raw": { "type": "string", "maxLength": 65536 },
+    "kafka_partition": { "type": "integer", "minimum": 0 },
+    "kafka_offset": { "type": "integer", "minimum": 0 }
+  }
+}
