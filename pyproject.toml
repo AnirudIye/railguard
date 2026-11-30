@@ -1,0 +1,36 @@
+# uv workspace root (virtual). Versions are pinned and recorded in docs/adr/001-monorepo.md.
+[tool.uv.workspace]
+members = ["py/*"]
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.170.27",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "skl2onnx.*", "onnxruntime.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["py"]
+addopts = ["--import-mode=importlib"]
+# Same skl2onnx bool-in-int-attribute issue as the protobuf pin in py/rg_train/pyproject.toml.
+filterwarnings = [
+    "ignore:Field onnx.AttributeProto.ints. Expected an int, got a boolean:DeprecationWarning",
+]
