@@ -1,0 +1,19 @@
+{
+  "uid": "railguard-runtime",
+  "title": "Railguard runtime",
+  "tags": ["railguard"],
+  "schemaVersion": 41,
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "",
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "**Synthetic data.** Portfolio project. Not a real bank system."
+      }
+    }
+  ]
+}

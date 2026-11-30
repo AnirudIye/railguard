@@ -101,6 +101,26 @@ Looked up on 30 Nov 2026. Libraries come from each artifact's `maven-metadata.xm
 
 **Images.** The scorer runs on `eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d`, a multi-arch index that includes linux/arm64. `gradle:9.9-jdk21` was used once to generate the wrapper. registry-api runs on `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (multi-arch, includes linux/arm64), with uv 0.13.10 installed from PyPI.
 
+### Compose images
+
+Looked up on Docker Hub on 30 Nov 2026. Each image is pinned by its multi-arch index digest, and every one includes linux/arm64 (checked with `docker buildx imagetools inspect`).
+
+| Service | Image |
+| --- | --- |
+| kafka, kafka-init | `apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f` |
+| postgres | `postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9` |
+| objectstore, objectstore-init | `chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d` |
+| prometheus | `prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06` |
+| grafana | `grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d` |
+| scorer | `eclipse-temurin:21-jre` (see the Java section) |
+| registry-api | `python:3.12-slim` (see the Java section's image note) |
+
+**Object store: SeaweedFS, not MinIO.** MinIO stopped publishing community-edition Docker images and binaries in October 2025; the repository is source-only, and the Docker Hub API no longer returns `minio/minio`. Spec §5.1 allows SeaweedFS or Garage. SeaweedFS (Apache-2.0) runs as one container (`weed server -s3`). It also turns `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` into an S3 admin identity: anonymous requests get `AccessDenied` and a wrong key gets `SignatureDoesNotMatch`, both checked on 30 Nov 2026. All code reaches the store through boto3, so the choice can be swapped later.
+
+**Kafka timestamp limit.** In a throwaway `apache/kafka:4.4.0` broker with default config, `kafka-configs.sh --describe --all` showed `log.message.timestamp.after.max.ms=3600000`. That confirms plan gap G5: records with 2027 event times would be rejected. Compose sets the value to `9223372036854775807`, and `scripts/demo-m0.sh` checks it.
+
+**Kafka client and broker.** The broker runs 4.4.0, the same as the kafka-clients version Spring Boot 4.2.0 manages.
+
 ## Pre-build verification checklist (spec §5.1)
 
 | Check | Result |
@@ -108,4 +128,5 @@ Looked up on 30 Nov 2026. Libraries come from each artifact's `maven-metadata.xm
 | skl2onnx converts `HistGradientBoostingClassifier` at the pinned scikit-learn version | Pass, after the protobuf pin above. `py/rg_train/tests/test_onnx_conversion.py` checks that ONNX and `predict_proba` differ by at most 1e-5 on 5,000 rows, 25 features, at opset 22. The model doesn't use `categorical_features` |
 | Spring Boot GA line that supports Java 21, and its Kafka client | Pass. Spring Boot 4.2.0 runs on Java 17 and later, and manages kafka-clients 4.4.0, the newest release on Maven Central. The broker image is picked to match in Task 5 |
 | onnxruntime (CPU) has a build for this laptop | Pass. `onnxruntime-1.32.0.jar` contains `ai/onnxruntime/native/osx-aarch64/` and `linux-aarch64/` (plus `linux-x64` and `win-x64`) |
+| Object store image and licence | MinIO fails: no community images since October 2025. Using SeaweedFS 4.56 (Apache-2.0) instead |
 | Laptop specs | Recorded in `PROGRESS.md` and confirmed by Anirud |
