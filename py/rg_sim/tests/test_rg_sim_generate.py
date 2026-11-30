@@ -10,8 +10,8 @@ import jsonschema
 import polars as pl
 import pytest
 
-from rg_common.contracts import load_schema
-from rg_sim.config import SimConfig
+from rg_common.contracts import CONTRACTS_DIR, load_schema
+from rg_sim.config import SimConfig, load_config
 from rg_sim.generate import PAYMENT_EVENT_COLUMNS, generate
 
 SMALL = {
@@ -84,3 +84,12 @@ def test_manifest_lists_sha256_of_every_output(run: tuple[Path, dict[str, Any]])
     assert set(manifest["files"]) == {"accounts.parquet", "payments.parquet"}
     assert manifest["run_id"] == "small"
     assert manifest["counts"]["payments"] == _payments(out).height
+
+
+def test_dev_world_has_a_few_large_one_off_payments(tmp_path: Path) -> None:
+    """Spec 7.3 'occasional one-off payments': some reach R000's $10,000, but well under 1%."""
+    config = load_config(CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml")
+    generate(config, tmp_path / "dev")
+    payments = pl.read_parquet(tmp_path / "dev" / "payments.parquet")
+    large = payments.filter(pl.col("amount_cents") >= 1_000_000).height
+    assert 1 <= large < payments.height // 100

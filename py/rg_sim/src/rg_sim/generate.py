@@ -44,6 +44,7 @@ DIURNAL = np.array(
 )
 REMITTANCE = ["DINNER", "RENT SHARE", "GIFT", "TICKETS", "GROCERIES", None]
 MAX_PAYEES = 8
+ONE_OFF_SHARE = 0.003  # share of payments that are large one-offs, median $3,000
 MS_PER_HOUR = 3_600_000
 
 
@@ -79,6 +80,10 @@ def generate(config: SimConfig, out_dir: Path) -> dict[str, Any]:
         payee = payees[payer, rng.integers(0, payee_count[payer])]
         amount = np.maximum(
             100, np.rint(np.exp(rng.normal(amount_mu[payer], amount_sigma[payer])))
+        ).astype(np.int64)
+        one_off = rng.random(m) < ONE_OFF_SHARE  # occasional large payments (spec 7.3)
+        amount[one_off] = np.maximum(
+            100, np.rint(np.exp(rng.normal(np.log(300_000), 1.0, size=int(one_off.sum()))))
         ).astype(np.int64)
         day_start = config.start + timedelta(days=day)
         # Weight each UTC hour by the diurnal curve at its local hour, so DST is handled and
