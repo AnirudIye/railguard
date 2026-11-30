@@ -1,0 +1,11 @@
+# M1 walking-skeleton world: ordinary retail payments only, no fraud (spec 14 M1).
+# M2 grows this file to the full spec 7.2 config (30 days, business accounts, fraud, drift).
+seed: 20270104
+start: "2027-01-04T00:00:00Z"
+days: 2
+accounts:
+  retail: 9000
+  institutions: [901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912, 913, 914, 915]
+behaviour:
+  timezone_for_diurnal: "America/Toronto"
+  retail_payments_per_day_mean: 1.4
