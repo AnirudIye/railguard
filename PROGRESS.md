@@ -75,6 +75,9 @@ ok   Grafana dashboard 'Railguard runtime' is provisioned
 M0 demo passed.
 ```
 
+- Final-review fixes (after the clean-clone run), both verified:
+  - `make up` after `make down` failed. SeaweedFS's S3 `/healthz` answered before its master had a raft leader, the bucket list errored, and the create then hit "already exists" with exit 1, so registry-api never started. Fix: the objectstore healthcheck also waits for `IsLeader:true`, and the init counts "already exists" as success. Three down/up cycles with kept volumes each passed the demo ("already exists"); a run on wiped volumes passed with "created bucket".
+  - Kafka CLI tools in the broker container inherited `KAFKA_HEAP_OPTS=-Xms1g -Xmx1g`: `-XX:+PrintCommandLineFlags` showed `MaxHeapSize=1073741824` for the healthcheck JVM, inside a 1.5 GB limit. The healthcheck and the demo's Kafka calls now set `-Xmx128m`, and `demo-m0.sh` checks it.
 - Stubs in place: the scorer stub (removed in M1) and the registry-api stub (removed in M6).
 - Open: see "Open" above (host-JDK re-run, ADR-002 retention note, Colima mounts).
 - Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download (file name, URL, size).
