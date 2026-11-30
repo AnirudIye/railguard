@@ -123,6 +123,19 @@ Looked up on Docker Hub on 30 Nov 2026. Each image is pinned by its multi-arch i
 
 **Kafka client and broker.** The broker runs 4.4.0, the same as the kafka-clients version Spring Boot 4.2.0 manages.
 
+### CI (GitHub Actions)
+
+Each action is pinned by the commit SHA of its latest release on 30 Nov 2026 (from `gh api repos/<repo>/releases/latest`).
+
+| Action or image | Release | Pin |
+| --- | --- | --- |
+| `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| `astral-sh/setup-uv` | v10.4.0, installing uv 0.13.10 | `1db35dd8eee11c5894872e0b383ae6c406cf738d` |
+| `actions/setup-java` | v6.3.0, Temurin 21 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` |
+| `zricethezav/gitleaks` image | v8.30.1 | `sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f` |
+
+Before the first push, gitleaks scanned the full local history and found no leaks. It also flagged a fake `ghp_` token planted in a throwaway folder (`leaks found: 1`, exit code 1), so the CI step can fail.
+
 ## Pre-build verification checklist (spec §5.1)
 
 | Check | Result |
