@@ -1,0 +1,82 @@
+# ADR-001: Monorepo with Python and Java side by side
+
+Status: accepted, 30 Nov 2026 (M0)
+
+## Context
+
+Railguard has a Java scorer (the first line) and Python code for the simulator, training, the validation workbench, the registry API and the monitor. Both languages read the same contracts: JSON Schemas, the feature spec, the rule set and the pacs.008 golden samples. Parity tests compare Python and Java results on shared fixtures.
+
+## Decision
+
+- One repository. Python lives under `py/` as one uv workspace with a single `uv.lock`. Java lives under `java/` as a Gradle build with a version catalog. Shared contracts live under `contracts/`.
+- One Makefile drives both toolchains, so `make bootstrap up demo-mN` works from a clean clone.
+- Every version is pinned exactly. Versions were chosen at the start of M0 (30 Nov 2026) as the latest stable releases compatible with Python 3.12 and Java 21. They change only for a reason logged in `PROGRESS.md`.
+- Each Python dependency is added to a package's `pyproject.toml` in the milestone that first uses it, at the version recorded here.
+
+## Alternatives considered
+
+- **One repository per language.** A contract change would need coordinated changes in two repositories, and parity fixtures would have to be copied between them.
+- **A polyglot build tool such as Bazel or Pants.** One tool for both languages, but heavy to set up for a solo project, and not what the target bank teams use day to day.
+
+## Consequences
+
+- A single clone has everything needed for every milestone demo, and contract changes land in one commit.
+- Two build tools (uv and Gradle) sit behind one Makefile.
+- Test file names must be unique across Python packages, because mypy maps each test file to a top-level module name.
+
+## Pinned versions
+
+### Python
+
+Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. The source for each entry is `https://pypi.org/project/<name>/<version>/`.
+
+| Package | Version | First used |
+| --- | --- | --- |
+| Python | 3.12 (3.12.15 locally) | M0 |
+| uv | 0.13.10 (0.13.0 locally, from Homebrew) | M0 |
+| uv_build (build backend) | 0.13.10 | M0 |
+| numpy | 2.5.5 | M0 |
+| scikit-learn | 1.9.1 | M0 |
+| skl2onnx | 1.20.0 | M0 |
+| onnx | 1.23.2 | M0 |
+| onnxruntime | 1.32.0 | M0 |
+| protobuf | 6.33.6 (see the note below) | M0 |
+| fastapi | 0.165.0 | M0 |
+| uvicorn | 0.55.0 | M0 |
+| httpx | 0.29.0 | M0 |
+| pytest | 9.2.0 | M0 |
+| pytest-cov | 7.1.0 | M0 |
+| hypothesis | 6.170.27 | M0 |
+| mypy | 2.4.1 | M0 |
+| ruff | 0.17.6 | M0 |
+| polars | 2.2.0 | M2 |
+| pydantic | 2.14.4 | M1 |
+| pydantic-settings | 2.16.3 | M1 |
+| typer | 0.29.3 | M1 |
+| confluent-kafka | 2.16.2 | M1 |
+| lxml | 6.2.1 | M1 |
+| jsonschema | 4.26.0 | M1 |
+| pyyaml | 6.0.4 | M1 |
+| structlog | 26.1.0 | M1 |
+| matplotlib | 3.11.2 | M2 |
+| jinja2 | 3.1.6 | M2 |
+| shap | 0.54.1 | M5 |
+| sqlalchemy | 2.1.9 | M5 |
+| psycopg (with psycopg-binary) | 3.3.9 | M5 |
+| alembic | 1.20.1 | M5 |
+| weasyprint (optional, PDF only) | 70.0 | M5 |
+| testcontainers | 4.15.0 | M5 |
+| boto3 | 1.44.15 | M5 |
+| prometheus-client | 0.26.0 | M7 |
+| hdrhistogram | 0.10.8 | M7 |
+
+**The protobuf pin.** With protobuf 7.36.2, `skl2onnx.convert_sklearn` fails on `HistGradientBoostingClassifier` with `TypeError: Field onnx.AttributeProto.ints: Expected an int, got a boolean`. skl2onnx 1.20.0 writes Python `False` for leaf nodes in `nodes_missing_value_tracks_true`, and protobuf 7 rejects bools in int fields. protobuf 6.33.6, the newest 6.x that onnx 1.23.2 accepts, still converts them with a `DeprecationWarning`. pytest filters that one warning by its exact message. Lift the pin when a skl2onnx release fixes the converter.
+
+**ONNX opset.** The target opset is 22, the highest that skl2onnx 1.20.0 supports (onnx 1.23.2 defines up to 28). onnxruntime 1.32.0 loads it. The Java onnxruntime should be the same version.
+
+## Pre-build verification checklist (spec §5.1)
+
+| Check | Result |
+| --- | --- |
+| skl2onnx converts `HistGradientBoostingClassifier` at the pinned scikit-learn version | Pass, after the protobuf pin above. `py/rg_train/tests/test_onnx_conversion.py` checks that ONNX and `predict_proba` differ by at most 1e-5 on 5,000 rows, 25 features, at opset 22. The model doesn't use `categorical_features` |
+| Laptop specs | Recorded in `PROGRESS.md` and confirmed by Anirud |
