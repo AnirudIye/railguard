@@ -1,0 +1,231 @@
+package com.railguard.scorer.topology;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
+import com.railguard.scorer.config.ScorerProperties;
+import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.rules.RuleSet;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.TestInputTopic;
+import org.apache.kafka.streams.TestOutputTopic;
+import org.apache.kafka.streams.TopologyTestDriver;
+import org.apache.kafka.streams.test.TestRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** The scorer topology on one partition, driven by the golden pacs.008 samples (spec 9.3). */
+class ScorerTopologyTest {
+
+  static final JsonMapper MAPPER = JsonMapper.builder().build();
+  static final long WALL_CLOCK = 1_798_963_000_777L;
+  static final long DAY_MS = Duration.ofDays(1).toMillis();
+
+  @TempDir Path stateDir;
+  private TopologyTestDriver driver;
+  private TestInputTopic<String, byte[]> inbound;
+  private TestOutputTopic<String, byte[]> decisions;
+  private TestOutputTopic<String, byte[]> dlq;
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+  static ScorerProperties properties() {
+    return new ScorerProperties(
+        new ScorerProperties.Kafka("unused:9092"),
+        new ScorerProperties.Topics(
+            "payments.inbound.v1", "payments.decisions.v1", "payments.dlq.v1"),
+        Duration.ofDays(7),
+        new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"));
+  }
+
+  static RuleSet rules() throws IOException {
+    try (InputStream in =
+        ScorerTopologyTest.class.getResourceAsStream("/contracts/rules/rules.v1.yaml")) {
+      return RuleSet.load(in);
+    }
+  }
+
+  static byte[] sample(String name) throws IOException {
+    try (InputStream in =
+        ScorerTopologyTest.class.getResourceAsStream("/contracts/samples/pacs008/" + name)) {
+      return in.readAllBytes();
+    }
+  }
+
+  static long eventMs(String createdAt) {
+    return Instant.parse(createdAt).toEpochMilli();
+  }
+
+  static Schema schema(String name) {
+    InputStream in =
+        ScorerTopologyTest.class.getResourceAsStream(
+            "/contracts/schemas/" + name + ".v1.schema.json");
+    return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12).getSchema(in);
+  }
+
+  @BeforeEach
+  void startDriver() throws IOException {
+    Properties config = new Properties();
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "railguard-scorer-test");
+    config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
+    config.put(StreamsConfig.STATE_DIR_CONFIG, stateDir.toString());
+    driver =
+        new TopologyTestDriver(
+            ScorerTopology.build(
+                properties(), IngestService.fromClasspath(), rules(), () -> WALL_CLOCK, meters),
+            config);
+    inbound =
+        driver.createInputTopic(
+            "payments.inbound.v1", new StringSerializer(), new ByteArraySerializer());
+    decisions =
+        driver.createOutputTopic(
+            "payments.decisions.v1", new StringDeserializer(), new ByteArrayDeserializer());
+    dlq =
+        driver.createOutputTopic(
+            "payments.dlq.v1", new StringDeserializer(), new ByteArrayDeserializer());
+  }
+
+  @AfterEach
+  void closeDriver() {
+    driver.close();
+  }
+
+  private void send(String key, String sample, long timestampMs) throws IOException {
+    RecordHeaders headers = new RecordHeaders();
+    headers.add("rg-sent-at", "1798963000700".getBytes(StandardCharsets.UTF_8));
+    headers.add("rg-run-id", "unit".getBytes(StandardCharsets.UTF_8));
+    inbound.pipeInput(new TestRecord<>(key, sample(sample), headers, timestampMs));
+  }
+
+  private static String header(TestRecord<String, byte[]> record, String name) {
+    return new String(record.headers().lastHeader(name).value(), StandardCharsets.UTF_8);
+  }
+
+  @Test
+  void validPaymentProducesOneAllowDecisionWithHeadersCopied() throws IOException {
+    send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
+    TestRecord<String, byte[]> out = decisions.readRecord();
+    JsonNode d = MAPPER.readTree(out.value());
+    assertThat(out.key()).isEqualTo("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f");
+    assertThat(d.get("decision").asString()).isEqualTo("ALLOW");
+    assertThat(d.get("mode").asString()).isEqualTo("RULES_ONLY");
+    assertThat(d.get("amount_cents").asLong()).isEqualTo(125_000L);
+    assertThat(d.get("decided_at_wall").asLong()).isEqualTo(WALL_CLOCK);
+    assertThat(schema("decision").validate(d)).isEmpty();
+    assertThat(header(out, "rg-sent-at")).isEqualTo("1798963000700");
+    assertThat(header(out, "rg-run-id")).isEqualTo("unit");
+    assertThat(decisions.isEmpty()).isTrue();
+    assertThat(dlq.isEmpty()).isTrue();
+  }
+
+  @Test
+  void largePaymentIsHeldByR000() throws IOException {
+    send("CA-903-000000000303", "valid-03.xml", eventMs("2027-01-04T19:45:10.001Z"));
+    JsonNode d = MAPPER.readTree(decisions.readValue());
+    assertThat(d.get("decision").asString()).isEqualTo("HOLD");
+    assertThat(d.get("rules_fired").get(0).asString()).isEqualTo("R000");
+    assertThat(d.get("reasons").get(0).asString()).isEqualTo("AMOUNT_HIGH");
+  }
+
+  @Test
+  void duplicateUetrProducesNoSecondDecision() throws IOException {
+    send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
+    send(
+        "CA-905-000000012345",
+        "duplicate-uetr-of-valid-01.xml",
+        eventMs("2027-01-04T08:15:03.500Z"));
+    send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
+    assertThat(decisions.readValuesToList()).hasSize(1);
+    assertThat(meters.counter("railguard_duplicates_dropped").count()).isEqualTo(2.0);
+  }
+
+  @Test
+  void everyDlqGoldenSampleLandsOnDlqWithItsCode() throws IOException {
+    JsonNode expected;
+    try (InputStream in =
+        ScorerTopologyTest.class.getResourceAsStream("/contracts/samples/pacs008/expected.json")) {
+      expected = MAPPER.readTree(in);
+    }
+    List<Map.Entry<String, JsonNode>> bad =
+        expected.properties().stream()
+            .filter(e -> "DLQ".equals(e.getValue().get("outcome").asString()))
+            .toList();
+    for (Map.Entry<String, JsonNode> entry : bad) {
+      send("unknown", entry.getKey(), eventMs("2027-01-04T09:00:00.000Z"));
+    }
+    List<TestRecord<String, byte[]>> out = dlq.readRecordsToList();
+    assertThat(out).hasSize(bad.size());
+    Schema dlqSchema = schema("dlq_record");
+    for (int i = 0; i < bad.size(); i++) {
+      JsonNode record = MAPPER.readTree(out.get(i).value());
+      assertThat(record.get("error_code").asString())
+          .as(bad.get(i).getKey())
+          .isEqualTo(bad.get(i).getValue().get("error_code").asString());
+      assertThat(record.get("kafka_partition").asInt()).isZero();
+      assertThat(record.get("kafka_offset").asLong()).isEqualTo(i);
+      assertThat(out.get(i).key()).isEqualTo("unknown");
+      assertThat(header(out.get(i), "rg-run-id")).isEqualTo("unit");
+      assertThat(dlqSchema.validate(record)).as(bad.get(i).getKey()).isEmpty();
+    }
+    assertThat(decisions.isEmpty()).isTrue();
+  }
+
+  @Test
+  void dedupeEntryExpiresAfterRetention() throws IOException {
+    long t0 = eventMs("2027-01-04T08:15:02.120Z");
+    send("CA-905-000000012345", "valid-01.xml", t0);
+    send("CA-901-000000000001", "valid-02.xml", t0 + 8 * DAY_MS); // moves stream time 8 days on
+    send("CA-905-000000012345", "valid-01.xml", t0 + 8 * DAY_MS + 1);
+    assertThat(decisions.readKeyValuesToList())
+        .extracting(kv -> kv.key)
+        .containsExactly(
+            "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f",
+            "3c6b1d2e-9f4a-4b7c-8d1e-2f3a4b5c6d7e",
+            "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f");
+  }
+
+  @Test
+  void dedupeEntryIsKeptWithinRetention() throws IOException {
+    long t0 = eventMs("2027-01-04T08:15:02.120Z");
+    send("CA-905-000000012345", "valid-01.xml", t0);
+    send("CA-901-000000000001", "valid-02.xml", t0 + 6 * DAY_MS);
+    send("CA-905-000000012345", "valid-01.xml", t0 + 6 * DAY_MS + 1);
+    assertThat(decisions.readValuesToList()).hasSize(2);
+  }
+
+  @Test
+  void decisionTimestampIsEventTime() throws IOException {
+    long t = eventMs("2027-01-04T08:15:02.120Z");
+    send("CA-905-000000012345", "valid-01.xml", t);
+    assertThat(decisions.readRecord().timestamp()).isEqualTo(t);
+  }
+
+  @Test
+  void stateDirectoryIsUsedForThePersistentDedupeStore() throws IOException {
+    send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
+    try (var files = Files.walk(stateDir)) {
+      assertThat(files.anyMatch(p -> p.toString().contains("uetr-seen"))).isTrue();
+    }
+  }
+}

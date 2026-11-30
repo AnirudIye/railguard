@@ -8,3 +8,21 @@ management:
     web:
       exposure:
         include: health,prometheus
+logging:
+  structured:
+    format:
+      console: ecs # JSON logs (spec 12.3)
+scorer:
+  kafka:
+    bootstrap-servers: localhost:9092
+  topics:
+    inbound: payments.inbound.v1
+    decisions: payments.decisions.v1
+    dlq: payments.dlq.v1
+  dedupe-retention: 7d
+  streams:
+    enabled: true
+    application-id: railguard-scorer
+    threads: 3
+    commit-interval-ms: 100
+    state-dir: ${java.io.tmpdir}/railguard-streams
