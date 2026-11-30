@@ -1,0 +1,10 @@
+.git
+.venv
+.superpowers
+java
+data
+artifacts
+reports
+**/__pycache__
+**/.mypy_cache
+**/.pytest_cache
