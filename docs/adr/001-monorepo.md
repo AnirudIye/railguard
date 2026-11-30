@@ -23,6 +23,8 @@ Railguard has a Java scorer (the first line) and Python code for the simulator, 
 - A single clone has everything needed for every milestone demo, and contract changes land in one commit.
 - Two build tools (uv and Gradle) sit behind one Makefile.
 - Test file names must be unique across Python packages, because mypy maps each test file to a top-level module name.
+- Docker on this laptop runs in Colima, which shares only the home folder with its VM. A clone outside `$HOME` gets empty bind mounts, so compose's topic script and Grafana provisioning go missing.
+- `GRADLE` in the Makefile defaults to `./gradlew` and can be overridden, for example to run the wrapper inside `eclipse-temurin:21-jdk` on a machine without a JDK.
 
 ## Pinned versions
 
