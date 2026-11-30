@@ -28,8 +28,54 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Stubs in place
 
-None yet.
+- The scorer is a health-only Spring Boot stub. Replaced in M1.
+- registry-api is a health-only FastAPI stub. Replaced in M6.
 
 ## Open
 
-None yet.
+1. No host JDK yet: the Temurin cask needs Anirud's password. Every Gradle run in M0 used `eclipse-temurin:21-jdk` through `make GRADLE=...`. After `brew install --cask temurin@21`, re-run `make bootstrap check test` with the default `GRADLE` and log the result.
+2. ADR-002 (M1) must record size-based retention for the simulation topics (plan gap G5).
+3. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+
+## 2026-11-30 · M0 Bootstrap
+
+- Done: repo layout; uv workspace with 7 packages; Gradle 9.9.3 wrapper; Spring Boot 4.2.0 scorer stub (actuator health, Prometheus metrics, Spotless, Error Prone, JaCoCo); FastAPI registry-api stub; compose stack (Kafka 4.4.0 in KRaft mode, Postgres 17.12, SeaweedFS 4.56, Prometheus 3.16.0, Grafana 13.2.7, scorer, registry-api); 6 topics; empty "Railguard runtime" dashboard with the synthetic-data notice; Makefile M0 targets; ADR-001 with the pre-build checklist.
+- Layout: added `scripts/` for demo scripts. It isn't in spec §5.2.
+- Commands: `make check test` → ruff "All checks passed!", "10 files already formatted"; mypy "Success: no issues found in 10 source files"; pytest "2 passed"; Gradle "BUILD SUCCESSFUL" (JUnit: tests="1" failures="0").
+- Results (details in ADR-001):
+  - skl2onnx converts `HistGradientBoostingClassifier` at opset 22 within 1e-5, after pinning protobuf 6.33.6.
+  - Spring Boot 4.2.0 manages kafka-clients 4.4.0, matching the 4.4.0 broker.
+  - The onnxruntime 1.32.0 jar ships osx-aarch64 and linux-aarch64 native libraries.
+  - MinIO has published no community images since October 2025, so the object store is SeaweedFS.
+  - Kafka 4.4.0 defaults `log.message.timestamp.after.max.ms` to 3600000. It's overridden, and the demo checks it.
+- MVP demo: `CI=1 make bootstrap up demo-m0 GRADLE=<eclipse-temurin:21-jdk wrapper>` ran from a clean clone of commit 5250f64 (under `$HOME`), after `make reset`. `CI=1` only skips opening the browser. Exit 0. Output:
+
+```text
+uv sync --all-packages --locked
+Resolved 54 packages in 15ms
+Installed 52 packages in 144ms
+Gradle 9.9.3
+BUILD SUCCESSFUL in 4s
+Service         Health URL                                   Status
+kafka           kafka:9092 (inside the compose network)      healthy
+kafka-init      (one-shot: creates topics)                   exited (exit 0)
+postgres        postgres:5432 (inside the compose network)   healthy
+objectstore     http://127.0.0.1:8333/healthz                healthy
+objectstore-init (one-shot: creates the railguard bucket)     exited (exit 0)
+registry-api    http://127.0.0.1:8081/healthz                healthy
+scorer          http://127.0.0.1:8080/actuator/health        healthy
+prometheus      http://127.0.0.1:9090/-/healthy              healthy
+grafana         http://127.0.0.1:3000/api/health             healthy
+
+ok   all services healthy, init jobs exited 0
+ok   6 topics with the configured partitions and retention
+ok   broker accepts simulated future event times
+ok   bucket railguard exists, anonymous access denied
+ok   Grafana dashboard 'Railguard runtime' is provisioned
+M0 demo passed.
+```
+
+- Stubs in place: the scorer stub (removed in M1) and the registry-api stub (removed in M6).
+- Open: see "Open" above (host-JDK re-run, ADR-002 retention note, Colima mounts).
+- Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download (file name, URL, size).
+- Commit: 5250f64 (the demo ran on this commit)

@@ -4,4 +4,17 @@ Railguard is a portfolio project with two halves. The first is a simulated real-
 
 **All data in this project is synthetic.** Railguard has never used real bank data or real customers, and it is not used in production.
 
-Status: milestone M0 (bootstrap) is in progress. See [PROGRESS.md](PROGRESS.md).
+## Run it
+
+You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin). With Colima, keep the repo under your home folder, because Colima only shares that folder with Docker.
+
+```bash
+make bootstrap
+make demo-m0
+```
+
+`make down` stops the stack. `make reset` also deletes its data.
+
+## Status
+
+Milestone M0 (bootstrap) is done. See [PROGRESS.md](PROGRESS.md) for the build log.
