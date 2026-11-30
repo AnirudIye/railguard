@@ -33,9 +33,8 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Open
 
-1. No host JDK yet: the Temurin cask needs Anirud's password. Every Gradle run in M0 used `eclipse-temurin:21-jdk` through `make GRADLE=...`. After `brew install --cask temurin@21`, re-run `make bootstrap check test` with the default `GRADLE` and log the result.
-2. ADR-002 (M1) must record size-based retention for the simulation topics (plan gap G5).
-3. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+1. ADR-002 (M1) must record size-based retention for the simulation topics (plan gap G5).
+2. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -82,3 +81,33 @@ M0 demo passed.
 - Open: see "Open" above (host-JDK re-run, ADR-002 retention note, Colima mounts).
 - Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download (file name, URL, size).
 - Commit: 5250f64 (the demo ran on this commit)
+
+## 2026-11-30 · M0 verification (PR #1)
+
+- Done: Anirud installed Temurin 21.0.13.1, which resolves the host-JDK item that was under Open. M0 was then tested end to end before moving on to M1.
+- Host JDK, fresh clone: `gh repo clone` of `m0-bootstrap` at b36698d, then `CI=1 make bootstrap check test up demo-m0` with the default `./gradlew`. Exit 0. Gradle 9.9.3 on Temurin 21.0.13.1; ruff and mypy clean; pytest "2 passed"; JUnit tests="1" failures="0"; "M0 demo passed."
+- CI on PR #1 (b36698d), all passed:
+  - python: ruff, mypy, "2 passed", 100% line coverage
+  - java: `check jacocoTestReport`, BUILD SUCCESSFUL
+  - secrets: "11 commits scanned", "no leaks found"
+- Edge cases against the running stack, all passed:
+  - compose refuses to start when `.env` values are missing
+  - `.env` is untracked and `.env.example` is tracked
+  - `kafka-init` and `objectstore-init` re-run cleanly against existing data
+  - Kafka round-trips records stamped 2027-01-04 and 2025-01-01 (checked with confluent-kafka 2.16.2)
+  - Postgres answers with the `.env` credentials
+  - object store: signed put, get and delete work, and anonymous get is refused
+  - Grafana refuses anonymous API calls, and its Prometheus datasource is healthy
+  - Prometheus reports `up{job="scorer"} == 1`
+  - the scorer returns 404 for `/actuator/env`
+  - every published port binds to 127.0.0.1
+  - memory limits match spec §12.1
+  - the scorer and registry-api run as uid 10001
+  - Kafka, the scorer and registry-api come back healthy after a restart
+  - a second `compose up --wait` on a running stack succeeds
+  - a second `make bootstrap` keeps an edited `.env`
+  - `demo-m0.sh` exits 1 with "FAIL: kafka is not healthy" when the stack is down
+  - the demo still passes after all of the above
+- Stubs in place: unchanged (the scorer and registry-api stubs).
+- Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download.
+- Commit: b36698d (the tests ran on this commit)
