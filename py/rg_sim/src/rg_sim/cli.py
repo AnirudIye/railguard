@@ -6,8 +6,12 @@ from typing import Annotated
 
 import typer
 
+from rg_sim.collect import collect
 from rg_sim.config import load_config
 from rg_sim.generate import generate
+from rg_sim.inject import inject
+from rg_sim.replay import load_run, replay
+from rg_sim.tail import tail
 
 sim_app = typer.Typer(help="Railguard synthetic payment simulator. All data is synthetic.")
 load_app = typer.Typer(help="Railguard decision collector and load tools.")
@@ -31,3 +35,71 @@ def generate_cmd(
     """Generate a world into OUT: accounts.parquet, payments.parquet, manifest.json."""
     manifest = generate(load_config(config), out)
     typer.echo(json.dumps({"run_id": manifest["run_id"], "counts": manifest["counts"]}))
+
+
+Bootstrap = Annotated[
+    str, typer.Option("--bootstrap", envvar="RG_KAFKA_BOOTSTRAP", help="Kafka host listener")
+]
+RunDir = Annotated[Path, typer.Option("--run", exists=True, file_okay=False, help="Run folder")]
+
+
+@sim_app.command("replay")
+def replay_cmd(
+    run: RunDir,
+    speed: Annotated[str, typer.Option(help='Sim seconds per real second, or "max"')] = "60",
+    rate: Annotated[float | None, typer.Option(help="Cap on payments per second")] = None,
+    from_day: Annotated[int | None, typer.Option("--from-day")] = None,
+    to_day: Annotated[int | None, typer.Option("--to-day")] = None,
+    validate_fraction: Annotated[float, typer.Option("--validate-fraction")] = 0.01,
+    bootstrap: Bootstrap = "127.0.0.1:9094",
+) -> None:
+    """Send a run's payments to payments.inbound.v1 as pacs.008, in event-time order."""
+    result = replay(
+        load_run(run),
+        bootstrap,
+        speed=None if speed == "max" else float(speed),
+        rate=rate,
+        from_day=from_day,
+        to_day=to_day,
+        validate_fraction=validate_fraction,
+    )
+    typer.echo(json.dumps(result))
+    if result["errors"]:
+        raise typer.Exit(1)
+
+
+@sim_app.command("inject")
+def inject_cmd(
+    run: RunDir,
+    duplicates: Annotated[int, typer.Option(min=0)] = 0,
+    malformed: Annotated[int, typer.Option(min=0)] = 0,
+    bootstrap: Bootstrap = "127.0.0.1:9094",
+) -> None:
+    """Re-send the run's first DUPLICATES payments and send MALFORMED invalid messages."""
+    result = inject(load_run(run), bootstrap, duplicates, malformed)
+    typer.echo(json.dumps(result))
+    if result["errors"]:
+        raise typer.Exit(1)
+
+
+@sim_app.command("tail")
+def tail_cmd(
+    topic: str = "payments.decisions.v1",
+    max_records: Annotated[int | None, typer.Option("--max")] = None,
+    from_beginning: Annotated[bool, typer.Option("--from-beginning")] = False,
+    bootstrap: Bootstrap = "127.0.0.1:9094",
+) -> None:
+    """Print decisions as they arrive."""
+    tail(bootstrap, topic, max_records, from_beginning)
+
+
+@load_app.command("collect")
+def collect_cmd(
+    run_id: Annotated[str, typer.Option("--run-id")],
+    expect: Annotated[int | None, typer.Option(help="Distinct UETRs to wait for")] = None,
+    idle: Annotated[float, typer.Option(help="Seconds with no new records before stopping")] = 10,
+    timeout: Annotated[float, typer.Option(help="Give up after this many seconds")] = 300,
+    bootstrap: Bootstrap = "127.0.0.1:9094",
+) -> None:
+    """Count decisions, duplicates, losses, DLQ records and latency for one run."""
+    typer.echo(json.dumps(collect(bootstrap, run_id, expect, idle, timeout), indent=2))
