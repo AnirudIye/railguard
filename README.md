@@ -10,11 +10,17 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin).
 
 ```bash
 make bootstrap
-make demo-m0
+make demo-m1
 ```
 
-`make down` stops the stack. `make reset` also deletes its data.
+`make demo-m1` takes about 5 minutes:
+
+1. It generates 2 sim-days of synthetic retail payments.
+2. It replays them through Kafka into the Java scorer while decisions print as they arrive.
+3. It shows that re-sent payments add no decisions and malformed messages land on the dead-letter topic.
+
+`make e2e` runs the end-to-end count checks on a fresh 3-day world. `make down` stops the stack, and `make reset` also deletes its data.
 
 ## Status
 
-Milestone M0 (bootstrap) is done. See [PROGRESS.md](PROGRESS.md) for the build log.
+Milestones M0 (bootstrap) and M1 (walking skeleton) are done. The scorer applies a single placeholder rule until the fraud model arrives in M4. See [PROGRESS.md](PROGRESS.md) for the build log.

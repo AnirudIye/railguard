@@ -12,3 +12,4 @@ node_modules/
 .superpowers/
 !**/tests/golden/**
 .coverage
+.DS_Store

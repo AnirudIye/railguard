@@ -52,13 +52,15 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | hypothesis | 6.170.27 | M0 |
 | mypy | 2.4.1 | M0 |
 | ruff | 0.17.6 | M0 |
-| polars | 2.2.0 | M2 |
+| polars | 2.2.0 | M1 |
 | pydantic | 2.14.4 | M1 |
 | pydantic-settings | 2.16.3 | M1 |
 | typer | 0.29.3 | M1 |
 | confluent-kafka | 2.16.2 | M1 |
 | lxml | 6.2.1 | M1 |
 | jsonschema | 4.26.0 | M1 |
+| types-jsonschema (dev) | 4.26.0.20261006 | M1 |
+| types-PyYAML (dev) | 6.0.12.20261122 | M1 |
 | pyyaml | 6.0.4 | M1 |
 | structlog | 26.1.0 | M1 |
 | matplotlib | 3.11.2 | M2 |
@@ -97,7 +99,9 @@ Looked up on 30 Nov 2026. Libraries come from each artifact's `maven-metadata.xm
 | Testcontainers | 2.0.5 (managed) | M1 |
 | Awaitility | 4.3.0 (managed) | M1 |
 | onnxruntime (CPU) | 1.32.0, the same as Python | M4 |
-| `com.networknt:json-schema-validator` | Pinned when first used | M1 |
+| `com.networknt:json-schema-validator` (test) | 3.0.9, built on Jackson 3 | M1 |
+| `tools.jackson.dataformat:jackson-dataformat-yaml` | 3.1.8 (managed) | M1 |
+| spring-kafka | Not used: Kafka Streams runs directly (Task 7 of the M1 plan) | — |
 
 **Error Prone without its Gradle plugin.** The `net.ltgt.errorprone` plugin is published only to the Gradle Plugin Portal, not to Maven Central. Instead, `scorer/build.gradle.kts` passes the javac flags from errorprone.info/docs/installation directly: a forked compiler with the `--add-exports` and `--add-opens` flags, `-Xplugin:ErrorProne`, `-XDcompilePolicy=simple`, `--should-stop=ifError=FLOW` and `-XDaddTypeAnnotationsToSymbol=true` (needed on JDK 21). `error_prone_core` goes on the annotation processor path. To check the wiring, a class containing `new Exception();` was compiled, and the build failed with `[DeadException] Exception created but not thrown`. Everything Gradle needs resolves from Maven Central.
 

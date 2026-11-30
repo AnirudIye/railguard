@@ -31,9 +31,13 @@ def _load() -> None:
 def generate_cmd(
     config: Annotated[Path, typer.Option("--config", exists=True, dir_okay=False)],
     out: Annotated[Path, typer.Option("--out", help="Run folder, e.g. data/runs/<run_id>")],
+    seed: Annotated[int | None, typer.Option(help="Override the config's seed")] = None,
 ) -> None:
     """Generate a world into OUT: accounts.parquet, payments.parquet, manifest.json."""
-    manifest = generate(load_config(config), out)
+    sim_config = load_config(config)
+    if seed is not None:
+        sim_config = sim_config.model_copy(update={"seed": seed})
+    manifest = generate(sim_config, out)
     typer.echo(json.dumps({"run_id": manifest["run_id"], "counts": manifest["counts"]}))
 
 
