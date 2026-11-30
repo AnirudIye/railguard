@@ -1,0 +1,198 @@
+{
+  "duplicate-uetr-of-valid-01.xml": {
+    "duplicate_of": "valid-01.xml",
+    "outcome": "OK",
+    "payment_event": {
+      "amount_cents": 125000,
+      "created_at": "2027-01-04T08:15:03.500Z",
+      "creditor_account": "CA-911-000000067890",
+      "creditor_agent": "911",
+      "creditor_name": "SIM PERSON 67890",
+      "currency": "CAD",
+      "debtor_account": "CA-905-000000012345",
+      "debtor_agent": "905",
+      "debtor_name": "SIM PERSON 12345",
+      "end_to_end_id": "E2E-0000000099",
+      "instr_id": "INSTR-0000000099",
+      "msg_id": "RGSIM-20270104-00000099",
+      "remittance_text": "INVOICE 4471",
+      "tx_id": "TX-0000000099",
+      "uetr": "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f"
+    }
+  },
+  "invalid-amount-3-decimals.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
+  "invalid-amount-overflow.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
+  "invalid-amount-zero.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
+  "invalid-billion-laughs.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-currency-usd.xml": {
+    "error_code": "UNSUPPORTED_CURRENCY",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
+  "invalid-doctype-entity.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-missing-uetr.xml": {
+    "error_code": "MISSING_UETR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
+  "invalid-nboftxs-2.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
+  "invalid-negative-amount.xml": {
+    "error_code": "XSD_INVALID",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-not-utf8.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-truncated.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-uetr-not-v4.xml": {
+    "error_code": "BAD_UETR_FORMAT",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-uetr-uppercase.xml": {
+    "error_code": "BAD_UETR_FORMAT",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-wrong-namespace.xml": {
+    "error_code": "XSD_INVALID",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "invalid-xsd-unknown-element.xml": {
+    "error_code": "XSD_INVALID",
+    "outcome": "DLQ",
+    "xsd_valid": false
+  },
+  "valid-01.xml": {
+    "outcome": "OK",
+    "payment_event": {
+      "amount_cents": 125000,
+      "created_at": "2027-01-04T08:15:02.120Z",
+      "creditor_account": "CA-911-000000067890",
+      "creditor_agent": "911",
+      "creditor_name": "SIM PERSON 67890",
+      "currency": "CAD",
+      "debtor_account": "CA-905-000000012345",
+      "debtor_agent": "905",
+      "debtor_name": "SIM PERSON 12345",
+      "end_to_end_id": "E2E-0000000001",
+      "instr_id": "INSTR-0000000001",
+      "msg_id": "RGSIM-20270104-00000001",
+      "remittance_text": "INVOICE 4471",
+      "tx_id": "TX-0000000001",
+      "uetr": "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f"
+    }
+  },
+  "valid-02.xml": {
+    "outcome": "OK",
+    "payment_event": {
+      "amount_cents": 1,
+      "created_at": "2027-01-04T00:00:00.000Z",
+      "creditor_account": "CA-901-000000000002",
+      "creditor_agent": "901",
+      "creditor_name": "SIM PERSON 2",
+      "currency": "CAD",
+      "debtor_account": "CA-901-000000000001",
+      "debtor_agent": "901",
+      "debtor_name": "SIM PERSON 1",
+      "end_to_end_id": "E2E-0000000002",
+      "instr_id": "INSTR-0000000002",
+      "msg_id": "RGSIM-20270104-00000002",
+      "remittance_text": null,
+      "tx_id": "TX-0000000002",
+      "uetr": "3c6b1d2e-9f4a-4b7c-8d1e-2f3a4b5c6d7e"
+    }
+  },
+  "valid-03.xml": {
+    "outcome": "OK",
+    "payment_event": {
+      "amount_cents": 1250000,
+      "created_at": "2027-01-04T19:45:10.001Z",
+      "creditor_account": "CA-915-000000001515",
+      "creditor_agent": "915",
+      "creditor_name": "SIM PERSON 1515",
+      "currency": "CAD",
+      "debtor_account": "CA-903-000000000303",
+      "debtor_agent": "903",
+      "debtor_name": "SIM PERSON 303",
+      "end_to_end_id": "E2E-0000000003",
+      "instr_id": "INSTR-0000000003",
+      "msg_id": "RGSIM-20270104-00000003",
+      "remittance_text": "DEPOSIT",
+      "tx_id": "TX-0000000003",
+      "uetr": "0f1e2d3c-4b5a-4968-8776-655443322110"
+    }
+  },
+  "valid-04.xml": {
+    "outcome": "OK",
+    "payment_event": {
+      "amount_cents": 3705,
+      "created_at": "2027-01-05T23:59:59.999Z",
+      "creditor_account": "CA-909-000000000909",
+      "creditor_agent": "909",
+      "creditor_name": "SIM PERSON 909",
+      "currency": "CAD",
+      "debtor_account": "CA-907-000000000707",
+      "debtor_agent": "907",
+      "debtor_name": "SIM PERSON 707",
+      "end_to_end_id": "E2E-0000000004",
+      "instr_id": "INSTR-0000000004",
+      "msg_id": "RGSIM-20270104-00000004",
+      "remittance_text": "RENT & UTILITIES <MARCH>",
+      "tx_id": "TX-0000000004",
+      "uetr": "c0ffee00-1234-4abc-9def-0123456789ab"
+    }
+  },
+  "valid-05.xml": {
+    "outcome": "OK",
+    "payment_event": {
+      "amount_cents": 9999999,
+      "created_at": "2027-01-04T12:00:00.500Z",
+      "creditor_account": "CA-912-000000001212",
+      "creditor_agent": "912",
+      "creditor_name": "SIM PERSON 1212",
+      "currency": "CAD",
+      "debtor_account": "CA-910-000000001010",
+      "debtor_agent": "910",
+      "debtor_name": "SIM PERSON 1010",
+      "end_to_end_id": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+      "instr_id": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+      "msg_id": "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+      "remittance_text": "RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+      "tx_id": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+      "uetr": "deadbeef-0000-4000-a000-000000000005"
+    }
+  }
+}

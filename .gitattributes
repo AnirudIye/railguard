@@ -1,0 +1,2 @@
+# Keep the ISO 20022 schema byte-identical (CRLF line endings, sha256 in its README).
+*.xsd -text
