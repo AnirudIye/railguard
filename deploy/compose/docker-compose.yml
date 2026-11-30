@@ -30,7 +30,8 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      # CLI tools read KAFKA_HEAP_OPTS too; keep this probe JVM small inside the broker's memory limit.
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
       interval: 5s
       timeout: 15s
       retries: 30
@@ -91,7 +92,8 @@ services:
     volumes:
       - objectstore-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz > /dev/null"]
+      # S3 answers before the master has a raft leader, and bucket commands fail until it does.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz > /dev/null && wget -qO- http://127.0.0.1:9333/cluster/status | grep -q IsLeader.:true"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -102,11 +104,12 @@ services:
 
   objectstore-init:
     image: *seaweedfs-image
+    # Idempotent: an existing bucket (data kept across `make down`) counts as success.
     entrypoint: ["sh", "-c"]
     command:
       - >-
-        echo s3.bucket.list | weed shell -master=objectstore:9333 | grep -qw railguard
-        || echo "s3.bucket.create -name railguard" | weed shell -master=objectstore:9333
+        echo "s3.bucket.create -name railguard" | weed shell -master=objectstore:9333 2>&1
+        | tee /tmp/create.log; grep -qE "created bucket|already exists" /tmp/create.log
     depends_on:
       objectstore:
         condition: service_healthy

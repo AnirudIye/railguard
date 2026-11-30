@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a && . ./.env && set +a
 dc() { docker compose --env-file .env -f deploy/compose/docker-compose.yml "$@"; }
-kafka() { dc exec -T kafka /opt/kafka/bin/"$@" --bootstrap-server localhost:9092; }
+kafka() { dc exec -T -e KAFKA_HEAP_OPTS=-Xmx128m kafka /opt/kafka/bin/"$@" --bootstrap-server localhost:9092; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 echo "Service         Health URL                                   Status"
@@ -58,6 +58,12 @@ broker=$(kafka kafka-configs.sh --entity-type brokers --entity-name 1 --describe
 grep -q 'log.message.timestamp.after.max.ms=9223372036854775807' <<<"$broker" \
   || fail "broker still rejects records timestamped in the future (plan gap G5)"
 echo "ok   broker accepts simulated future event times"
+
+# Kafka CLI tools read KAFKA_HEAP_OPTS too; without an override every healthcheck JVM would start
+# with the broker's 1 GB heap inside the same 1.5 GB container limit.
+hc=$(docker inspect --format '{{json .Config.Healthcheck.Test}}' "$(dc ps -q kafka)")
+grep -q 'KAFKA_HEAP_OPTS=' <<<"$hc" || fail "kafka healthcheck JVM inherits the broker's 1 GB heap"
+echo "ok   kafka healthcheck runs with its own small heap"
 
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/)" = 403 ] \
   || fail "object store allows anonymous access"
