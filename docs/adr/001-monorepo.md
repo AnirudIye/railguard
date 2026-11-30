@@ -74,9 +74,37 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 
 **ONNX opset.** The target opset is 22, the highest that skl2onnx 1.20.0 supports (onnx 1.23.2 defines up to 28). onnxruntime 1.32.0 loads it. The Java onnxruntime should be the same version.
 
+### Java
+
+Looked up on 30 Nov 2026. Libraries come from each artifact's `maven-metadata.xml` on Maven Central. Gradle comes from `https://services.gradle.org/versions/current`. Versions marked "managed" come from the Spring Boot 4.2.0 BOM (`spring-boot-dependencies-4.2.0.pom`) and aren't pinned separately.
+
+| Item | Version | First used |
+| --- | --- | --- |
+| Java | 21 (Eclipse Temurin) | M0 |
+| Gradle wrapper | 9.9.3, with `distributionSha256Sum` 4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b | M0 |
+| Spring Boot (plugin and BOM) | 4.2.0 | M0 |
+| Spotless Gradle plugin | 8.12.0 | M0 |
+| google-java-format | 2.0.0 | M0 |
+| Error Prone (`error_prone_core`) | 2.53.0 | M0 |
+| JUnit Jupiter | 6.1.3 (managed) | M0 |
+| AssertJ | 3.27.7 (managed) | M0 |
+| Micrometer | 1.18.0 (managed) | M0 |
+| kafka-clients and kafka-streams | 4.4.0 (managed) | M1 |
+| Jackson | 3.1.8 (managed) | M1 |
+| Testcontainers | 2.0.5 (managed) | M1 |
+| Awaitility | 4.3.0 (managed) | M1 |
+| onnxruntime (CPU) | 1.32.0, the same as Python | M4 |
+| `com.networknt:json-schema-validator` | Pinned when first used | M1 |
+
+**Error Prone without its Gradle plugin.** The `net.ltgt.errorprone` plugin is published only to the Gradle Plugin Portal, not to Maven Central. Instead, `scorer/build.gradle.kts` passes the javac flags from errorprone.info/docs/installation directly: a forked compiler with the `--add-exports` and `--add-opens` flags, `-Xplugin:ErrorProne`, `-XDcompilePolicy=simple`, `--should-stop=ifError=FLOW` and `-XDaddTypeAnnotationsToSymbol=true` (needed on JDK 21). `error_prone_core` goes on the annotation processor path. To check the wiring, a class containing `new Exception();` was compiled, and the build failed with `[DeadException] Exception created but not thrown`. Everything Gradle needs resolves from Maven Central.
+
+**Images.** The scorer runs on `eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d`, a multi-arch index that includes linux/arm64. `gradle:9.9-jdk21` was used once to generate the wrapper.
+
 ## Pre-build verification checklist (spec §5.1)
 
 | Check | Result |
 | --- | --- |
 | skl2onnx converts `HistGradientBoostingClassifier` at the pinned scikit-learn version | Pass, after the protobuf pin above. `py/rg_train/tests/test_onnx_conversion.py` checks that ONNX and `predict_proba` differ by at most 1e-5 on 5,000 rows, 25 features, at opset 22. The model doesn't use `categorical_features` |
+| Spring Boot GA line that supports Java 21, and its Kafka client | Pass. Spring Boot 4.2.0 runs on Java 17 and later, and manages kafka-clients 4.4.0, the newest release on Maven Central. The broker image is picked to match in Task 5 |
+| onnxruntime (CPU) has a build for this laptop | Pass. `onnxruntime-1.32.0.jar` contains `ai/onnxruntime/native/osx-aarch64/` and `linux-aarch64/` (plus `linux-x64` and `win-x64`) |
 | Laptop specs | Recorded in `PROGRESS.md` and confirmed by Anirud |

@@ -1,0 +1,51 @@
+plugins {
+  java
+  jacoco
+  alias(libs.plugins.spring.boot)
+  alias(libs.plugins.spotless)
+}
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+
+dependencies {
+  implementation(platform(libs.spring.boot.bom))
+  implementation(libs.spring.boot.starter.webmvc)
+  implementation(libs.spring.boot.starter.actuator)
+  runtimeOnly(libs.micrometer.registry.prometheus)
+
+  testImplementation(platform(libs.spring.boot.bom))
+  testImplementation(libs.spring.boot.starter.test)
+  testRuntimeOnly(libs.junit.platform.launcher)
+
+  annotationProcessor(libs.errorprone.core)
+  testAnnotationProcessor(libs.errorprone.core)
+}
+
+// Error Prone wired by hand, following errorprone.info/docs/installation: its Gradle plugin is
+// published only to the Gradle Plugin Portal, and this build uses Maven Central only.
+tasks.withType<JavaCompile>().configureEach {
+  options.isFork = true
+  options.forkOptions.jvmArgs =
+    listOf("api", "file", "main", "model", "parser", "processing", "tree", "util").map {
+      "--add-exports=jdk.compiler/com.sun.tools.javac.$it=ALL-UNNAMED"
+    } + listOf("code", "comp").map { "--add-opens=jdk.compiler/com.sun.tools.javac.$it=ALL-UNNAMED" }
+  options.compilerArgs.addAll(
+    listOf(
+      "-XDcompilePolicy=simple",
+      "--should-stop=ifError=FLOW",
+      "-XDaddTypeAnnotationsToSymbol=true", // needed on JDK 21, google/error-prone#5426
+      "-Xplugin:ErrorProne",
+      "-Werror",
+    )
+  )
+}
+
+spotless { java { googleJavaFormat(libs.versions.google.java.format.get()) } }
+
+tasks.bootJar { archiveFileName = "scorer.jar" }
+
+tasks.test {
+  useJUnitPlatform()
+  jvmArgs("-Xshare:off") // Mockito's agent appends to the boot classpath; avoids the CDS warning
+  finalizedBy(tasks.jacocoTestReport)
+}

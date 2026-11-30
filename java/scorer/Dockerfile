@@ -1,0 +1,9 @@
+# eclipse-temurin:21-jre, pinned by multi-arch index digest (has linux/arm64).
+FROM eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
+RUN useradd --system --uid 10001 scorer
+WORKDIR /app
+COPY build/libs/scorer.jar /app/scorer.jar
+USER scorer
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app/scorer.jar"]
