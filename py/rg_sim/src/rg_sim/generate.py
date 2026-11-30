@@ -175,6 +175,8 @@ def generate(config: SimConfig, out_dir: Path) -> dict[str, Any]:
         "run_id": out_dir.name,
         "config_sha256": hashlib.sha256(config.model_dump_json().encode()).hexdigest(),
         "seed": config.seed,
+        "start": config.start.isoformat(),
+        "days": config.days,
         "library_versions": {
             "python": platform.python_version(),
             "numpy": np.__version__,
