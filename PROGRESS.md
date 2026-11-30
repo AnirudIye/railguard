@@ -28,13 +28,16 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Stubs in place
 
-- The scorer is a health-only Spring Boot stub. Replaced in M1.
+- The scorer decides with rule R000 only (hold at $10,000 or more). R000 is retired in M4.
+- The simulator is the minimal M1 retail world: no fraud, no labels, no business accounts. Replaced in M2.
 - registry-api is a health-only FastAPI stub. Replaced in M6.
+- RULES_ONLY mode has no R005 fail-safe yet. Added in M6.
 
 ## Open
 
-1. ADR-002 (M1) must record size-based retention for the simulation topics (plan gap G5).
-2. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
+3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
 
 ## 2026-11-30 · M0 Bootstrap
 

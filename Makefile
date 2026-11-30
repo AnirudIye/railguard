@@ -5,7 +5,7 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset demo-m0
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -38,3 +38,18 @@ reset:
 
 demo-m0: up
 	scripts/demo-m0.sh
+
+sim:
+	uv run rg-sim generate --config sim/configs/dev.yaml --out data/runs/dev
+
+replay:
+	uv run rg-sim replay --run data/runs/dev --speed 600
+
+tail:
+	uv run rg-sim tail
+
+e2e: up
+	scripts/e2e.sh
+
+demo-m1: up
+	scripts/demo-m1.sh
