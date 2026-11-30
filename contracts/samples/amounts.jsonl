@@ -1,0 +1,19 @@
+{"text": "1", "cents": 100, "canonical": "1.00"}
+{"text": "1.5", "cents": 150, "canonical": "1.50"}
+{"text": "1.50", "cents": 150, "canonical": "1.50"}
+{"text": "0.01", "cents": 1, "canonical": "0.01"}
+{"text": " 1.00 ", "cents": 100, "canonical": "1.00"}
+{"text": "1250.00", "cents": 125000, "canonical": "1250.00"}
+{"text": "99999.99", "cents": 9999999, "canonical": "99999.99"}
+{"text": "92233720368547758.07", "cents": 9223372036854775807, "canonical": "92233720368547758.07"}
+{"text": "92233720368547758.08", "error_code": "PARSE_ERROR"}
+{"text": "999999999999999999", "error_code": "PARSE_ERROR"}
+{"text": "1.234", "error_code": "PARSE_ERROR"}
+{"text": "1.000", "error_code": "PARSE_ERROR"}
+{"text": "0.00", "error_code": "PARSE_ERROR"}
+{"text": "0", "error_code": "PARSE_ERROR"}
+{"text": "+1.00", "error_code": "PARSE_ERROR"}
+{"text": "1.", "error_code": "PARSE_ERROR"}
+{"text": ".50", "error_code": "PARSE_ERROR"}
+{"text": "1e3", "error_code": "PARSE_ERROR"}
+{"text": "-1.00", "error_code": "XSD_INVALID"}
