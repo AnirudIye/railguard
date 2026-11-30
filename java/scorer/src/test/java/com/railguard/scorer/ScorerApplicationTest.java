@@ -12,7 +12,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest(
     classes = ScorerApplication.class,
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "scorer.streams.enabled=false") // the web layer only; streams tests use Kafka
 class ScorerApplicationTest {
 
   @Value("${local.server.port}")

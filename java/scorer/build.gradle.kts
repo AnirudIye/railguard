@@ -12,11 +12,13 @@ dependencies {
   implementation(libs.spring.boot.starter.webmvc)
   implementation(libs.spring.boot.starter.actuator)
   implementation(libs.jackson.dataformat.yaml)
+  implementation(libs.kafka.streams)
   runtimeOnly(libs.micrometer.registry.prometheus)
 
   testImplementation(platform(libs.spring.boot.bom))
   testImplementation(libs.spring.boot.starter.test)
   testImplementation(libs.json.schema.validator)
+  testImplementation(libs.kafka.streams.test.utils)
   testRuntimeOnly(libs.junit.platform.launcher)
 
   annotationProcessor(libs.errorprone.core)

@@ -147,6 +147,13 @@ services:
     build:
       context: ../../java/scorer
     image: railguard/scorer:dev
+    environment:
+      SCORER_KAFKA_BOOTSTRAPSERVERS: kafka:9092
+      SCORER_STREAMS_STATEDIR: /var/lib/railguard/streams
+      # G4 measurement knob: exactly-once commit interval (ADR-008).
+      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-100}
+    volumes:
+      - scorer-state:/var/lib/railguard/streams
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -210,6 +217,7 @@ services:
 
 volumes:
   kafka-data:
+  scorer-state:
   postgres-data:
   objectstore-data:
   prometheus-data:
