@@ -1,0 +1,33 @@
+name: e2e
+
+# The compose end-to-end test (spec 13.1). Manual and nightly only: it brings up the whole stack,
+# and private repos have limited free Actions minutes.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          enable-cache: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - run: make bootstrap
+      - run: make e2e
+      - if: always()
+        run: docker compose --env-file .env -f deploy/compose/docker-compose.yml logs --tail 200 scorer kafka
+      - if: always()
+        run: make down

@@ -1,0 +1,8 @@
+{
+  "received_at_wall": 1798963000456,
+  "error_code": "BOGUS",
+  "error_detail": "cvc-complex-type.2.4.a: Invalid content was found starting with element 'Foo'.",
+  "raw": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Document>...</Document>",
+  "kafka_partition": 3,
+  "kafka_offset": 1042
+}

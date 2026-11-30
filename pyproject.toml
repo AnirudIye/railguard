@@ -5,6 +5,9 @@ members = ["py/*"]
 [dependency-groups]
 dev = [
     "httpx2==2.17.0",
+    "jsonschema==4.26.0",
+    "types-PyYAML==6.0.12.20261122",
+    "types-jsonschema==4.26.0.20261006",
     "hypothesis==6.170.27",
     "mypy==2.4.1",
     "pytest==9.2.0",
@@ -28,7 +31,7 @@ strict = true
 python_version = "3.12"
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "skl2onnx.*", "onnxruntime.*"]
+module = ["sklearn.*", "skl2onnx.*", "onnxruntime.*", "lxml.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -12,10 +12,12 @@ services:
       CLUSTER_ID: 8JfL2ZxfSAmLVEwn4Eps0Q
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      # PLAINTEXT serves the compose network; EXTERNAL serves rg-sim and rg-load on the host.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:9094
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       # Single broker: internal topics (offsets, transactions for exactly-once) need RF 1.
@@ -27,6 +29,8 @@ services:
       KAFKA_LOG_MESSAGE_TIMESTAMP_AFTER_MAX_MS: 9223372036854775807
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_HEAP_OPTS: -Xms1g -Xmx1g
+    ports:
+      - "127.0.0.1:9094:9094"
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -143,6 +147,13 @@ services:
     build:
       context: ../../java/scorer
     image: railguard/scorer:dev
+    environment:
+      SCORER_KAFKA_BOOTSTRAPSERVERS: kafka:9092
+      SCORER_STREAMS_STATEDIR: /var/lib/railguard/streams
+      # G4 measurement knob: exactly-once commit interval (ADR-008).
+      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-100}
+    volumes:
+      - scorer-state:/var/lib/railguard/streams
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -206,6 +217,7 @@ services:
 
 volumes:
   kafka-data:
+  scorer-state:
   postgres-data:
   objectstore-data:
   prometheus-data:

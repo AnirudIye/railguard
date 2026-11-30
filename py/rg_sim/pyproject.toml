@@ -2,7 +2,21 @@
 name = "rg-sim"
 version = "0.1.0"
 requires-python = "==3.12.*"
-dependencies = []
+dependencies = [
+    "rg-common",
+    "confluent-kafka==2.16.2",
+    "numpy==2.5.5",
+    "polars==2.2.0",
+    "pyyaml==6.0.4",
+    "typer==0.29.3",
+]
+
+[project.scripts]
+rg-sim = "rg_sim.cli:sim_app"
+rg-load = "rg_sim.cli:load_app"
+
+[tool.uv.sources]
+rg-common = { workspace = true }
 
 [build-system]
 requires = ["uv_build==0.13.10"]

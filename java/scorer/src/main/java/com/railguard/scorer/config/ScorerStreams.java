@@ -1,0 +1,54 @@
+package com.railguard.scorer.config;
+
+import java.time.Duration;
+import java.util.Properties;
+import org.apache.kafka.streams.CloseOptions;
+import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.Topology;
+import org.springframework.context.SmartLifecycle;
+
+/**
+ * Runs the scorer topology for the life of the Spring context: exactly-once v2, persistent state
+ * under the configured state directory (spec 9.2, ADR-008).
+ */
+public final class ScorerStreams implements SmartLifecycle {
+
+  private final KafkaStreams streams;
+  private volatile boolean running;
+
+  public ScorerStreams(ScorerProperties props, Topology topology) {
+    Properties config = new Properties();
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, props.streams().applicationId());
+    config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, props.kafka().bootstrapServers());
+    config.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE_V2);
+    config.put(StreamsConfig.NUM_STREAM_THREADS_CONFIG, props.streams().threads());
+    config.put(StreamsConfig.COMMIT_INTERVAL_MS_CONFIG, props.streams().commitIntervalMs());
+    config.put(StreamsConfig.STATE_DIR_CONFIG, props.streams().stateDir());
+    this.streams = new KafkaStreams(topology, config);
+  }
+
+  public KafkaStreams.State state() {
+    return streams.state();
+  }
+
+  @Override
+  public void start() {
+    streams.start();
+    running = true;
+  }
+
+  /** Leaves the consumer group on a graceful stop, so a replacement takes over at once. */
+  @Override
+  public void stop() {
+    streams.close(
+        CloseOptions.groupMembershipOperation(CloseOptions.GroupMembershipOperation.LEAVE_GROUP)
+            .withTimeout(Duration.ofSeconds(30)));
+    running = false;
+  }
+
+  @Override
+  public boolean isRunning() {
+    return running;
+  }
+}

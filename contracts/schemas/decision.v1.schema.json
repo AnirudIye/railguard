@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://railguard.local/contracts/decision.v1.schema.json",
+  "title": "decision.v1",
+  "description": "One scorer decision (spec 6.2). Model fields are required only when mode is MODEL. Synthetic data only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "uetr", "event_time", "decision", "score", "model_name", "model_version", "rules_fired",
+    "reasons", "features", "feature_spec_version", "debtor_account", "creditor_account",
+    "amount_cents", "decided_at_wall", "mode"
+  ],
+  "properties": {
+    "uetr": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "event_time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "decision": { "enum": ["ALLOW", "HOLD", "BLOCK"] },
+    "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "model_name": { "type": ["string", "null"], "minLength": 1 },
+    "model_version": { "type": ["integer", "null"], "minimum": 1 },
+    "rules_fired": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^R\\d{3}$" },
+      "uniqueItems": true
+    },
+    "reasons": {
+      "type": "array",
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "AMOUNT_HIGH", "AMOUNT_VS_HISTORY", "NEW_PAYEE", "NEW_PAYEE_HIGH_AMOUNT",
+          "MANY_NEW_PAYEES", "BURST_OUTGOING", "FAST_FORWARDING", "PAYEE_FAN_IN",
+          "YOUNG_ACCOUNT", "YOUNG_PAYEE", "NIGHT_TIME", "ROUND_AMOUNT", "REMITTANCE_KEYWORD",
+          "FAIL_SAFE_REVIEW"
+        ]
+      }
+    },
+    "features": { "type": "array", "items": { "type": "number" } },
+    "feature_spec_version": { "type": ["string", "null"], "pattern": "^v\\d+$" },
+    "debtor_account": { "type": "string", "pattern": "^CA-9(0[1-9]|1[0-5])-\\d{12}$" },
+    "creditor_account": { "type": "string", "pattern": "^CA-9(0[1-9]|1[0-5])-\\d{12}$" },
+    "amount_cents": { "type": "integer", "minimum": 1 },
+    "decided_at_wall": { "type": "integer", "minimum": 0 },
+    "mode": { "enum": ["MODEL", "RULES_ONLY"] }
+  },
+  "if": { "properties": { "mode": { "const": "MODEL" } }, "required": ["mode"] },
+  "then": {
+    "properties": {
+      "score": { "type": "number" },
+      "model_name": { "type": "string" },
+      "model_version": { "type": "integer" },
+      "feature_spec_version": { "type": "string" },
+      "features": { "minItems": 25, "maxItems": 25 }
+    }
+  },
+  "else": {
+    "properties": {
+      "score": { "type": "null" },
+      "model_version": { "type": "null" }
+    }
+  }
+}

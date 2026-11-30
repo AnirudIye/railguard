@@ -28,13 +28,16 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Stubs in place
 
-- The scorer is a health-only Spring Boot stub. Replaced in M1.
+- The scorer decides with rule R000 only (hold at $10,000 or more). R000 is retired in M4.
+- The simulator is the minimal M1 retail world: no fraud, no labels, no business accounts. Replaced in M2.
 - registry-api is a health-only FastAPI stub. Replaced in M6.
+- RULES_ONLY mode has no R005 fail-safe yet. Added in M6.
 
 ## Open
 
-1. ADR-002 (M1) must record size-based retention for the simulation topics (plan gap G5).
-2. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
+3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -111,3 +114,51 @@ M0 demo passed.
 - Stubs in place: unchanged (the scorer and registry-api stubs).
 - Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download.
 - Commit: b36698d (the tests ran on this commit)
+
+## 2026-11-30 · M1 Walking skeleton
+
+- Done:
+  - Contracts: the `payment_event`, `decision` and `dlq_record` schemas with 19 golden JSON samples; the pacs.008.001.08 XSD (downloaded by Anirud; sha256 and licence note in `contracts/iso20022/README.md`); 21 golden XML samples with `expected.json`; the shared amounts table; `rules.v1.yaml` with R000.
+  - Python: pydantic models, the pacs.008 writer, `rg-sim generate`/`replay`/`inject`/`tail` and `rg-load collect`.
+  - Java: the ingest order D1 plus rule 11 (StAX, XSD, DLQ codes, XML lockdown), an exactly-once Kafka Streams topology with persistent UETR dedupe, R000 decisions, and a health check that waits for the stream.
+  - Tests and tooling: Testcontainers integration tests, `make e2e`, `make demo-m1`, ADR-002 and ADR-008, and the `e2e.yml` workflow (manual and nightly).
+- Decisions: zero amount goes to the DLQ as `PARSE_ERROR` (Anirud, 30 Nov). Pacs.008 version is .08 (RTR usage guide RTR_Exchange_UG2025_v1.3).
+- Tests (`make check test`): ruff and mypy clean. Python: 84 passed. Java: 74 passed, 0 failures, including `ScorerKafkaIntegrationTest`:
+  - exactly-once end to end: 50 payments, 5 duplicates and 3 malformed give 50 decisions and 3 DLQ records
+  - a restart with empty local state still drops the duplicate
+- Results:
+  - `make e2e` (seed 1796070678): 37,889 payments, 378 duplicates and 37 malformed gave 37,889 decisions (37,873 ALLOW, 16 HOLD), 37,889 unique UETRs, 0 duplicate decisions, 0 lost, and 37 DLQ records whose codes match the samples sent. All 8 checks ok.
+  - Exactly-once commit interval at a steady 200/s, one dev sim-day, single sub-topology, 3 stream threads, one run each, on Apple M5 Pro with the Colima VM at 8 CPUs and 10 GiB: commit.interval.ms=100 gave p50 14, p95 16, p99 17, max 70 ms; commit.interval.ms=10 gave p50 8, p95 11, p99 12, max 268 ms. An early signal for gap G4, not a claim (ADR-008).
+  - Dev world: 9,000 accounts and about 25,300 payments over 2 sim-days, generated in about 0.6 s.
+  - Secret scan: 24 commits scanned, no leaks found.
+- MVP demo: `make bootstrap up demo-m1` ran from a clean clone of commit ebe1ab2 under `$HOME`, after `make reset`, on the host JDK (Temurin 21.0.13.1). Exit 0. Output:
+
+```text
+uv sync --all-packages --locked
+Resolved 71 packages in 16ms
+Installed 69 packages in 143ms
+Gradle 9.9.3
+Launcher JVM:  21.0.13.1 (Eclipse Adoptium 21.0.13.1+2-LTS)
+All data in this demo is synthetic. Railguard never sees real bank data.
+== 1. Generate 2 sim-days of retail payments (seed 1796071336)
+== 2. Replay at 600x (one sim-day every 2.4 minutes); the first 15 decisions as they arrive:
+2027-01-04 00:00 e5e94735 ALLOW          $65.54 - - RULES_ONLY
+2027-01-04 00:00 4c2e6599 ALLOW          $24.03 - - RULES_ONLY
+2027-01-04 00:03 71f11d6a ALLOW         $105.62 - - RULES_ONLY
+...
+2027-01-04 00:02 2f30005d ALLOW       $3,308.07 - - RULES_ONLY
+...
+replayed 25276 payments
+== 3. Count what the scorer decided
+decisions: 25276 for 25276 payments, outcomes {'ALLOW': 25266, 'HOLD': 10}, lost 0
+== 4. Re-send 100 payments and send 10 malformed messages
+re-sent 100 payments -> 0 new decisions
+sent 10 malformed -> 10 DLQ records {'PARSE_ERROR': 7, 'UNSUPPORTED_CURRENCY': 1, 'MISSING_UETR': 1, 'XSD_INVALID': 1}
+M1 demo passed.
+```
+
+- Also checked: `demo-m0.sh` still passes on the M1 stack, and the scorer logs ECS JSON.
+- Stubs in place: R000 (removed in M4), the minimal simulator (M2), the registry-api stub (M6), RULES_ONLY without R005 (M6).
+- Open: see "Open" above (Colima mounts, dedupe eviction cost, XSD redistribution). The `e2e.yml` workflow hasn't run on GitHub yet.
+- Next: M2 realistic world (behaviours, fraud injectors, labels, drift config, reference features). Its detailed plan comes first.
+- Commit: ebe1ab2 (the demo ran on this commit)
