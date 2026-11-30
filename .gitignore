@@ -1,0 +1,14 @@
+.env
+/data/
+/artifacts/
+/reports/
+/bench/tmp/
+*.parquet
+*.onnx
+.venv/
+build/
+.gradle/
+node_modules/
+.superpowers/
+!**/tests/golden/**
+.coverage

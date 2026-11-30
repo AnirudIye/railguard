@@ -1,0 +1,113 @@
+# Railguard progress
+
+The build log for Railguard. The brief is [RAILGUARD_SPEC.md](RAILGUARD_SPEC.md) and the plan is [docs/superpowers/plans/2026-11-30-railguard.md](docs/superpowers/plans/2026-11-30-railguard.md). New entries go at the bottom, in the format from spec §2.2.
+
+## Laptop
+
+Confirmed by Anirud on 30 Nov 2026.
+
+| Item | Value |
+| --- | --- |
+| CPU | Apple M5 Pro, 15 cores |
+| RAM | 24 GB |
+| OS | macOS 27.2.1, arm64 |
+| Docker | Colima VM (vz, aarch64), 8 CPUs, 10 GiB, 100 GiB disk; Docker server 29.5.2 |
+
+## Answers to open questions
+
+Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
+
+1. Laptop specs: confirmed, as above.
+2. GitHub: private repo `AnirudIye/railguard`. Set up CI now. Push only when Anirud asks.
+3. M10 (credit model): decide after M9.
+4. Identities: keep `anirud.dev` and `anirud.validator`.
+5. Java: stay on 21.
+6. JDK: Temurin 21 through Homebrew (`brew install --cask temurin@21`, which Anirud runs because it needs his password).
+7. Gradle: the wrapper may download the Gradle distribution from services.gradle.org, pinned by sha256.
+8. Commits: author `AnirudIye` with the GitHub noreply email. No AI co-author or attribution lines.
+
+## Stubs in place
+
+- The scorer is a health-only Spring Boot stub. Replaced in M1.
+- registry-api is a health-only FastAPI stub. Replaced in M6.
+
+## Open
+
+1. ADR-002 (M1) must record size-based retention for the simulation topics (plan gap G5).
+2. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
+
+## 2026-11-30 · M0 Bootstrap
+
+- Done: repo layout; uv workspace with 7 packages; Gradle 9.9.3 wrapper; Spring Boot 4.2.0 scorer stub (actuator health, Prometheus metrics, Spotless, Error Prone, JaCoCo); FastAPI registry-api stub; compose stack (Kafka 4.4.0 in KRaft mode, Postgres 17.12, SeaweedFS 4.56, Prometheus 3.16.0, Grafana 13.2.7, scorer, registry-api); 6 topics; empty "Railguard runtime" dashboard with the synthetic-data notice; Makefile M0 targets; ADR-001 with the pre-build checklist.
+- Layout: added `scripts/` for demo scripts. It isn't in spec §5.2.
+- Commands: `make check test` → ruff "All checks passed!", "10 files already formatted"; mypy "Success: no issues found in 10 source files"; pytest "2 passed"; Gradle "BUILD SUCCESSFUL" (JUnit: tests="1" failures="0").
+- Results (details in ADR-001):
+  - skl2onnx converts `HistGradientBoostingClassifier` at opset 22 within 1e-5, after pinning protobuf 6.33.6.
+  - Spring Boot 4.2.0 manages kafka-clients 4.4.0, matching the 4.4.0 broker.
+  - The onnxruntime 1.32.0 jar ships osx-aarch64 and linux-aarch64 native libraries.
+  - MinIO has published no community images since October 2025, so the object store is SeaweedFS.
+  - Kafka 4.4.0 defaults `log.message.timestamp.after.max.ms` to 3600000. It's overridden, and the demo checks it.
+- MVP demo: `CI=1 make bootstrap up demo-m0 GRADLE=<eclipse-temurin:21-jdk wrapper>` ran from a clean clone of commit 5250f64 (under `$HOME`), after `make reset`. `CI=1` only skips opening the browser. Exit 0. Output:
+
+```text
+uv sync --all-packages --locked
+Resolved 54 packages in 15ms
+Installed 52 packages in 144ms
+Gradle 9.9.3
+BUILD SUCCESSFUL in 4s
+Service         Health URL                                   Status
+kafka           kafka:9092 (inside the compose network)      healthy
+kafka-init      (one-shot: creates topics)                   exited (exit 0)
+postgres        postgres:5432 (inside the compose network)   healthy
+objectstore     http://127.0.0.1:8333/healthz                healthy
+objectstore-init (one-shot: creates the railguard bucket)     exited (exit 0)
+registry-api    http://127.0.0.1:8081/healthz                healthy
+scorer          http://127.0.0.1:8080/actuator/health        healthy
+prometheus      http://127.0.0.1:9090/-/healthy              healthy
+grafana         http://127.0.0.1:3000/api/health             healthy
+
+ok   all services healthy, init jobs exited 0
+ok   6 topics with the configured partitions and retention
+ok   broker accepts simulated future event times
+ok   bucket railguard exists, anonymous access denied
+ok   Grafana dashboard 'Railguard runtime' is provisioned
+M0 demo passed.
+```
+
+- Final-review fixes (after the clean-clone run), both verified:
+  - `make up` after `make down` failed. SeaweedFS's S3 `/healthz` answered before its master had a raft leader, the bucket list errored, and the create then hit "already exists" with exit 1, so registry-api never started. Fix: the objectstore healthcheck also waits for `IsLeader:true`, and the init counts "already exists" as success. Three down/up cycles with kept volumes each passed the demo ("already exists"); a run on wiped volumes passed with "created bucket".
+  - Kafka CLI tools in the broker container inherited `KAFKA_HEAP_OPTS=-Xms1g -Xmx1g`: `-XX:+PrintCommandLineFlags` showed `MaxHeapSize=1073741824` for the healthcheck JVM, inside a 1.5 GB limit. The healthcheck and the demo's Kafka calls now set `-Xmx128m`, and `demo-m0.sh` checks it.
+- Stubs in place: the scorer stub (removed in M1) and the registry-api stub (removed in M6).
+- Open: see "Open" above (host-JDK re-run, ADR-002 retention note, Colima mounts).
+- Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download (file name, URL, size).
+- Commit: 5250f64 (the demo ran on this commit)
+
+## 2026-11-30 · M0 verification (PR #1)
+
+- Done: Anirud installed Temurin 21.0.13.1, which resolves the host-JDK item that was under Open. M0 was then tested end to end before moving on to M1.
+- Host JDK, fresh clone: `gh repo clone` of `m0-bootstrap` at b36698d, then `CI=1 make bootstrap check test up demo-m0` with the default `./gradlew`. Exit 0. Gradle 9.9.3 on Temurin 21.0.13.1; ruff and mypy clean; pytest "2 passed"; JUnit tests="1" failures="0"; "M0 demo passed."
+- CI on PR #1 (b36698d), all passed:
+  - python: ruff, mypy, "2 passed", 100% line coverage
+  - java: `check jacocoTestReport`, BUILD SUCCESSFUL
+  - secrets: "11 commits scanned", "no leaks found"
+- Edge cases against the running stack, all passed:
+  - compose refuses to start when `.env` values are missing
+  - `.env` is untracked and `.env.example` is tracked
+  - `kafka-init` and `objectstore-init` re-run cleanly against existing data
+  - Kafka round-trips records stamped 2027-01-04 and 2025-01-01 (checked with confluent-kafka 2.16.2)
+  - Postgres answers with the `.env` credentials
+  - object store: signed put, get and delete work, and anonymous get is refused
+  - Grafana refuses anonymous API calls, and its Prometheus datasource is healthy
+  - Prometheus reports `up{job="scorer"} == 1`
+  - the scorer returns 404 for `/actuator/env`
+  - every published port binds to 127.0.0.1
+  - memory limits match spec §12.1
+  - the scorer and registry-api run as uid 10001
+  - Kafka, the scorer and registry-api come back healthy after a restart
+  - a second `compose up --wait` on a running stack succeeds
+  - a second `make bootstrap` keeps an edited `.env`
+  - `demo-m0.sh` exits 1 with "FAIL: kafka is not healthy" when the stack is down
+  - the demo still passes after all of the above
+- Stubs in place: unchanged (the scorer and registry-api stubs).
+- Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download.
+- Commit: b36698d (the tests ran on this commit)
