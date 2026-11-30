@@ -43,7 +43,8 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | protobuf | 6.33.6 (see the note below) | M0 |
 | fastapi | 0.165.0 | M0 |
 | uvicorn | 0.55.0 | M0 |
-| httpx | 0.29.0 | M0 |
+| httpx2 (dev only, used by Starlette's `TestClient`) | 2.17.0 | M0 |
+| httpx | 0.29.0 | M5 |
 | pytest | 9.2.0 | M0 |
 | pytest-cov | 7.1.0 | M0 |
 | hypothesis | 6.170.27 | M0 |
@@ -98,7 +99,7 @@ Looked up on 30 Nov 2026. Libraries come from each artifact's `maven-metadata.xm
 
 **Error Prone without its Gradle plugin.** The `net.ltgt.errorprone` plugin is published only to the Gradle Plugin Portal, not to Maven Central. Instead, `scorer/build.gradle.kts` passes the javac flags from errorprone.info/docs/installation directly: a forked compiler with the `--add-exports` and `--add-opens` flags, `-Xplugin:ErrorProne`, `-XDcompilePolicy=simple`, `--should-stop=ifError=FLOW` and `-XDaddTypeAnnotationsToSymbol=true` (needed on JDK 21). `error_prone_core` goes on the annotation processor path. To check the wiring, a class containing `new Exception();` was compiled, and the build failed with `[DeadException] Exception created but not thrown`. Everything Gradle needs resolves from Maven Central.
 
-**Images.** The scorer runs on `eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d`, a multi-arch index that includes linux/arm64. `gradle:9.9-jdk21` was used once to generate the wrapper.
+**Images.** The scorer runs on `eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d`, a multi-arch index that includes linux/arm64. `gradle:9.9-jdk21` was used once to generate the wrapper. registry-api runs on `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (multi-arch, includes linux/arm64), with uv 0.13.10 installed from PyPI.
 
 ## Pre-build verification checklist (spec §5.1)
 
