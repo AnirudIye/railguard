@@ -1,0 +1,7 @@
+{
+  "uetr": "3c6b1d2e-9f4a-4b7c-8d1e-2f3a4b5c6d7e",
+  "is_fraud": true,
+  "fraud_type": "MULE",
+  "labelled_at": "2027-02-01T00:00:00.000Z",
+  "source": "INVESTIGATION"
+}

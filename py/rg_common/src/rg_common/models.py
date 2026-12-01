@@ -98,3 +98,11 @@ class DlqRecord(_Contract):
     raw: str = Field(max_length=65536)
     kafka_partition: int = Field(ge=0)
     kafka_offset: int = Field(ge=0)
+
+
+class Label(_Contract):
+    uetr: Uetr
+    is_fraud: Literal[True]
+    fraud_type: Literal["ATO", "APP_SCAM", "MULE", "STRUCTURING"]
+    labelled_at: UtcMillis
+    source: Literal["CUSTOMER_REPORT", "INVESTIGATION"]

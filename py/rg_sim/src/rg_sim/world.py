@@ -25,6 +25,7 @@ from rg_sim.injectors.app_scam import app_incidents
 from rg_sim.injectors.ato import ato_incidents
 from rg_sim.injectors.mule import IncidentLog, build_rings
 from rg_sim.injectors.structuring import recruit_structuring_rings
+from rg_sim.labels import LABEL_SCHEMA, draw_labels
 from rg_sim.population import Population, build_population
 
 PAYMENT_EVENT_COLUMNS = [
@@ -161,6 +162,7 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     parts = out_dir / "parts"
     parts.mkdir(exist_ok=True)
     rows = 0
+    labels: list[pl.DataFrame] = []
     for day in range(config.days):
         buckets.add(_with_normal_ground_truth(normal_payments(day, pop, rng, config, state, tz)))
         # From drift.start_day (1-based) on, new proceeds go to the structuring rings (spec 7.7).
@@ -180,11 +182,24 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
             events["amount_cents"].to_numpy(),
         )
         frame = _finalise(events, pop, rng, rows)
+        # Labels only for payments that exist, so a chain cut at the run's end leaves no orphan.
+        fraud = frame.filter(pl.col("gt_is_fraud")).select(
+            "uetr",
+            "gt_fraud_type",
+            event_ms=pl.col("created_at")
+            .str.to_datetime("%Y-%m-%dT%H:%M:%S%.3fZ", time_unit="ms", time_zone="UTC")
+            .dt.epoch("ms"),
+        )
+        labels.append(draw_labels(fraud, rng, config))
         frame.write_parquet(parts / f"day-{day:03d}.parquet", compression="zstd")
         rows += frame.height
     day_files = sorted(parts.glob("day-*.parquet"))
     pl.scan_parquet(day_files).sink_parquet(out_dir / "payments.parquet", compression="zstd")
     shutil.rmtree(parts)
+    all_labels = pl.concat(labels) if labels else pl.DataFrame(schema=LABEL_SCHEMA)
+    all_labels.sort("labelled_at", "uetr").write_parquet(
+        out_dir / "labels.parquet", compression="zstd"
+    )
 
     ring_of = np.full(pop.n, -1, dtype=np.int64)
     for ring in rings + structuring_rings:
@@ -219,10 +234,10 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
             "polars": pl.__version__,
         },
         "git_commit": _git_commit(),
-        "counts": {"accounts": pop.n, "payments": rows},
+        "counts": {"accounts": pop.n, "payments": rows, "labels": all_labels.height},
         "files": {
             f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest()
-            for f in ("accounts.parquet", "payments.parquet")
+            for f in ("accounts.parquet", "labels.parquet", "payments.parquet")
         },
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")

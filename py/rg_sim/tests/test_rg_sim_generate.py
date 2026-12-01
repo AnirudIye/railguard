@@ -78,7 +78,7 @@ def test_manifest_lists_sha256_of_every_output(run: tuple[Path, dict[str, Any]])
     out, manifest = run
     on_disk = json.loads((out / "manifest.json").read_text())
     assert on_disk == manifest
-    assert set(manifest["files"]) == {"accounts.parquet", "payments.parquet"}
+    assert set(manifest["files"]) == {"accounts.parquet", "labels.parquet", "payments.parquet"}
     assert manifest["run_id"] == "small"
     assert manifest["counts"]["payments"] == _payments(out).height
 
