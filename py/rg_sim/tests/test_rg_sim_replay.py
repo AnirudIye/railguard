@@ -5,7 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
+from rg_common.contracts import CONTRACTS_DIR
 from rg_common.pacs008 import render_pacs008, xsd_validate
 from rg_sim.collect import summarise
 from rg_sim.config import SimConfig
@@ -14,13 +16,9 @@ from rg_sim.inject import duplicate_messages, malformed_messages
 from rg_sim.replay import load_run, payment_messages, plan_schedule, select_days
 from rg_sim.tail import format_decision
 
-SMALL = {
-    "seed": 11,
-    "start": "2027-01-04T00:00:00Z",
-    "days": 3,
-    "accounts": {"retail": 150, "institutions": [901, 905, 911]},
-    "behaviour": {"timezone_for_diurnal": "America/Toronto", "retail_payments_per_day_mean": 1.2},
-}
+SMALL = yaml.safe_load((CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml").read_text())
+SMALL.update({"seed": 11, "days": 3})
+SMALL["accounts"].update({"retail": 150, "business": 20, "new_accounts_per_day": 1})
 
 
 @pytest.fixture(scope="module")

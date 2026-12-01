@@ -1,11 +1,26 @@
-# End-to-end test world (spec 13.1): the dev world over 3 sim-days.
-# M2 grows this file to the full spec 7.2 config (30 days, business accounts, fraud, drift).
+# End-to-end test world (spec 13.1): the dev world over 3 sim-days. Synthetic data only.
 seed: 20270104
 start: "2027-01-04T00:00:00Z"
 days: 3
 accounts:
   retail: 9000
+  business: 1000
   institutions: [901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912, 913, 914, 915]
+  new_accounts_per_day: 4
 behaviour:
   timezone_for_diurnal: "America/Toronto"
   retail_payments_per_day_mean: 1.4
+  business_payments_per_day_mean: 6.0
+  new_payee_rate_per_month: 1.5
+fraud:
+  ato_monthly_prob: 0.005
+  app_scam_monthly_prob: 0.004
+  mule_rings: 6
+  mule_ring_size: [3, 15]
+  report_prob: {ATO: 0.9, APP_SCAM: 0.7, MULE: 0.5, STRUCTURING: 0.5}
+  report_delay_days_median: {ATO: 3, APP_SCAM: 10, MULE: 20, STRUCTURING: 12}
+  report_delay_days_max: 60
+drift:
+  enabled: true
+  start_day: 100 # beyond the dev world's 30 days, so dev has no drift
+  scenario: structuring

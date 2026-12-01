@@ -9,18 +9,15 @@ from typing import Any
 import jsonschema
 import polars as pl
 import pytest
+import yaml
 
 from rg_common.contracts import CONTRACTS_DIR, load_schema
 from rg_sim.config import SimConfig, load_config
 from rg_sim.generate import PAYMENT_EVENT_COLUMNS, generate
 
-SMALL = {
-    "seed": 7,
-    "start": "2027-01-04T00:00:00Z",
-    "days": 2,
-    "accounts": {"retail": 200, "institutions": [901, 902, 903, 915]},
-    "behaviour": {"timezone_for_diurnal": "America/Toronto", "retail_payments_per_day_mean": 1.4},
-}
+SMALL = yaml.safe_load((CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml").read_text())
+SMALL.update({"seed": 7, "days": 2})
+SMALL["accounts"].update({"retail": 200, "business": 20, "new_accounts_per_day": 1})
 
 
 @pytest.fixture(scope="module")
