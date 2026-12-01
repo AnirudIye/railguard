@@ -15,6 +15,7 @@ from rg_sim.config import SimConfig
 from rg_sim.injectors.app_scam import APP_TEMPLATES, app_incidents
 from rg_sim.injectors.ato import ato_incidents
 from rg_sim.injectors.mule import IncidentLog, build_rings, forward_chain
+from rg_sim.injectors.structuring import recruit_structuring_rings
 from rg_sim.population import build_population
 from rg_sim.world import build
 
@@ -170,3 +171,100 @@ def test_accounts_ground_truth_flags_match_injected_incidents(fraud_world: Path)
         accounts.filter(pl.col("compromised_at").is_not_null())["account_id"].to_list()
     )
     assert ato_victims <= compromised
+
+
+# --- Structuring drift (spec 7.7) ---------------------------------------------------------
+
+THRESHOLD = 500_000  # R001's amount condition, $5,000
+
+
+def drift_config(days: int = 12, start_day: int = 6) -> SimConfig:
+    cfg = config(days=days, ato=0.3, app=0.3, seed=41)
+    raw = cfg.model_dump(mode="json")
+    raw["drift"].update({"enabled": True, "start_day": start_day})
+    raw["accounts"]["new_accounts_per_day"] = 15  # enough recruits per institution in a tiny world
+    return SimConfig.model_validate(raw)
+
+
+@pytest.fixture(scope="module")
+def drift_world(tmp_path_factory: pytest.TempPathFactory) -> tuple[SimConfig, Path]:
+    cfg = drift_config()
+    out = tmp_path_factory.mktemp("runs") / "drift"
+    build(cfg, out)
+    return cfg, out
+
+
+def _days(frame: pl.DataFrame) -> pl.Series:
+    start_ms = int(datetime(2027, 1, 4, tzinfo=UTC).timestamp() * 1000)
+    millis = (
+        pl.col("created_at")
+        .str.to_datetime("%Y-%m-%dT%H:%M:%S%.3fZ", time_unit="ms", time_zone="UTC")
+        .dt.epoch("ms")
+    )
+    return frame.select((millis - start_ms) // DAY_MS)["created_at"]
+
+
+def test_no_structuring_before_start_day(drift_world: tuple[SimConfig, Path]) -> None:
+    cfg, out = drift_world
+    payments = pl.read_parquet(out / "payments.parquet")
+    structuring = payments.filter(pl.col("gt_fraud_type") == "STRUCTURING")
+    assert structuring.height > 0
+    assert _days(structuring).min() >= cfg.drift.start_day - 1  # type: ignore[operator]
+
+
+def test_structuring_pieces_are_90_to_99_percent_of_threshold(
+    drift_world: tuple[SimConfig, Path],
+) -> None:
+    _, out = drift_world
+    pieces = pl.read_parquet(out / "payments.parquet").filter(
+        pl.col("gt_fraud_type") == "STRUCTURING"
+    )["amount_cents"]
+    assert pieces.min() >= 0.90 * THRESHOLD  # type: ignore[operator]
+    assert pieces.max() < THRESHOLD  # type: ignore[operator]
+
+
+def test_structuring_uses_the_least_mule_heavy_institution() -> None:
+    cfg = drift_config()
+    pop, rings, rng = setup(cfg)
+    recruited = recruit_structuring_rings(pop, rings, rng, cfg)
+    assert recruited and all(r.structuring for r in recruited)
+    members = np.concatenate([r.members for r in recruited])
+    institutions = set(pop.institution[members].tolist())
+    assert len(institutions) == 1
+    target = institutions.pop()
+    window = (pop.open_day >= cfg.drift.start_day - 8) & (pop.open_day <= cfg.drift.start_day - 2)
+    assert window[members].all()
+    old_mules = np.concatenate([r.members for r in rings])
+    counts = {i: int((pop.institution[old_mules] == i).sum()) for i in cfg.accounts.institutions}
+    eligible = [i for i in cfg.accounts.institutions if counts[i] <= counts[target]]
+    assert counts[target] == min(counts[i] for i in eligible)
+    assert not set(members.tolist()) & set(old_mules.tolist())
+
+
+def test_structuring_chains_have_3_to_6_hops() -> None:
+    cfg = drift_config()
+    pop, rings, rng = setup(cfg)
+    ring = recruit_structuring_rings(pop, rings, rng, cfg)[0]
+    entry = int(ring.open_members(pop, cfg.drift.start_day)[0])
+    start = int(datetime(2027, 1, 12, tzinfo=UTC).timestamp() * 1000)
+    for _ in range(20):
+        chain = forward_chain(
+            ring,
+            pop,
+            entry,
+            start,
+            2_000_000,
+            rng,
+            day=cfg.drift.start_day,
+            scenario_id="ATO-000009",
+            threshold_cents=THRESHOLD,
+        )
+        pieces = chain.filter(pl.col("payee") == ring.cash_out).height
+        assert pieces >= 1 and chain.height % pieces == 0
+        assert 3 <= chain.height // pieces <= 6
+
+
+def test_no_payment_outside_the_run_window(drift_world: tuple[SimConfig, Path]) -> None:
+    cfg, out = drift_world
+    days = _days(pl.read_parquet(out / "payments.parquet", columns=["created_at"]))
+    assert days.min() >= 0 and days.max() < cfg.days  # type: ignore[operator]

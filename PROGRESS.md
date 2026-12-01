@@ -38,6 +38,7 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
 2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
+4. `rg_sim/world.py` holds R001's $5,000 threshold as a constant for structuring drift. Read it from `rules.v1.yaml` once the shared rule grammar exists (M2 Task 9).
 
 ## 2026-11-30 · M0 Bootstrap
 

@@ -24,6 +24,7 @@ from rg_sim.config import SimConfig
 from rg_sim.injectors.app_scam import app_incidents
 from rg_sim.injectors.ato import ato_incidents
 from rg_sim.injectors.mule import IncidentLog, build_rings
+from rg_sim.injectors.structuring import recruit_structuring_rings
 from rg_sim.population import Population, build_population
 
 PAYMENT_EVENT_COLUMNS = [
@@ -44,6 +45,8 @@ PAYMENT_EVENT_COLUMNS = [
     "remittance_text",
 ]
 GROUND_TRUTH_COLUMNS = ["gt_is_fraud", "gt_fraud_type", "gt_scenario_id", "gt_payment_type"]
+# TODO(PROGRESS Open 4): read R001's amount threshold from rules.v1.yaml (M2 Task 9).
+R001_AMOUNT_CENTS = 500_000
 GT_SCHEMA = {"gt_is_fraud": pl.Boolean, "gt_fraud_type": pl.String, "gt_scenario_id": pl.String}
 
 
@@ -149,6 +152,7 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     pop = build_population(config, rng)
     state = PayeeState.initial(pop)
     rings = build_rings(pop, rng, config)
+    structuring_rings = recruit_structuring_rings(pop, rings, rng, config)
     log = IncidentLog()
     tz = ZoneInfo(config.behaviour.timezone_for_diurnal)
     start_ms = int(config.start.timestamp() * 1000)
@@ -159,8 +163,13 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     rows = 0
     for day in range(config.days):
         buckets.add(_with_normal_ground_truth(normal_payments(day, pop, rng, config, state, tz)))
-        buckets.add(ato_incidents(day, pop, balances, rings, rng, config, tz, log))
-        buckets.add(app_incidents(day, pop, rings, rng, config, tz, log))
+        # From drift.start_day (1-based) on, new proceeds go to the structuring rings (spec 7.7).
+        drifting = bool(structuring_rings) and day >= config.drift.start_day - 1
+        active = structuring_rings if drifting else rings
+        buckets.add(
+            ato_incidents(day, pop, balances, active, rng, config, tz, log, R001_AMOUNT_CENTS)
+        )
+        buckets.add(app_incidents(day, pop, active, rng, config, tz, log, R001_AMOUNT_CENTS))
         events = buckets.pop(day)
         if events.height == 0:
             events = pl.DataFrame(schema=EVENT_SCHEMA | GT_SCHEMA)
@@ -178,7 +187,7 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     shutil.rmtree(parts)
 
     ring_of = np.full(pop.n, -1, dtype=np.int64)
-    for ring in rings:
+    for ring in rings + structuring_rings:
         ring_of[ring.members] = ring.ring_id
     compromised = np.full(pop.n, -1, dtype=np.int64)
     for account, at_ms in log.compromised_at.items():
