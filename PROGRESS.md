@@ -39,6 +39,7 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
 4. `rg_sim/world.py` holds R001's $5,000 threshold as a constant for structuring drift. Read it from `rules.v1.yaml` once the shared rule grammar exists (M2 Task 9).
+5. In the full world, structuring adds only about 30 to 50 payments a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band (`data/runs/full/report.html`, drift chart). Score and feature distribution checks (PSI, CSI) may not breach. The early-recall drop is the likelier signal. M8 must decide whether to make the drift scenario stronger (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
 
 ## 2026-11-30 · M0 Bootstrap
 

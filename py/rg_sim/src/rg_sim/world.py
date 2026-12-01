@@ -259,6 +259,7 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     # Timing varies run to run, so it lives apart from the deterministic file hashes.
     manifest["timing"] = {"generation_seconds": round(time.perf_counter() - started, 2)}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    (out_dir / "config.json").write_text(config.model_dump_json(indent=2) + "\n")
     return manifest
 
 
