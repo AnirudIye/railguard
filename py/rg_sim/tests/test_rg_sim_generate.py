@@ -91,3 +91,46 @@ def test_dev_world_has_large_one_offs_at_their_share(tmp_path: Path) -> None:
     counts = dict(kinds.group_by("gt_payment_type").len().iter_rows())
     discretionary = counts["P2P"] + counts["PURCHASE"] + counts["ONE_OFF"]
     assert counts["ONE_OFF"] / discretionary == pytest.approx(0.003, rel=0.3)
+
+
+def _fraud_config(seed: int) -> SimConfig:
+    raw = yaml.safe_load(yaml.safe_dump(SMALL))
+    raw.update({"seed": seed, "days": 8})
+    raw["accounts"].update({"retail": 300, "business": 30, "new_accounts_per_day": 3})
+    raw["fraud"].update({"ato_monthly_prob": 0.3, "app_scam_monthly_prob": 0.3})
+    return SimConfig.model_validate(raw)
+
+
+def test_same_seed_gives_identical_files_including_labels(tmp_path: Path) -> None:
+    a = generate(_fraud_config(5), tmp_path / "a")
+    b = generate(_fraud_config(5), tmp_path / "b")
+    assert a["files"] == b["files"]
+    assert set(a["files"]) == {"accounts.parquet", "labels.parquet", "payments.parquet"}
+    assert a["counts"]["labels"] > 0
+
+
+def test_different_seed_gives_different_payments(tmp_path: Path) -> None:
+    a = generate(_fraud_config(5), tmp_path / "a")
+    b = generate(_fraud_config(6), tmp_path / "b")
+    assert a["files"]["payments.parquet"] != b["files"]["payments.parquet"]
+
+
+def test_manifest_fraud_counts_match_payments_and_labels(tmp_path: Path) -> None:
+    manifest = generate(_fraud_config(5), tmp_path / "w")
+    payments = pl.read_parquet(tmp_path / "w" / "payments.parquet")
+    labels = pl.read_parquet(tmp_path / "w" / "labels.parquet")
+    fraud = manifest["fraud"]
+    by_type = dict(
+        payments.filter(pl.col("gt_is_fraud")).group_by("gt_fraud_type").len().iter_rows()
+    )
+    assert fraud["payments_by_type"] == by_type
+    reported = dict(labels.group_by("fraud_type").len().iter_rows())
+    for kind, count in by_type.items():
+        assert fraud["reported_share_by_type"][kind] == pytest.approx(reported.get(kind, 0) / count)
+    assert (
+        fraud["incidents_by_type"]["ATO"]
+        >= payments.filter(pl.col("gt_fraud_type") == "ATO")["gt_scenario_id"].n_unique()
+    )
+    assert manifest["counts"]["accounts_by_type"] == {"retail": 300 + 3 * 8, "business": 30}
+    assert manifest["mule_rings"]["count"] == len(manifest["mule_rings"]["sizes"])
+    assert "generation_seconds" in manifest["timing"]

@@ -11,6 +11,7 @@ import json
 import platform
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -148,6 +149,7 @@ def _with_normal_ground_truth(frame: pl.DataFrame) -> pl.DataFrame:
 
 def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     """Write accounts.parquet, payments.parquet and manifest.json; return the manifest."""
+    started = time.perf_counter()
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(config.seed)
     pop = build_population(config, rng)
@@ -234,14 +236,48 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
             "polars": pl.__version__,
         },
         "git_commit": _git_commit(),
-        "counts": {"accounts": pop.n, "payments": rows, "labels": all_labels.height},
+        "counts": {
+            "accounts": pop.n,
+            "accounts_by_type": {
+                "retail": int((~pop.is_business).sum()),
+                "business": int(pop.is_business.sum()),
+            },
+            "payments": rows,
+            "labels": all_labels.height,
+        },
+        "fraud": _fraud_summary(out_dir, all_labels, log),
+        "mule_rings": {
+            "count": len(rings) + len(structuring_rings),
+            "structuring_count": len(structuring_rings),
+            "sizes": [len(r.members) for r in rings + structuring_rings],
+        },
         "files": {
             f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest()
             for f in ("accounts.parquet", "labels.parquet", "payments.parquet")
         },
     }
+    # Timing varies run to run, so it lives apart from the deterministic file hashes.
+    manifest["timing"] = {"generation_seconds": round(time.perf_counter() - started, 2)}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return manifest
+
+
+def _fraud_summary(out_dir: Path, labels: pl.DataFrame, log: IncidentLog) -> dict[str, Any]:
+    """Ground-truth fraud counts for the manifest and the data report (rg_sim only, spec 7.4)."""
+    by_type = dict(
+        pl.scan_parquet(out_dir / "payments.parquet")
+        .filter(pl.col("gt_is_fraud"))
+        .group_by("gt_fraud_type")
+        .len()
+        .collect()
+        .iter_rows()
+    )
+    reported = dict(labels.group_by("fraud_type").len().iter_rows())
+    return {
+        "incidents_by_type": {"ATO": log.counts["ATO"], "APP_SCAM": log.counts["APP_SCAM"]},
+        "payments_by_type": by_type,
+        "reported_share_by_type": {k: reported.get(k, 0) / n for k, n in by_type.items()},
+    }
 
 
 def _git_commit() -> str:
