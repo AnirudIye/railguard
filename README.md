@@ -13,7 +13,7 @@ make bootstrap
 make demo-m2
 ```
 
-`make demo-m2` takes about 3 minutes:
+`make demo-m2` takes about a minute once the Docker images are pulled:
 
 1. It generates a 30-day synthetic world of 10,000 retail and business accounts, with account takeover, APP scams and mule rings injected, and fraud reports that arrive late or never.
 2. It writes the data report (`report.html`) and opens it.
