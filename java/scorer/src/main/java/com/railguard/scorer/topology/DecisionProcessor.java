@@ -2,6 +2,7 @@ package com.railguard.scorer.topology;
 
 import com.railguard.scorer.decision.Decision;
 import com.railguard.scorer.ingest.PaymentEvent;
+import com.railguard.scorer.rules.RuleInputs;
 import com.railguard.scorer.rules.RuleSet;
 import java.util.function.LongSupplier;
 import org.apache.kafka.streams.processor.api.Processor;
@@ -28,7 +29,8 @@ final class DecisionProcessor implements Processor<String, PaymentEvent, String,
   @Override
   public void process(Record<String, PaymentEvent> record) {
     PaymentEvent event = record.value();
-    Decision decision = Decision.rulesOnly(event, rules.evaluate(event), wallClock.getAsLong());
+    RuleInputs in = new RuleInputs(event.amountCents(), Decision.Mode.RULES_ONLY, null);
+    Decision decision = Decision.rulesOnly(event, rules.evaluate(in), wallClock.getAsLong());
     context.forward(record.withValue(Json.bytes(decision)));
   }
 }

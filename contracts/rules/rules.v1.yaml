@@ -1,9 +1,52 @@
-# Rule set v1 (spec 9.6). Evaluated on the same inputs in Python (baselines) and Java (live).
-# M1 holds only the walking-skeleton rule R000; R001-R005 arrive in M4 and M6, and R000 is
-# retired in M4.
+# Rule set v1 (spec 9.6). One file, evaluated the same way in Python (baselines) and Java (live).
+# A rule fires when every condition in `when` holds. A condition names one input and exactly one
+# comparator (eq, lt, lte, gt, gte). Inputs: amount_cents, mode (MODEL or RULES_ONLY), any
+# feature from features.v1.yaml, or amount_share_of_inflow_1h = amount_cents /
+# (expm1(dbt_in_sum_log_1h) * 100), undefined (the rule doesn't fire) when that inflow is 0.
+# A rule whose inputs aren't available (features before M4) doesn't fire.
+# Roles: skeleton (M1 only, retired in M4), fraud (the rules-only baseline), fail_safe (ADR-012).
 version: v1
 rules:
   - id: R000
+    role: skeleton
     outcome: HOLD
     code: AMOUNT_HIGH
-    amount_cents_gte: 1000000
+    when:
+      - {input: amount_cents, gte: 1000000}
+  - id: R001
+    role: fraud
+    outcome: HOLD
+    code: NEW_PAYEE_HIGH_AMOUNT
+    when:
+      - {input: dbt_new_payee, eq: 1}
+      - {input: amount_cents, gte: 500000}
+  - id: R002
+    role: fraud
+    outcome: HOLD
+    code: MANY_NEW_PAYEES
+    when:
+      - {input: dbt_new_payees_24h, gte: 4}
+  - id: R003
+    role: fraud
+    outcome: HOLD
+    code: YOUNG_ACCOUNT
+    when:
+      - {input: dbt_age_days, lt: 2}
+      - {input: amount_cents, gte: 100000}
+  - id: R004
+    role: fraud
+    outcome: HOLD
+    code: FAST_FORWARDING
+    when:
+      - {input: dbt_in_sum_log_1h, gt: 0}
+      - {input: dbt_secs_since_last_in, gte: 0} # keeps the -1 "never" sentinel from passing
+      - {input: dbt_secs_since_last_in, lt: 1800}
+      - {input: dbt_new_payee, eq: 1}
+      - {input: amount_share_of_inflow_1h, gte: 0.8}
+  - id: R005
+    role: fail_safe
+    outcome: HOLD
+    code: FAIL_SAFE_REVIEW
+    when:
+      - {input: mode, eq: RULES_ONLY}
+      - {input: amount_cents, gte: 300000}

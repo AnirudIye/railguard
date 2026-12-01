@@ -20,6 +20,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
+from rg_common.rules import amount_threshold, load_rules
 from rg_sim.behaviour import DAY_MS, EVENT_SCHEMA, PayeeState, normal_payments
 from rg_sim.config import SimConfig
 from rg_sim.injectors.app_scam import app_incidents
@@ -47,8 +48,7 @@ PAYMENT_EVENT_COLUMNS = [
     "remittance_text",
 ]
 GROUND_TRUTH_COLUMNS = ["gt_is_fraud", "gt_fraud_type", "gt_scenario_id", "gt_payment_type"]
-# TODO(PROGRESS Open 4): read R001's amount threshold from rules.v1.yaml (M2 Task 9).
-R001_AMOUNT_CENTS = 500_000
+R001_AMOUNT_CENTS = amount_threshold(load_rules(), "R001")  # structuring hides under it
 GT_SCHEMA = {"gt_is_fraud": pl.Boolean, "gt_fraud_type": pl.String, "gt_scenario_id": pl.String}
 
 

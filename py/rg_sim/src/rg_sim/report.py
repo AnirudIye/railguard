@@ -23,10 +23,10 @@ import polars as pl  # noqa: E402
 
 from rg_sim.config import FRAUD_TYPES, SimConfig  # noqa: E402
 from rg_sim.injectors.ato import daily_probability  # noqa: E402
+from rg_sim.world import R001_AMOUNT_CENTS  # noqa: E402
 
 DAY_MS = 86_400_000
 TOLERANCE = 0.20
-R001_AMOUNT_CENTS = 500_000  # the threshold structuring hides under (shown on the drift chart)
 TEMPLATE = Path(__file__).parent / "templates" / "report.html.j2"
 
 
