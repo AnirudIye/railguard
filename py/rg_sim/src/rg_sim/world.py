@@ -21,6 +21,9 @@ import polars as pl
 
 from rg_sim.behaviour import DAY_MS, EVENT_SCHEMA, PayeeState, normal_payments
 from rg_sim.config import SimConfig
+from rg_sim.injectors.app_scam import app_incidents
+from rg_sim.injectors.ato import ato_incidents
+from rg_sim.injectors.mule import IncidentLog, build_rings
 from rg_sim.population import Population, build_population
 
 PAYMENT_EVENT_COLUMNS = [
@@ -145,6 +148,8 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     rng = np.random.default_rng(config.seed)
     pop = build_population(config, rng)
     state = PayeeState.initial(pop)
+    rings = build_rings(pop, rng, config)
+    log = IncidentLog()
     tz = ZoneInfo(config.behaviour.timezone_for_diurnal)
     start_ms = int(config.start.timestamp() * 1000)
     buckets = DayBuckets(start_ms, config.days)
@@ -154,6 +159,8 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     rows = 0
     for day in range(config.days):
         buckets.add(_with_normal_ground_truth(normal_payments(day, pop, rng, config, state, tz)))
+        buckets.add(ato_incidents(day, pop, balances, rings, rng, config, tz, log))
+        buckets.add(app_incidents(day, pop, rings, rng, config, tz, log))
         events = buckets.pop(day)
         if events.height == 0:
             events = pl.DataFrame(schema=EVENT_SCHEMA | GT_SCHEMA)
@@ -170,6 +177,12 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     pl.scan_parquet(day_files).sink_parquet(out_dir / "payments.parquet", compression="zstd")
     shutil.rmtree(parts)
 
+    ring_of = np.full(pop.n, -1, dtype=np.int64)
+    for ring in rings:
+        ring_of[ring.members] = ring.ring_id
+    compromised = np.full(pop.n, -1, dtype=np.int64)
+    for account, at_ms in log.compromised_at.items():
+        compromised[account] = at_ms
     pl.DataFrame(
         {
             "account_id": pop.account_id,
@@ -177,11 +190,12 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
             "account_type": np.where(pop.is_business, "business", "retail"),
             "name": pop.name,
             "open_day": pop.open_day,
+            "is_mule": ring_of >= 0,
+            "mule_ring_id": pl.Series(ring_of).replace(-1, None),
+            "compromised_at": pl.from_epoch(
+                pl.Series(compromised).replace(-1, None), time_unit="ms"
+            ).dt.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"),
         }
-    ).with_columns(
-        is_mule=pl.lit(False),
-        mule_ring_id=pl.lit(None, dtype=pl.Int64),
-        compromised_at=pl.lit(None, dtype=pl.String),
     ).write_parquet(out_dir / "accounts.parquet", compression="zstd")
 
     manifest = {
