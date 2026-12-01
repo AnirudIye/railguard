@@ -83,10 +83,11 @@ def test_manifest_lists_sha256_of_every_output(run: tuple[Path, dict[str, Any]])
     assert manifest["counts"]["payments"] == _payments(out).height
 
 
-def test_dev_world_has_a_few_large_one_off_payments(tmp_path: Path) -> None:
-    """Spec 7.3 'occasional one-off payments': some reach R000's $10,000, but well under 1%."""
+def test_dev_world_has_large_one_offs_at_their_share(tmp_path: Path) -> None:
+    """Spec 7.3 'occasional one-off payments': about 0.3% of retail discretionary payments."""
     config = load_config(CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml")
     generate(config, tmp_path / "dev")
-    payments = pl.read_parquet(tmp_path / "dev" / "payments.parquet")
-    large = payments.filter(pl.col("amount_cents") >= 1_000_000).height
-    assert 1 <= large < payments.height // 100
+    kinds = pl.read_parquet(tmp_path / "dev" / "payments.parquet", columns=["gt_payment_type"])
+    counts = dict(kinds.group_by("gt_payment_type").len().iter_rows())
+    discretionary = counts["P2P"] + counts["PURCHASE"] + counts["ONE_OFF"]
+    assert counts["ONE_OFF"] / discretionary == pytest.approx(0.003, rel=0.3)
