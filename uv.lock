@@ -951,18 +951,30 @@ source = { editable = "py/rg_common" }
 dependencies = [
     { name = "lxml" },
     { name = "pydantic" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "lxml", specifier = "==6.2.1" },
     { name = "pydantic", specifier = "==2.14.4" },
+    { name = "pyyaml", specifier = "==6.0.4" },
 ]
 
 [[package]]
 name = "rg-features"
 version = "0.1.0"
 source = { editable = "py/rg_features" }
+dependencies = [
+    { name = "polars" },
+    { name = "rg-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "polars", specifier = "==2.2.0" },
+    { name = "rg-common", editable = "py/rg_common" },
+]
 
 [[package]]
 name = "rg-monitor"
