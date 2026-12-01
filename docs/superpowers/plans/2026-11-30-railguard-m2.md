@@ -89,7 +89,7 @@ rules:
 - **Inputs.** `amount_cents`, `mode`, any feature name, or `amount_share_of_inflow_1h`. That last one is `amount_cents / (expm1(dbt_in_sum_log_1h) * 100)`, and it's undefined (the rule doesn't fire) when the inflow is 0.
 - **R004's extra guard.** `dbt_secs_since_last_in >= 0` keeps the −1 sentinel from passing `< 1800`.
 - **Rules-only baseline.** It uses the `fraud` rules (R001–R004). R000 is the M1 skeleton, and R005 is the outage fail-safe, which deliberately over-holds.
-- **Java.** It parses the full grammar now. A rule that needs a feature can't fire until features exist in M4. That leaves R000 live, and also R005, because the scorer still decides in `RULES_ONLY` mode. Spec §9.4 says that in rules-only mode R005 holds every payment of $3,000 or more, so M1's "RULES_ONLY without R005" stub goes away. **Anirud should confirm this:** it adds holds to the M1 demo.
+- **Java.** It parses the full grammar now. A rule that needs a feature can't fire until features exist in M4. That leaves R000 live, and also R005, because the scorer still decides in `RULES_ONLY` mode. Spec §9.4 says that in rules-only mode R005 holds every payment of $3,000 or more, so M1's "RULES_ONLY without R005" stub goes away. Anirud confirmed on 1 Dec 2026 that R005 applies from M2; it adds holds to the M1 demo.
 
 **D5. Features (§8.1).** The definitions are in Task 8. The ones that need precision:
 - **Window order.** A window counts earlier events by `(event_time_ms, uetr)` order, excluding the current payment.
