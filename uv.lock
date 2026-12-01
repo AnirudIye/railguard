@@ -1016,9 +1016,13 @@ dependencies = [
     { name = "numpy" },
     { name = "onnx" },
     { name = "onnxruntime" },
+    { name = "polars" },
     { name = "protobuf" },
+    { name = "rg-common" },
+    { name = "rg-features" },
     { name = "scikit-learn" },
     { name = "skl2onnx" },
+    { name = "typer" },
 ]
 
 [package.metadata]
@@ -1026,9 +1030,13 @@ requires-dist = [
     { name = "numpy", specifier = "==2.5.5" },
     { name = "onnx", specifier = "==1.23.2" },
     { name = "onnxruntime", specifier = "==1.32.0" },
+    { name = "polars", specifier = "==2.2.0" },
     { name = "protobuf", specifier = "==6.33.6" },
+    { name = "rg-common", editable = "py/rg_common" },
+    { name = "rg-features", editable = "py/rg_features" },
     { name = "scikit-learn", specifier = "==1.9.1" },
     { name = "skl2onnx", specifier = "==1.20.0" },
+    { name = "typer", specifier = "==0.29.3" },
 ]
 
 [[package]]

@@ -24,7 +24,7 @@ SPEC_NAMES = [
     "dbt_in_out_ratio_24h", "cdt_in_count_1h", "cdt_in_count_24h", "cdt_distinct_senders_24h",
     "cdt_age_days", "cdt_out_count_1h", "pair_count_90d", "pair_secs_since_last",
 ]  # fmt: skip
-T0 = 1_798_934_400_000  # 2027-01-04T00:00:00Z
+T0 = 1_798_934_400_000  # 2027-01-03T00:00:00Z
 H1, DAY = 3_600_000, 86_400_000
 ACCOUNTS = [f"CA-90{i}-00000000000{i}" for i in range(1, 7)]
 
