@@ -56,8 +56,13 @@ def write_run(run_dir: Path, payments: list[int], labels: list[tuple[int, int]])
     ).write_parquet(run_dir / "payments.parquet")
     pl.DataFrame(
         [(uetr(i), True, "ATO", iso(ms), "CUSTOMER_REPORT") for i, ms in labels],
-        schema={"uetr": pl.String, "is_fraud": pl.Boolean, "fraud_type": pl.String,
-                "labelled_at": pl.String, "source": pl.String},  # fmt: skip
+        schema={
+            "uetr": pl.String,
+            "is_fraud": pl.Boolean,
+            "fraud_type": pl.String,
+            "labelled_at": pl.String,
+            "source": pl.String,
+        },  # fmt: skip
         orient="row",
     ).write_parquet(run_dir / "labels.parquet")
     (run_dir / "manifest.json").write_text(
