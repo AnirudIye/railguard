@@ -6,8 +6,10 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from typer.testing import CliRunner
 
 from rg_train.baseline import rules_only_baseline
+from rg_train.cli import app
 from rg_train.honesty import ground_truth_summary
 from rg_train.labels import matured
 
@@ -135,3 +137,20 @@ def test_honesty_reports_ground_truth_recall_and_unreported_share(tmp_path: Path
     assert out["recall"] == 0.5
     # all six are matured by day 37, but payment 5's label only arrives on day 40
     assert out["by_type"] == {"ATO": {"payments": 2, "unreported_share": 0.5, "recall": 0.5}}
+
+
+def test_baseline_command_prints_the_baseline_and_ground_truth_numbers(tmp_path: Path) -> None:
+    write_world(tmp_path, with_gt=True)
+    result = CliRunner().invoke(app, ["baseline", "--run", str(tmp_path), "--as-of-day", "60"])
+    assert result.exit_code == 0, result.output
+    out = json.loads(result.output)
+    assert {"as_of_day": out["as_of_day"]} | out["baseline"] == EXPECTED
+    assert out["honesty"]["note"] == "ground truth: information a real bank would not have"
+    assert out["honesty"]["n_fraud"] == 2
+
+
+def test_baseline_command_rejects_a_missing_run_folder(tmp_path: Path) -> None:
+    result = CliRunner().invoke(
+        app, ["baseline", "--run", str(tmp_path / "nope"), "--as-of-day", "60"]
+    )
+    assert result.exit_code == 2
