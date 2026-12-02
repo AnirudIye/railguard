@@ -38,6 +38,8 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
 4. The structuring drift is weak. In the full world (seed 20270104, commit 054014e) it adds 114 payments over sim-days 100 to 120, about 5 a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band. Before the M2 review fixes it looked like 1,343, but most of that money didn't exist (see the 2 Dec entry). Score and feature distribution checks (PSI, CSI) are unlikely to breach, and its 54 labels make "recall on the structuring pattern" noisy. M8 must decide whether to make the drift stronger, for example by sending more proceeds to the structuring rings (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
 5. R004 at exactly 80% of the hour's inflow: Python's and Java's `expm1` can differ by one ulp, so the two sides can disagree on that exact boundary. M4 must pin it (compare in cents, or add a shared case at the boundary) before the scorer computes features.
+6. DATA-001 needs null and sentinel rate ranges in `features.v1.yaml` before the M4 freeze. The M3 dataset (`data/datasets/full-85.parquet`, or `rg-train build-dataset`) gives the observed rates to set them from.
+7. Two ONNX exports of the same model have different `onnx_sha256` values (artifacts v1 and v2 of the M3 run). The graph computes the same scores, but M5's registry and M6's hash gate treat the hash as the model's identity, so an export must be hashed once and that file kept. Find out what skl2onnx varies before M5.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -277,3 +279,63 @@ A fresh reviewer tested M2 end to end before M3 and found five problems worth fi
 - Deferred minors from the review: `config_sha256` hashes compact JSON, not the `config.json` file; no Java record for `label.v1` yet (M4); PyYAML (YAML 1.1) and Jackson (1.2) read some scalars differently, so rule values stay plain numbers; `make replay` of the full world takes about 216 minutes because it also sends labels; `rg-train baseline` gives a traceback on pre-M2 runs and nulls for `--as-of-day` under 31; `unreported_share` means not reported by day T (M3 adds the never-reported share); businesses make about 6.3 payments a day against 6.0 configured; small report and doc wording nits.
 - Open: items 4 (updated) and 5 (new) above.
 - Commits: 33db1c5, a06b525, c5e3087, 054014e on `m2-review-fixes`.
+
+## 2026-12-02 · M3 Model v1, offline
+
+- Done:
+  - `rg_features.offline`: the 25 features for a whole run in numpy and polars, equal to the reference (counts exactly, the rest within 1e-9 relative) on 200 random streams, the 50,000 dev-world payments from day 15, every payment touching 300 seeded accounts, and self-payments. Distinct counts subtract earlier events whose previous payment on the same pair is in the window (ADR-009).
+  - `rg-train build-dataset`: matured payments on days 15 to L with labels known by T, time splits from `Splits.for_as_of`, checks DATA-002 to DATA-005 in `rg_train.checks`, and the canonical `dataset_sha256` (G6).
+  - `rg_train.train`: a seeded 30-trial search over HistGradientBoosting parameters and class weights, with early stopping on the validation split. `rg_train.calibration`: the isotonic table, `calibrate`, and the `t_hold` and `t_block` rules with ties.
+  - Baselines: rules-only (R001 to R004 through the rule engine) and standardised logistic regression with its own calibration and thresholds.
+  - `rg_train.evaluate`: PR-AUC, ROC-AUC, log-loss, Brier, decisions at `t_hold`, recall at the rules-only hold rate, a 10-bin reliability table, calibration slope and intercept, 1,000-resample day-block bootstrap intervals, and the ground-truth appendix (`honesty.test_split_summary`). `eval.html` with the banner "Synthetic data. Portfolio project. Not a real bank model."
+  - `rg_train.export` and `rg-train run`: ONNX at opset 22, PAR-001 before anything is written, 100 golden vectors, `reason_reference` (p01 and p99 without sentinels, mean absolute SHAP on 20,000 validation rows), `model_meta.json` with every §8.8 field plus `run_id`, written to a new `artifacts/v<N>/` that never overwrites an earlier one.
+  - `reason_code` in `features.v1.yaml`, the one spec change M3 makes. `make train`, `make demo-m3`, ADR-004, ADR-005 and ADR-009.
+- Decisions and rulings (each in the plan ledger):
+  - Distinct counts don't expand windows: the full world has a creditor with 35,258 payments in one day.
+  - One full-data trial took 103 s, over the 90 s budget, so the search fits every fraud row plus a seeded 25% of legitimate rows weighted by 4, then refits the best parameters on the whole training split (`search_sample` 0.25).
+  - The reliability table uses 10 equal-width bins, not quantile bins. Over 90% of test payments share the lowest isotonic plateau, so every decile edge tied and the first run's table had one bin.
+  - The DATA-005 check is `ground_truth_columns`, so `dataset.py` stays inside the `gt_` scan. `rules_only` runs the rule engine row by row instead of a vectorised copy of the rules.
+  - `rg-train run` defaults to seed 20270104 and records `onnx_parity_max_abs_diff` in `model_meta.json`.
+- Tests (`make check test` on d061d23): ruff and mypy clean. Python: 256 passed. Java: 104 passed, rerun after the `features.v1.yaml` change.
+- Results (Apple M5 Pro, 24 GB; full world seed 20270104 from commit 054014e; as-of day 85, seed 20270104; `artifacts/v2`, commit 32a9be1). All numbers are out-of-time test-split results on synthetic data:
+  - Offline features to the end of day 55: 10,500,656 payments in 27.1 s, 7.9 GB peak RSS.
+  - Dataset: 7,871,190 rows. Train 5,104,378 (1,954 labelled fraud), validation 1,377,725 (512), test 1,389,087 (421). `dataset_sha256` 4a21b2f57dd84c585eb5be2af5824e006b7d939ea31d947843286a5c896fc127, the same on every build.
+  - Search: 30 trials, 223.8 s of fitting, `search_sample` 0.25. Best is trial 29, validation average precision 0.4719: learning rate 0.0245, 94 leaves, `min_samples_leaf` 65, L2 0.0430, `max_iter` 200, class weight 1:10. The refit used all 200 iterations, so early stopping never triggered.
+  - Champion thresholds: `t_hold` 0.00768 (validation hold rate 0.248%, below 0.5% because of an isotonic plateau), `t_block` 0.923 (it blocks; 15 test payments blocked).
+  - Champion: PR-AUC 0.4404 [0.3191, 0.4869], ROC-AUC 0.9995, log-loss 0.000705, Brier 0.000197. At `t_hold`: hold rate 0.212%, recall 95.72% [87.79, 97.96], precision 13.69% [5.22, 20.63], value detection 95.19% [87.81, 98.28]. Calibration slope 0.997, intercept −0.073.
+  - Logistic regression: PR-AUC 0.0962 [0.0178, 0.2194], ROC-AUC 0.9950. Never blocks. At `t_hold`: hold rate 0.271%, recall 80.76% [65.25, 86.67], precision 9.02% [2.05, 20.29], value detection 86.06% [81.72, 89.51]. Slope 0.920, intercept −0.045.
+  - Rules only: PR-AUC 0.0005 [0.0001, 0.0043], ROC-AUC 0.5322. Hold rate 0.920%, recall 7.36% [0.0, 11.87], precision 0.24% [0.0, 3.28], value detection 8.74% [0.0, 15.97]. R002 fired 11,872 times, R001 558, R004 420, R003 2.
+  - At the rules-only hold rate of 0.920%: champion recall 99.05%, logistic regression 90.02%.
+  - Against ground truth (information a real bank wouldn't have), test split: 948 true fraud payments, 46.5% never reported, 55.6% not reported by day 85. Recall against ground truth: champion 95.78%, logistic regression 78.90%, rules 7.38%. 893 of the 948 are mule-ring hops, which in this world forward money minutes after receiving it. The model has learned this simulator, not fraud in general (ADR-006).
+  - PAR-001: maximum difference 6.06e-07.
+  - `make demo-m3`: 409.2 s, 8.93 GB peak RSS, under the 12 GB budget.
+  - Determinism: the v1 and v2 runs, and the clean clone after regenerating the world, give the same `dataset_sha256`, search trials and golden-vector scores.
+  - `make demo-m2` (seed 1796232918): 33,727 decisions for 33,727 payments, 0 lost. `make e2e` (seed 1796232965): all 8 checks ok. Its latency summary shows a negative p50 (−14 ms) at max speed, which looks like host and container clocks disagreeing. M7's latency metric must use one clock.
+- MVP demo: `make reset`, then `make bootstrap demo-m3` in a fresh clone of commit d061d23 under `$HOME`, with `DEMO_NO_OPEN=1` so no browser window opened. Exit 0 in 433 s including generating the full world, 7.6 GB peak RSS. Output (package install lines left out):
+
+```text
+All data in this demo is synthetic. Railguard never sees real bank data.
+
+== 1. Generate the full world: 120 sim-days, about 105,000 accounts and 23 million payments
+{"run_id": "full", "counts": {"accounts": 104800, "accounts_by_type": {"retail": 94800, "business": 10000}, "payments": 23089767, "labels": 8310}}
+
+== 2. Train and evaluate the fraud model as of sim-day 85 (train days 15-41, validation 42-48, test 49-55)
+A 30-trial seeded search, then both baselines and the evaluation. This takes a while.
+Synthetic data. Portfolio project. Not a real bank model.
+Out-of-time test split, days [49, 55]:
+model                PR-AUC [95% CI]              recall  precision  value det.
+champion             0.440 [0.319, 0.487]         95.72%     13.69%      95.19%
+logistic_regression  0.096 [0.018, 0.219]         80.76%      9.02%      86.06%
+rules_only           0.000 [0.000, 0.004]          7.36%      0.24%       8.74%
+PAR-001: max |onnx - sklearn| = 6.06e-07 (limit 1e-5)
+artifacts: artifacts/v1
+
+== 3. Check the newest model version: PAR-001 and the model_meta.json fields (DOC-001)
+artifacts/v1: PAR-001 max difference 6.06e-07, missing metadata fields: none
+M3 demo passed.
+```
+
+- Stubs in place: R000 (removed in M4), the registry-api stub (M6). `rg-train submit` waits for M5.
+- Open: items 6 and 7 above are new in M3.
+- Next: M4 online features in the scorer, ONNX scoring in Java with the calibration table, thresholds, rules and reason codes. Its detailed plan comes first.
+- Commit: d061d23 (the clean-clone demo ran on this commit)
