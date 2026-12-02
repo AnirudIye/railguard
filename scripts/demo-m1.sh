@@ -13,18 +13,18 @@ field() { uv run python -c "import json,sys; d=json.load(open('$1')); print(eval
 
 echo "All data in this demo is synthetic. Railguard never sees real bank data."
 echo
-echo "== 1. Generate 2 sim-days of retail payments (seed $seed)"
+echo "== 1. Generate the dev world, 30 sim-days (seed $seed); the demo replays its first 2"
 uv run rg-sim generate --config sim/configs/dev.yaml --seed "$seed" --out "$run"
-payments=$(field "$run/manifest.json" "d['counts']['payments']")
 
 echo
 echo "== 2. Replay at 600x (one sim-day every 2.4 minutes); the first 15 decisions as they arrive:"
 uv run rg-sim tail --max 15 &
 tail_pid=$!
 sleep 3 # let tail join before the first decision
-uv run rg-sim replay --run "$run" --speed 600 > "$run/replay.json"
+uv run rg-sim replay --run "$run" --speed 600 --to-day 2 > "$run/replay.json"
 wait "$tail_pid" || true
-echo "replayed $(field "$run/replay.json" "d['produced']") payments"
+payments=$(field "$run/replay.json" "d['produced']")
+echo "replayed $payments payments"
 
 echo
 echo "== 3. Count what the scorer decided"

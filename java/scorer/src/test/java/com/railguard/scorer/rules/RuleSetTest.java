@@ -5,16 +5,38 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.railguard.scorer.decision.Decision;
 import com.railguard.scorer.ingest.PaymentEvent;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class RuleSetTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private static RuleSet shipped() {
     InputStream yaml = RuleSetTest.class.getResourceAsStream("/contracts/rules/rules.v1.yaml");
     return RuleSet.load(yaml);
+  }
+
+  private static RuleSet parse(String yaml) {
+    return RuleSet.load(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private static RuleInputs rulesOnly(long cents) {
+    return new RuleInputs(cents, Decision.Mode.RULES_ONLY, null);
   }
 
   static PaymentEvent payment(long cents) {
@@ -36,23 +58,58 @@ class RuleSetTest {
         null);
   }
 
-  @Test
-  void r000FiresAtTenThousandDollars() {
-    assertThat(shipped().evaluate(payment(1_000_000))).extracting(Rule::id).containsExactly("R000");
+  /** contracts/samples/rules_cases.jsonl, the table the Python rules also run. */
+  static Stream<JsonNode> parityCases() throws IOException {
+    try (InputStream in =
+            RuleSetTest.class.getResourceAsStream("/contracts/samples/rules_cases.jsonl");
+        BufferedReader lines =
+            new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+      return lines.lines().map(JSON::readTree).toList().stream();
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("parityCases")
+  void shippedRulesMatchTheParityTable(JsonNode c) {
+    Map<String, Double> features = null;
+    if (!c.get("features").isNull()) {
+      features = new LinkedHashMap<>();
+      for (Map.Entry<String, JsonNode> f : c.get("features").properties()) {
+        features.put(f.getKey(), f.getValue().doubleValue());
+      }
+    }
+    RuleInputs in =
+        new RuleInputs(
+            c.get("amount_cents").longValue(),
+            Decision.Mode.valueOf(c.get("mode").asString()),
+            features);
+    List<String> want = c.get("fired").values().stream().map(JsonNode::asString).toList();
+    assertThat(shipped().evaluate(in))
+        .extracting(Rule::id)
+        .as(c.get("name").asString())
+        .containsExactlyElementsOf(want);
   }
 
   @Test
-  void r000DoesNotFireOneCentBelowThreshold() {
-    assertThat(shipped().evaluate(payment(999_999))).isEmpty();
+  void r000FiresAtTenThousandDollarsBesideR005() {
+    assertThat(shipped().evaluate(rulesOnly(1_000_000)))
+        .extracting(Rule::id)
+        .containsExactly("R000", "R005");
   }
 
   @Test
-  void heldDecisionCarriesRuleReasonAndNoModelFields() {
+  void r005HoldsFromThreeThousandDollarsInRulesOnlyMode() {
+    assertThat(shipped().evaluate(rulesOnly(300_000))).extracting(Rule::id).containsExactly("R005");
+    assertThat(shipped().evaluate(rulesOnly(299_999))).isEmpty();
+  }
+
+  @Test
+  void heldDecisionCarriesRuleReasonsAndNoModelFields() {
     PaymentEvent e = payment(1_250_000);
-    Decision d = Decision.rulesOnly(e, shipped().evaluate(e), 42L);
+    Decision d = Decision.rulesOnly(e, shipped().evaluate(rulesOnly(e.amountCents())), 42L);
     assertThat(d.decision()).isEqualTo(Decision.Outcome.HOLD);
-    assertThat(d.rulesFired()).containsExactly("R000");
-    assertThat(d.reasons()).containsExactly("AMOUNT_HIGH");
+    assertThat(d.rulesFired()).containsExactly("R000", "R005");
+    assertThat(d.reasons()).containsExactly("AMOUNT_HIGH", "FAIL_SAFE_REVIEW");
     assertThat(d.mode()).isEqualTo(Decision.Mode.RULES_ONLY);
     assertThat(d.score()).isNull();
     assertThat(d.modelVersion()).isNull();
@@ -65,41 +122,57 @@ class RuleSetTest {
   @Test
   void allowDecisionHasNoRulesOrReasons() {
     PaymentEvent e = payment(5_000);
-    Decision d = Decision.rulesOnly(e, shipped().evaluate(e), 42L);
+    Decision d = Decision.rulesOnly(e, shipped().evaluate(rulesOnly(e.amountCents())), 42L);
     assertThat(d.decision()).isEqualTo(Decision.Outcome.ALLOW);
     assertThat(d.rulesFired()).isEmpty();
     assertThat(d.reasons()).isEmpty();
   }
 
+  private static String file(String rule) {
+    return "version: v1\nrules:\n  - id: R000\n    role: skeleton\n    outcome: HOLD\n"
+        + "    code: AMOUNT_HIGH\n"
+        + rule;
+  }
+
   @Test
-  void ruleFileMissingItsThresholdIsRejectedNotDefaultedToZero() {
-    String yaml =
-        """
-        version: v1
-        rules:
-          - id: R000
-            outcome: HOLD
-            code: AMOUNT_HIGH
-        """;
-    assertThatThrownBy(
-            () -> RuleSet.load(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
+  void wellFormedFileLoads() {
+    RuleSet rules = parse(file("    when:\n      - {input: amount_cents, gte: 1000000}\n"));
+    assertThat(rules.evaluate(rulesOnly(1_000_000))).extracting(Rule::id).containsExactly("R000");
+    assertThat(rules.evaluate(rulesOnly(999_999))).isEmpty();
+  }
+
+  @Test
+  void ruleWithoutConditionsIsRejectedNotTreatedAsAlwaysFiring() {
+    assertThatThrownBy(() -> parse(file("    when: []\n")))
         .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> parse(file(""))).isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   void ruleFileWithUnknownKeyIsRejected() {
-    String yaml =
+    String rule =
         """
-        version: v1
-        rules:
-          - id: R000
-            outcome: HOLD
-            code: AMOUNT_HIGH
             amount_cents_gte: 1
-            amount_cents_lte: 5
+            when:
+              - {input: amount_cents, gte: 1}
         """;
-    assertThatThrownBy(
-            () -> RuleSet.load(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
+    assertThatThrownBy(() -> parse(file(rule))).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{input: amount_cents, gte: 1, lte: 5}",
+        "{input: amount_cents}",
+        "{input: amount_cents, ge: 1}",
+        "{input: dbt_shoe_size, gte: 1}",
+        "{input: mode, gte: MODEL}",
+        "{input: mode, eq: SHADOW}",
+        "{input: amount_cents, gte: '5000'}",
+        "{input: dbt_new_payee, eq: true}",
+      })
+  void malformedConditionIsRejected(String condition) {
+    assertThatThrownBy(() -> parse(file("    when:\n      - " + condition + "\n")))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

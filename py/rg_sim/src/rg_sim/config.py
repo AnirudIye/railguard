@@ -1,10 +1,14 @@
-"""Simulator config (spec 7.2). M1 carries only what the minimal retail world needs."""
+"""Simulator config (spec 7.2): the world's size, behaviour, fraud and drift settings."""
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+FraudType = Literal["ATO", "APP_SCAM", "MULE", "STRUCTURING"]
+FRAUD_TYPES: tuple[FraudType, ...] = ("ATO", "APP_SCAM", "MULE", "STRUCTURING")
 
 
 class _Strict(BaseModel):
@@ -13,7 +17,9 @@ class _Strict(BaseModel):
 
 class Accounts(_Strict):
     retail: int = Field(ge=2)
-    institutions: list[int] = Field(min_length=1)
+    business: int = Field(ge=2)
+    institutions: list[int] = Field(min_length=2)
+    new_accounts_per_day: int = Field(ge=0)
 
     @field_validator("institutions")
     @classmethod
@@ -26,6 +32,41 @@ class Accounts(_Strict):
 class Behaviour(_Strict):
     timezone_for_diurnal: str
     retail_payments_per_day_mean: float = Field(gt=0)
+    business_payments_per_day_mean: float = Field(gt=0)
+    new_payee_rate_per_month: float = Field(ge=0)
+
+
+class Fraud(_Strict):
+    ato_monthly_prob: float = Field(ge=0, le=1)
+    app_scam_monthly_prob: float = Field(ge=0, le=1)
+    mule_rings: int = Field(ge=1)
+    mule_ring_size: tuple[int, int]
+    report_prob: dict[FraudType, float]
+    report_delay_days_median: dict[FraudType, float]
+    report_delay_days_max: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _complete(self) -> "Fraud":
+        low, high = self.mule_ring_size
+        if not 3 <= low <= high:
+            raise ValueError("mule_ring_size must be [low, high] with 3 <= low <= high")
+        for name, table in (
+            ("report_prob", self.report_prob),
+            ("report_delay_days_median", self.report_delay_days_median),
+        ):
+            if set(table) != set(FRAUD_TYPES):
+                raise ValueError(f"{name} needs exactly the keys {FRAUD_TYPES}")
+        if any(not 0 <= p <= 1 for p in self.report_prob.values()):
+            raise ValueError("report_prob values must be probabilities")
+        if any(d <= 0 for d in self.report_delay_days_median.values()):
+            raise ValueError("report delays must be positive")
+        return self
+
+
+class Drift(_Strict):
+    enabled: bool
+    start_day: int = Field(ge=1)
+    scenario: Literal["structuring"]
 
 
 class SimConfig(_Strict):
@@ -34,6 +75,8 @@ class SimConfig(_Strict):
     days: int = Field(ge=1)
     accounts: Accounts
     behaviour: Behaviour
+    fraud: Fraud
+    drift: Drift
 
     @field_validator("start")
     @classmethod

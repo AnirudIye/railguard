@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Synthetic data report: {{ report.run_id }}</title>
+<style>
+  body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+  .banner { background: #fff4ce; border: 1px solid #e0c15a; padding: .6rem .9rem; border-radius: 6px; font-weight: 600; }
+  table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
+  th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid #ddd; font-variant-numeric: tabular-nums; }
+  .fail { color: #b00020; font-weight: 600; }
+  img { max-width: 100%; margin: .5rem 0 1.5rem; }
+  h2 { margin-top: 2rem; }
+</style>
+</head>
+<body>
+<h1>Synthetic data report: {{ report.run_id }}</h1>
+<p class="banner">Synthetic data. Portfolio project. Not real bank data.</p>
+
+<h2>World</h2>
+<table>
+  <tr><th>Seed</th><td>{{ report.manifest.seed }}</td></tr>
+  <tr><th>Start, days</th><td>{{ report.manifest.start }}, {{ report.manifest.days }}</td></tr>
+  <tr><th>Accounts</th><td>{{ "{:,}".format(report.manifest.counts.accounts) }} ({{ "{:,}".format(report.manifest.counts.accounts_by_type.retail) }} retail, {{ "{:,}".format(report.manifest.counts.accounts_by_type.business) }} business)</td></tr>
+  <tr><th>Payments</th><td>{{ "{:,}".format(report.manifest.counts.payments) }}</td></tr>
+  <tr><th>Labels</th><td>{{ "{:,}".format(report.manifest.counts.labels) }}</td></tr>
+  <tr><th>Mule rings</th><td>{{ report.manifest.mule_rings.count }} ({{ report.manifest.mule_rings.structuring_count }} structuring)</td></tr>
+  <tr><th>Generated in</th><td>{{ report.manifest.timing.generation_seconds }} s, commit {{ report.manifest.git_commit[:7] }}</td></tr>
+</table>
+
+<h2>Checks: observed against configured (within 20%)</h2>
+<table>
+  <tr><th>Check</th><th>Configured</th><th>Observed</th><th>Result</th></tr>
+  {% for c in report.checks %}
+  <tr><td>{{ c.name }}</td><td>{{ c.configured }}</td><td>{{ c.observed }}</td>
+      <td class="{{ '' if c.within_20pct else 'fail' }}">{{ 'ok' if c.within_20pct else 'outside 20%' }}</td></tr>
+  {% endfor %}
+</table>
+
+{% for title, png in charts.items() %}
+<h2>{{ title }}</h2>
+<img alt="{{ title }}" src="data:image/png;base64,{{ png }}">
+{% endfor %}
+</body>
+</html>

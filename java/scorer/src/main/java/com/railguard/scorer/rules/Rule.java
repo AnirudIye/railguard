@@ -1,18 +1,24 @@
 package com.railguard.scorer.rules;
 
 import com.railguard.scorer.decision.Decision;
-import com.railguard.scorer.ingest.PaymentEvent;
-import tools.jackson.databind.PropertyNamingStrategies;
-import tools.jackson.databind.annotation.JsonNaming;
+import java.util.List;
 
-/**
- * One rule from contracts/rules/rules.v1.yaml (spec 9.6). M1 rules have a single amount condition;
- * M4 adds the feature-based conditions of R001-R004.
- */
-@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-public record Rule(String id, Decision.Outcome outcome, String code, long amountCentsGte) {
+/** One rule from contracts/rules/rules.v1.yaml (spec 9.6): fires when every condition holds. */
+public record Rule(
+    String id, Role role, Decision.Outcome outcome, String code, List<Condition> when) {
 
-  boolean matches(PaymentEvent event) {
-    return event.amountCents() >= amountCentsGte;
+  /** Why a rule exists: the M1 skeleton, a fraud rule (the baseline), or the ADR-012 fail-safe. */
+  public enum Role {
+    SKELETON,
+    FRAUD,
+    FAIL_SAFE
+  }
+
+  public Rule {
+    when = List.copyOf(when);
+  }
+
+  boolean matches(RuleInputs in) {
+    return when.stream().allMatch(c -> c.holds(in));
   }
 }

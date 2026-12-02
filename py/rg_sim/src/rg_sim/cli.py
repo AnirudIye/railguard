@@ -11,6 +11,7 @@ from rg_sim.config import load_config
 from rg_sim.generate import generate
 from rg_sim.inject import inject
 from rg_sim.replay import load_run, replay
+from rg_sim.report import build_report, render
 from rg_sim.tail import tail
 
 sim_app = typer.Typer(help="Railguard synthetic payment simulator. All data is synthetic.")
@@ -107,3 +108,25 @@ def collect_cmd(
 ) -> None:
     """Count decisions, duplicates, losses, DLQ records and latency for one run."""
     typer.echo(json.dumps(collect(bootstrap, run_id, expect, idle, timeout), indent=2))
+
+
+@sim_app.command("report")
+def report_cmd(
+    run: RunDir,
+    strict: Annotated[bool, typer.Option(help="Exit 1 if any check is outside 20%")] = False,
+    open_page: Annotated[bool, typer.Option("--open", help="Open report.html when done")] = False,
+) -> None:
+    """Write report.html and report.json into the run folder (synthetic data report)."""
+    report = build_report(run)
+    render(report, run)
+    for check in report["checks"]:
+        status = "ok  " if check["within_20pct"] else "FAIL"
+        typer.echo(
+            f"{status} {check['name']}: configured {check['configured']}, "
+            f"observed {check['observed']}"
+        )
+    typer.echo(f"wrote {run / 'report.html'}")
+    if open_page:
+        typer.launch(str(run / "report.html"))
+    if strict and not all(c["within_20pct"] for c in report["checks"]):
+        raise typer.Exit(1)

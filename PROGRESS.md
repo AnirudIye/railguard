@@ -28,16 +28,15 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Stubs in place
 
-- The scorer decides with rule R000 only (hold at $10,000 or more). R000 is retired in M4.
-- The simulator is the minimal M1 retail world: no fraud, no labels, no business accounts. Replaced in M2.
+- The scorer runs placeholder rule R000 (hold at $10,000 or more), retired in M4. R001 to R004 need the streaming features that arrive in M4, so today only R000 and the R005 fail-safe can fire.
 - registry-api is a health-only FastAPI stub. Replaced in M6.
-- RULES_ONLY mode has no R005 fail-safe yet. Added in M6.
 
 ## Open
 
 1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
 2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
+4. In the full world, structuring adds only about 30 to 50 payments a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band (`data/runs/full/report.html`, drift chart). Score and feature distribution checks (PSI, CSI) may not breach. The early-recall drop is the likelier signal. M8 must decide whether to make the drift scenario stronger (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -162,3 +161,95 @@ M1 demo passed.
 - Open: see "Open" above (Colima mounts, dedupe eviction cost, XSD redistribution). The `e2e.yml` workflow hasn't run on GitHub yet.
 - Next: M2 realistic world (behaviours, fraud injectors, labels, drift config, reference features). Its detailed plan comes first.
 - Commit: ebe1ab2 (the demo ran on this commit)
+
+## 2026-12-01 · M2 Realistic synthetic world
+
+- Done:
+  - Simulator: the spec's retail and business behaviour (salaries, bills, person-to-person payments, purchases, payroll, suppliers, new payees, new accounts), ATO, APP scam and mule ring injectors, structuring drift from `drift.start_day`, delayed and missing labels (`labels.parquet`, the `label.v1` schema and samples), labels on the replay, and a manifest with file hashes, fraud counts and generation time. `full.yaml` holds the spec's §7.2 values. `dev.yaml` is 30 days with fraud probabilities raised 10x so a small world has enough fraud.
+  - `rg-sim report`: one self-contained HTML page (titled "Synthetic data report") with 8 charts and the 20% checks, plus `report.json`.
+  - Features: `contracts/features/features.v1.yaml` (25 features, one-sentence definitions) and the reference implementation in `rg_features.reference`, checked against a brute-force oracle.
+  - Rules: `rules.v1.yaml` in the plan D4 grammar with R000 to R005, parsed strictly by `rg_common.rules` and the Java `RuleSet`, which both run the shared table `contracts/samples/rules_cases.jsonl`. The scorer holds every payment of $3,000 or more in RULES_ONLY mode (R005).
+  - `rg-train baseline`: R001 to R004 on reference features, measured on matured labels, with the ground-truth numbers printed apart.
+  - A test that fails if any Python module outside `rg_sim`, `rg_train.honesty` and tests mentions a `gt_` column.
+  - `make demo-m2`, `make report`, ADR-006 (synthetic data only, with the behaviour model's limits).
+- Decisions: R005 goes live in M2 rather than M6 (Anirud, 1 Dec). Two rulings made while building change what the demos show:
+  - `demo-m2` replays sim-days 14 and 15. Fraud reports lag, so the dev world has no labels before day 3.
+  - `demo-m1` replays only the first 2 days of the 30-day dev world.
+- Tests (`make check test` on 5cf4435): ruff and mypy clean. Python: 193 passed, including 200 hypothesis streams of reference features against the oracle and the determinism tests. Java: 104 passed, 0 failures, including the 20 shared rule cases and `rulesOnlyModeHoldsFromThreeThousandDollars`.
+- Results (Apple M5 Pro, 24 GB; Colima VM 8 CPUs, 10 GiB):
+  - Full world (`full.yaml`, seed 20270104, commit 5cf4435): 104,800 accounts, 23,090,843 payments, 8,905 labels. Generation 32.6 s (33.6 s wall), 5.5 GB peak RSS, 1.1 GB on disk. Its file hashes equal those of the full world generated at d6bedb9.
+  - Fraud in the full world (ground truth): ATO 707 payments from 213 incidents, APP_SCAM 304 from 145, MULE 14,513, STRUCTURING 1,343; 62 rings, 2 of them structuring.
+  - `rg-sim report --run data/runs/full --strict`: exit 0, 11 of 11 checks within 20%. ATO incidents 213 against 202.2 configured; APP_SCAM 145 against 146.0; mule rings 60 against 60; reported share ATO 0.897, APP_SCAM 0.697, MULE 0.510, STRUCTURING 0.490 (configured 0.9, 0.7, 0.5, 0.5); median label delay days ATO 3.06, APP_SCAM 9.72, MULE 19.95, STRUCTURING 11.95 (configured 3, 10, 20, 12).
+  - Reference features: 571,766 dev payments in 17.0 s, about 33,700 a second (commit 092b600).
+  - Rules-only baseline, dev world (seed 1796169326), as of sim-day 60, so every payment is matured: hold rate 4.20%, precision 0.99%, recall 13.6%, value detection 19.2%, on 571,947 matured payments with 1,751 known frauds. R003 fired 14,316 times, R002 8,632, R004 2,206, R001 2,057. Most R003 holds are a warm-up artifact: every account counts as young at its first payment in the run. Spec §8.4 drops days 1 to 14 from training and evaluation from M3 on.
+  - Against ground truth on the same payments (information a real bank wouldn't have): 3,756 fraud payments, 53.4% not reported by day 60, recall 13.1%, value detection 14.8%. Recall by type: APP_SCAM 3.0%, ATO 11.6%, MULE 13.3%.
+  - The dev world's 20% checks can miss by chance: six seeds gave 39 to 66 ATO incidents against 49.8 expected. The full world is the acceptance run.
+  - `make demo-m1` (seed 1796168913): 38,090 payments over days 1 and 2 gave 38,090 decisions (31,744 ALLOW, 6,346 HOLD, with R005 holds), 0 lost; 100 re-sent gave 0 new decisions; 10 malformed gave 10 DLQ records.
+  - `make e2e` (seed 1796169239): 56,760 payments, 567 duplicates and 56 malformed; all 8 checks ok; 47,214 ALLOW and 9,546 HOLD.
+  - Secret scan: 38 commits scanned, no leaks found.
+- MVP demo: `make bootstrap up demo-m2` ran from a clean clone of commit 5cf4435 under `$HOME`, after `make reset`. Exit 0 in 65 s. Output (Kafka client retry warnings left out):
+
+```text
+uv sync --all-packages --locked
+Resolved 82 packages in 3ms
+Installed 80 packages in 196ms
+Gradle 9.9.3
+Launcher JVM:  21.0.13.1 (Eclipse Adoptium 21.0.13.1+2-LTS)
+All data in this demo is synthetic. Railguard never sees real bank data.
+
+== 1. Generate the dev world: 30 sim-days, 10,000 accounts, fraud and labels (seed 1796169326)
+{"run_id": "demo-m2-1796169326", "counts": {"accounts": 10120, "accounts_by_type": {"retail": 9120, "business": 1000}, "payments": 571947, "labels": 1921}}
+
+== 2. Synthetic data report: data/runs/demo-m2-1796169326/report.html
+Each check compares an observed rate with the config, within 20%. This world is small (about
+50 ATO incidents), so a check can miss by chance. The acceptance run is the full world:
+rg-sim report --run <full world> --strict.
+ok   ATO incidents: configured 49.7685, observed 42
+ok   APP_SCAM incidents: configured 35.8404, observed 33
+ok   mule rings: configured 6, observed 6
+ok   reported share ATO: configured 0.9, observed 0.9008
+ok   median label delay days ATO: configured 3.0, observed 3.1357
+ok   reported share APP_SCAM: configured 0.7, observed 0.6364
+ok   median label delay days APP_SCAM: configured 10.0, observed 9.9371
+ok   reported share MULE: configured 0.5, observed 0.4959
+ok   median label delay days MULE: configured 20.0, observed 19.8695
+wrote data/runs/demo-m2-1796169326/report.html
+
+== 3. Rules-only baseline (R001-R004) on payments matured by sim-day 60, with labels known by then
+{
+  "as_of_day": 60,
+  "baseline": {
+    "n_matured": 571947,
+    "n_fraud_known": 1751,
+    "hold_rate": 0.0419881562452465,
+    "precision": 0.009910472621278367,
+    "recall": 0.13592233009708737,
+    "value_detection_rate": 0.19238341746139923,
+    "fired_by_rule": {"R001": 2057, "R002": 8632, "R003": 14316, "R004": 2206}
+  },
+  "honesty": {
+    "note": "ground truth: information a real bank would not have",
+    "n_fraud": 3756,
+    "unreported_share": 0.5338125665601704,
+    "recall": 0.13099041533546327,
+    "value_detection_rate": 0.14840954813676316,
+    "by_type": {
+      "APP_SCAM": {"payments": 66, "unreported_share": 0.36363636363636365, "recall": 0.030303030303030304},
+      "ATO": {"payments": 121, "unreported_share": 0.09917355371900827, "recall": 0.11570247933884298},
+      "MULE": {"payments": 3569, "unreported_share": 0.5516951527038386, "recall": 0.133370692070608}
+    }
+  }
+}
+
+== 4. Replay sim-days 14-15 (payments and the labels reported on those days) at max speed
+replayed 33674 payments and 33 labels
+
+== 5. Count what the scorer decided
+decisions: 33674 for 33674 payments, outcomes {'ALLOW': 29991, 'HOLD': 3683}, lost 0
+M2 demo passed.
+```
+
+- Stubs in place: R000 (removed in M4), the registry-api stub (M6).
+- Open: see "Open" above. New in M2: item 4, the structuring drift may be too weak for PSI and CSI to catch (M8 decides).
+- Next: M3 offline features in polars with the parity test against the reference, the training dataset and splits, and model v1 with both baselines. Its detailed plan comes first.
+- Commit: 5cf4435 (the demo ran on this commit)

@@ -112,10 +112,14 @@ class ScorerTopologyTest {
   }
 
   private void send(String key, String sample, long timestampMs) throws IOException {
+    send(key, sample(sample), timestampMs);
+  }
+
+  private void send(String key, byte[] xml, long timestampMs) {
     RecordHeaders headers = new RecordHeaders();
     headers.add("rg-sent-at", "1798963000700".getBytes(StandardCharsets.UTF_8));
     headers.add("rg-run-id", "unit".getBytes(StandardCharsets.UTF_8));
-    inbound.pipeInput(new TestRecord<>(key, sample(sample), headers, timestampMs));
+    inbound.pipeInput(new TestRecord<>(key, xml, headers, timestampMs));
   }
 
   private static String header(TestRecord<String, byte[]> record, String name) {
@@ -146,6 +150,27 @@ class ScorerTopologyTest {
     assertThat(d.get("decision").asString()).isEqualTo("HOLD");
     assertThat(d.get("rules_fired").get(0).asString()).isEqualTo("R000");
     assertThat(d.get("reasons").get(0).asString()).isEqualTo("AMOUNT_HIGH");
+  }
+
+  @Test
+  void rulesOnlyModeHoldsFromThreeThousandDollars() throws IOException {
+    long t = eventMs("2027-01-04T08:15:02.120Z");
+    send("CA-905-000000012345", "valid-01.xml", t); // $1,250.00
+    JsonNode allowed = MAPPER.readTree(decisions.readValue());
+    assertThat(allowed.get("decision").asString()).isEqualTo("ALLOW");
+
+    String xml = new String(sample("valid-01.xml"), StandardCharsets.UTF_8);
+    String threeThousand =
+        xml.replace(">1250.00<", ">3000.00<")
+            .replace(
+                "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e70");
+    assertThat(threeThousand).contains(">3000.00<").contains("4a5e70");
+    send("CA-905-000000012345", threeThousand.getBytes(StandardCharsets.UTF_8), t + 1);
+    JsonNode held = MAPPER.readTree(decisions.readValue());
+    assertThat(held.get("decision").asString()).isEqualTo("HOLD");
+    assertThat(held.get("rules_fired").get(0).asString()).isEqualTo("R005");
+    assertThat(held.get("reasons").get(0).asString()).isEqualTo("FAIL_SAFE_REVIEW");
+    assertThat(schema("decision").validate(held)).isEmpty();
   }
 
   @Test

@@ -2,7 +2,13 @@
 name = "rg-features"
 version = "0.1.0"
 requires-python = "==3.12.*"
-dependencies = []
+dependencies = [
+    "rg-common",
+    "polars==2.2.0",
+]
+
+[tool.uv.sources]
+rg-common = { workspace = true }
 
 [build-system]
 requires = ["uv_build==0.13.10"]

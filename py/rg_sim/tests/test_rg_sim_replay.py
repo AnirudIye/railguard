@@ -1,26 +1,34 @@
 """Replay pacing, day selection, fault injection, collector summary and tail lines (spec 7.8)."""
 
+import json
 from collections import Counter
 from pathlib import Path
 
+import jsonschema
 import numpy as np
+import polars as pl
 import pytest
+import yaml
 
+from rg_common.contracts import CONTRACTS_DIR, load_schema
 from rg_common.pacs008 import render_pacs008, xsd_validate
 from rg_sim.collect import summarise
 from rg_sim.config import SimConfig
 from rg_sim.generate import generate
 from rg_sim.inject import duplicate_messages, malformed_messages
-from rg_sim.replay import load_run, payment_messages, plan_schedule, select_days
+from rg_sim.replay import (
+    event_stream,
+    label_message,
+    load_run,
+    payment_messages,
+    plan_schedule,
+    select_days,
+)
 from rg_sim.tail import format_decision
 
-SMALL = {
-    "seed": 11,
-    "start": "2027-01-04T00:00:00Z",
-    "days": 3,
-    "accounts": {"retail": 150, "institutions": [901, 905, 911]},
-    "behaviour": {"timezone_for_diurnal": "America/Toronto", "retail_payments_per_day_mean": 1.2},
-}
+SMALL = yaml.safe_load((CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml").read_text())
+SMALL.update({"seed": 11, "days": 3})
+SMALL["accounts"].update({"retail": 150, "business": 20, "new_accounts_per_day": 1})
 
 
 @pytest.fixture(scope="module")
@@ -166,3 +174,49 @@ def test_render_matches_replay_bytes(run_dir: Path) -> None:
     row = run.payments.head(1).select(PAYMENT_EVENT_COLUMNS).row(0, named=True)
     (_, value, _) = next(iter(payment_messages(run.payments.head(1))))
     assert value == render_pacs008(PaymentEvent.model_validate(row))
+
+
+# --- Labels in the replay stream (spec 7.8) ------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def fraud_run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    raw = yaml.safe_load(yaml.safe_dump(SMALL))
+    raw.update({"days": 12, "seed": 13})
+    raw["accounts"].update({"retail": 400, "business": 40, "new_accounts_per_day": 4})
+    raw["fraud"].update({"ato_monthly_prob": 0.3, "app_scam_monthly_prob": 0.3})
+    raw["fraud"]["report_delay_days_median"] = {
+        "ATO": 1,
+        "APP_SCAM": 1,
+        "MULE": 1,
+        "STRUCTURING": 1,
+    }
+    out = tmp_path_factory.mktemp("runs") / "replay-fraud"
+    generate(SimConfig.model_validate(raw), out)
+    return out
+
+
+def test_replay_merges_labels_in_event_time_order(fraud_run_dir: Path) -> None:
+    stream = event_stream(load_run(fraud_run_dir), from_day=None, to_day=None)
+    keys = stream.select("time_ms", "uetr").rows()
+    assert keys == sorted(keys)
+    kinds = set(stream["kind"].to_list())
+    assert kinds == {"payment", "label"}
+
+
+def test_labels_outside_requested_days_not_sent(fraud_run_dir: Path) -> None:
+    run = load_run(fraud_run_dir)
+    stream = event_stream(run, from_day=4, to_day=5)
+    days = (stream["time_ms"] - run.start_ms) // 86_400_000 + 1
+    assert days.min() >= 4 and days.max() <= 5  # type: ignore[operator]
+    assert stream.filter(pl.col("kind") == "label").height > 0
+
+
+def test_label_message_is_label_v1_keyed_by_uetr_at_labelled_time(fraud_run_dir: Path) -> None:
+    run = load_run(fraud_run_dir)
+    row = run.labels.row(0, named=True)
+    key, value, timestamp_ms = label_message(row)
+    body = json.loads(value)
+    jsonschema.Draft202012Validator(load_schema("label")).validate(body)
+    assert key == body["uetr"] == row["uetr"]
+    assert timestamp_ms == row["event_ms"]
