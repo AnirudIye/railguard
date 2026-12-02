@@ -297,22 +297,24 @@ A fresh reviewer tested M2 end to end before M3 and found five problems worth fi
   - The reliability table uses 10 equal-width bins, not quantile bins. Over 90% of test payments share the lowest isotonic plateau, so every decile edge tied and the first run's table had one bin.
   - The DATA-005 check is `ground_truth_columns`, so `dataset.py` stays inside the `gt_` scan. `rules_only` runs the rule engine row by row instead of a vectorised copy of the rules.
   - `rg-train run` defaults to seed 20270104 and records `onnx_parity_max_abs_diff` in `model_meta.json`.
-- Tests (`make check test` on d061d23): ruff and mypy clean. Python: 256 passed. Java: 104 passed, rerun after the `features.v1.yaml` change.
-- Results (Apple M5 Pro, 24 GB; full world seed 20270104 from commit 054014e; as-of day 85, seed 20270104; `artifacts/v2`, commit 32a9be1). All numbers are out-of-time test-split results on synthetic data:
+  - After the final review: the champion is calibrated, thresholded and evaluated on its exported ONNX graph's scores, the scores the scorer will compute. Fitted on scikit-learn's float64 scores, the isotonic table's steep steps had moved one test decision and one golden calibrated value by more than 1e-5.
+- Tests (`make check test` on 02c16ee): ruff and mypy clean. Python: 262 passed. Java: 104 passed, rerun after the `features.v1.yaml` change.
+- Line coverage (`pytest --cov`, spec §13.1 target 85%): rg_features 99.0% (190 of 192 lines), rg_train 98.3% (624 of 635), rg_sim 88.5% (unchanged), rg_common 97.8%.
+- Results (Apple M5 Pro, 24 GB; full world seed 20270104 from commit 054014e; as-of day 85, seed 20270104; `artifacts/v3`, commit 02c16ee). All numbers are out-of-time test-split results on synthetic data:
   - Offline features to the end of day 55: 10,500,656 payments in 27.1 s, 7.9 GB peak RSS.
   - Dataset: 7,871,190 rows. Train 5,104,378 (1,954 labelled fraud), validation 1,377,725 (512), test 1,389,087 (421). `dataset_sha256` 4a21b2f57dd84c585eb5be2af5824e006b7d939ea31d947843286a5c896fc127, the same on every build.
   - Search: 30 trials, 223.8 s of fitting, `search_sample` 0.25. Best is trial 29, validation average precision 0.4719: learning rate 0.0245, 94 leaves, `min_samples_leaf` 65, L2 0.0430, `max_iter` 200, class weight 1:10. The refit used all 200 iterations, so early stopping never triggered.
   - Champion thresholds: `t_hold` 0.00768 (validation hold rate 0.248%, below 0.5% because of an isotonic plateau), `t_block` 0.923 (it blocks; 15 test payments blocked).
-  - Champion: PR-AUC 0.4404 [0.3191, 0.4869], ROC-AUC 0.9995, log-loss 0.000705, Brier 0.000197. At `t_hold`: hold rate 0.212%, recall 95.72% [87.79, 97.96], precision 13.69% [5.22, 20.63], value detection 95.19% [87.81, 98.28]. Calibration slope 0.997, intercept −0.073.
+  - Champion: PR-AUC 0.4404 [0.3191, 0.4869], ROC-AUC 0.9995, log-loss 0.000705, Brier 0.000197. At `t_hold`: hold rate 0.212% (2,929 held, 15 blocked), recall 95.72% [87.79, 97.96], precision 13.69% [5.22, 20.63], value detection 95.19% [87.81, 98.28]. Calibration slope 0.997, intercept −0.073.
   - Logistic regression: PR-AUC 0.0962 [0.0178, 0.2194], ROC-AUC 0.9950. Never blocks. At `t_hold`: hold rate 0.271%, recall 80.76% [65.25, 86.67], precision 9.02% [2.05, 20.29], value detection 86.06% [81.72, 89.51]. Slope 0.920, intercept −0.045.
   - Rules only: PR-AUC 0.0005 [0.0001, 0.0043], ROC-AUC 0.5322. Hold rate 0.920%, recall 7.36% [0.0, 11.87], precision 0.24% [0.0, 3.28], value detection 8.74% [0.0, 15.97]. R002 fired 11,872 times, R001 558, R004 420, R003 2.
   - At the rules-only hold rate of 0.920%: champion recall 99.05%, logistic regression 90.02%.
   - Against ground truth (information a real bank wouldn't have), test split: 948 true fraud payments, 46.5% never reported, 55.6% not reported by day 85. Recall against ground truth: champion 95.78%, logistic regression 78.90%, rules 7.38%. 893 of the 948 are mule-ring hops, which in this world forward money minutes after receiving it. The model has learned this simulator, not fraud in general (ADR-006).
   - PAR-001: maximum difference 6.06e-07.
-  - `make demo-m3`: 409.2 s, 8.93 GB peak RSS, under the 12 GB budget.
-  - Determinism: the v1 and v2 runs, and the clean clone after regenerating the world, give the same `dataset_sha256`, search trials and golden-vector scores.
-  - `make demo-m2` (seed 1796232918): 33,727 decisions for 33,727 payments, 0 lost. `make e2e` (seed 1796232965): all 8 checks ok. Its latency summary shows a negative p50 (−14 ms) at max speed, which looks like host and container clocks disagreeing. M7's latency metric must use one clock.
-- MVP demo: `make reset`, then `make bootstrap demo-m3` in a fresh clone of commit d061d23 under `$HOME`, with `DEMO_NO_OPEN=1` so no browser window opened. Exit 0 in 433 s including generating the full world, 7.6 GB peak RSS. Output (package install lines left out):
+  - `make demo-m3`: 406.4 s, 8.09 GB peak RSS, under the 12 GB budget.
+  - Determinism: every run gives the same `dataset_sha256` and search trials: v1 and v2 (before the review fix), v3, a clean clone at d061d23 that regenerated the world, and that clone again at 02c16ee. v3 and the clone at 02c16ee also have identical calibration tables and golden vectors.
+  - On 0921b64 (the review fixes change only rg_train): `make demo-m2` (seed 1796232918): 33,727 decisions for 33,727 payments, 0 lost. `make e2e` (seed 1796232965): all 8 checks ok. Its latency summary shows a negative p50 (−14 ms) at max speed, which looks like host and container clocks disagreeing. M7's latency metric must use one clock.
+- MVP demo: `make reset`, then `make bootstrap demo-m3` in a fresh clone of commit d061d23 under `$HOME`, with `DEMO_NO_OPEN=1` so no browser window opened: exit 0 in 433 s including generating the full world, 7.6 GB peak RSS. After the review fixes, the same clone was updated to 02c16ee and `make bootstrap demo-m3` ran again: exit 0 in 399 s, reusing the world, 7.6 GB peak RSS, with the same summary table as below. Output of the first run (package install lines left out):
 
 ```text
 All data in this demo is synthetic. Railguard never sees real bank data.
@@ -339,4 +341,4 @@ M3 demo passed.
 - Stubs in place: R000 (removed in M4), the registry-api stub (M6). `rg-train submit` waits for M5.
 - Open: items 6, 7 and 8 above are new in M3.
 - Next: M4 online features in the scorer, ONNX scoring in Java with the calibration table, thresholds, rules and reason codes. Its detailed plan comes first.
-- Commit: d061d23 (the clean-clone demo ran on this commit)
+- Commit: 02c16ee (the final run and the clean-clone rerun used this commit)
