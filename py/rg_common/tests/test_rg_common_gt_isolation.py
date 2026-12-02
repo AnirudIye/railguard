@@ -17,8 +17,9 @@ def gt_uses(root: Path) -> list[str]:
     """file:line for every gt_ reference in .py files under root, outside the allowed places."""
     found = []
     for path in sorted(root.rglob("*.py")):
-        rel = path.relative_to(root).as_posix()
-        if rel.startswith(ALLOWED) or any(part.startswith(".") for part in path.parts):
+        rel_path = path.relative_to(root)  # dot folders above root (a worktree) don't count
+        rel = rel_path.as_posix()
+        if rel.startswith(ALLOWED) or any(part.startswith(".") for part in rel_path.parts):
             continue
         for n, line in enumerate(path.read_text().splitlines(), start=1):
             if GT.search(line):
@@ -37,3 +38,12 @@ def test_scan_finds_a_gt_reference(tmp_path: Path) -> None:
     (tmp_path / "rg_sim").mkdir()
     (tmp_path / "rg_sim" / "world.py").write_text('cols = ["gt_is_fraud"]\n')
     assert gt_uses(tmp_path) == ['rg_train/src/leak.py:2: cols = ["gt_is_fraud"]']
+
+
+def test_scan_still_runs_when_the_checkout_is_inside_a_dot_folder(tmp_path: Path) -> None:
+    root = tmp_path / ".claude" / "worktrees" / "fix" / "py"
+    (root / "rg_train" / "src").mkdir(parents=True)
+    (root / "rg_train" / "src" / "leak.py").write_text('cols = ["gt_is_fraud"]\n')
+    (root / ".venv" / "lib").mkdir(parents=True)
+    (root / ".venv" / "lib" / "dep.py").write_text('cols = ["gt_is_fraud"]\n')
+    assert gt_uses(root) == ['rg_train/src/leak.py:1: cols = ["gt_is_fraud"]']
