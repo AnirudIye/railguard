@@ -27,7 +27,7 @@ else
 fi
 
 echo
-echo "== 2. Train and evaluate model v1 as of sim-day 85 (train days 15-41, validation 42-48, test 49-55)"
+echo "== 2. Train and evaluate the fraud model as of sim-day 85 (train days 15-41, validation 42-48, test 49-55)"
 echo "A 30-trial seeded search, then both baselines and the evaluation. This takes a while."
 uv run rg-train run --run "$run" --as-of-day 85 "$open_flag"
 
