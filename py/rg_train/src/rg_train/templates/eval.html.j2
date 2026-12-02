@@ -1,0 +1,91 @@
+{%- macro n(x, f="{:.4f}") -%}{{ "n/a" if x is none else f.format(x) }}{%- endmacro -%}
+{%- macro pct(x) -%}{{ "n/a" if x is none else "{:.2%}".format(x) }}{%- endmacro -%}
+{%- macro ci(c, f=pct) -%}{% if c and c.low is not none %} [{{ f(c.low) }}, {{ f(c.high) }}]{% endif %}{%- endmacro -%}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model evaluation{% if e.run %}: {{ e.run.model_name }} v{{ e.run.version }}{% endif %}</title>
+<style>
+  body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; max-width: 1040px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+  .banner { background: #fff4ce; border: 1px solid #e0c15a; padding: .6rem .9rem; border-radius: 6px; font-weight: 600; }
+  .note { background: #f2f2f7; padding: .6rem .9rem; border-radius: 6px; }
+  table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
+  th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid #ddd; font-variant-numeric: tabular-nums; }
+  img { max-width: 100%; margin: .5rem 0 1.5rem; }
+  h2 { margin-top: 2rem; }
+</style>
+</head>
+<body>
+<h1>Model evaluation{% if e.run %}: {{ e.run.model_name }} v{{ e.run.version }}{% endif %}</h1>
+<p class="banner">{{ e.banner }}</p>
+
+<h2>What was measured</h2>
+<table>
+  {% if e.run %}<tr><th>Run, as-of day</th><td>{{ e.run.run_id }}, day {{ e.run.as_of_day }} (labels known by then, payments matured {{ e.run.maturity_days }} days)</td></tr>
+  <tr><th>Dataset sha256</th><td><code>{{ e.run.dataset_sha256 }}</code></td></tr>{% endif %}
+  <tr><th>Train, validation, test days</th><td>{{ e.split_days.train[0] }}–{{ e.split_days.train[1] }}, {{ e.split_days.valid[0] }}–{{ e.split_days.valid[1] }}, {{ e.split_days.test[0] }}–{{ e.split_days.test[1] }}</td></tr>
+  <tr><th>Test split</th><td>{{ "{:,}".format(e.test.rows) }} payments, {{ "{:,}".format(e.test.fraud) }} labelled fraud</td></tr>
+</table>
+<p class="note">{{ e.split_days.note }} Every number below is out-of-time, on the test split (days {{ e.split_days.test[0] }} to {{ e.split_days.test[1] }}), measured once. Intervals are 95% day-block bootstrap intervals ({{ e.bootstrap.resamples }} resamples of whole test days).</p>
+
+<h2>Results on the test split</h2>
+<table>
+  <tr><th>Model</th><th>PR-AUC</th><th>ROC-AUC</th><th>Hold rate</th><th>Recall</th><th>Precision</th><th>Value detection</th></tr>
+  {% for name, m in e.models.items() %}
+  <tr><td>{{ name }}</td>
+      <td>{{ n(m.pr_auc) }}{{ ci(m.pr_auc_ci, n) }}</td>
+      <td>{{ n(m.roc_auc) }}</td>
+      <td>{{ pct(m.at_t_hold.hold_rate) }}</td>
+      <td>{{ pct(m.at_t_hold.recall) }}{{ ci(m.at_t_hold.recall_ci) }}</td>
+      <td>{{ pct(m.at_t_hold.precision) }}{{ ci(m.at_t_hold.precision_ci) }}</td>
+      <td>{{ pct(m.at_t_hold.value_detection_rate) }}{{ ci(m.at_t_hold.value_detection_rate_ci) }}</td></tr>
+  {% endfor %}
+</table>
+<p>Hold rate, recall, precision and value detection are at each model's own <code>t_hold</code> (held or blocked). Value detection is fraud dollars held or blocked over all fraud dollars.{% if e.rules_only_hold_rate is not none %} At the rules-only hold rate ({{ pct(e.rules_only_hold_rate) }}):{% for name, m in e.models.items() %}{% if m.recall_at_rules_hold_rate %} {{ name }} recall {{ pct(m.recall_at_rules_hold_rate.recall) }};{% endif %}{% endfor %}{% endif %}</p>
+
+<h2>Calibration and thresholds</h2>
+<table>
+  <tr><th>Model</th><th>Log-loss</th><th>Brier</th><th>Slope</th><th>Intercept</th><th>t_hold (validation hold rate)</th><th>t_block</th></tr>
+  {% for name, m in e.models.items() if m.kind == "probability" %}
+  <tr><td>{{ name }}</td><td>{{ n(m.log_loss) }}</td><td>{{ n(m.brier, "{:.6f}") }}</td>
+      <td>{{ n(m.calibration_slope, "{:.3f}") }}</td><td>{{ n(m.calibration_intercept, "{:.3f}") }}</td>
+      <td>{{ n(m.t_hold, "{:.6f}") }} ({{ pct(m.valid_hold_rate) }})</td>
+      <td>{% if m.t_block is none %}none: never blocks on its own{% else %}{{ n(m.t_block, "{:.6f}") }}{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% for name, m in e.models.items() if m.reliability %}
+<h3>Reliability: {{ name }} ({{ m.reliability.bins }} bins)</h3>
+<table>
+  <tr><th>Scores</th><th>Payments</th><th>Mean calibrated score</th><th>Observed fraud rate</th></tr>
+  {% for b in m.reliability.table %}
+  <tr><td>{{ n(b.low, "{:.5f}") }}–{{ n(b.high, "{:.5f}") }}</td><td>{{ "{:,}".format(b.n) }}</td><td>{{ n(b.mean_score, "{:.5f}") }}</td><td>{{ n(b.observed_rate, "{:.5f}") }}</td></tr>
+  {% endfor %}
+</table>
+{% endfor %}
+
+{% for title, png in charts.items() %}
+<h2>{{ title }}</h2>
+<img alt="{{ title }}" src="data:image/png;base64,{{ png }}">
+{% endfor %}
+
+<h2>Honesty appendix</h2>
+<p class="note">{{ e.honesty.note }}. These numbers use the simulator's ground truth for the test-split payments.</p>
+<table>
+  <tr><th>True fraud payments</th><td>{{ e.honesty.n_fraud }}</td></tr>
+  <tr><th>Never reported (no label at all)</th><td>{{ pct(e.honesty.never_reported_share) }}</td></tr>
+  <tr><th>Not reported by the as-of day</th><td>{{ pct(e.honesty.not_reported_by_t_share) }}</td></tr>
+  {% for name, m in (e.honesty.models or {}).items() %}
+  <tr><th>{{ name }}: recall, value detection against ground truth</th><td>{{ pct(m.recall) }}, {{ pct(m.value_detection_rate) }}</td></tr>
+  {% endfor %}
+</table>
+{% if e.honesty.by_type %}
+<table>
+  <tr><th>Fraud type</th><th>Payments</th><th>Never reported</th><th>Not reported by the as-of day</th></tr>
+  {% for kind, t in e.honesty.by_type.items() %}
+  <tr><td>{{ kind }}</td><td>{{ t.payments }}</td><td>{{ pct(t.never_reported_share) }}</td><td>{{ pct(t.not_reported_by_t_share) }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+</body>
+</html>
