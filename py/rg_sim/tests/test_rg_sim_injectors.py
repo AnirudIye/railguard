@@ -249,7 +249,7 @@ def test_no_structuring_before_start_day(drift_world: tuple[SimConfig, Path]) ->
     assert _days(structuring).min() >= cfg.drift.start_day - 1  # type: ignore[operator]
 
 
-def test_structuring_payments_stay_under_the_threshold(
+def test_structuring_payments_are_90_to_99_percent_of_threshold_in_a_world(
     drift_world: tuple[SimConfig, Path],
 ) -> None:
     _, out = drift_world
@@ -257,6 +257,7 @@ def test_structuring_payments_stay_under_the_threshold(
         pl.col("gt_fraud_type") == "STRUCTURING"
     )["amount_cents"]
     assert pieces.len() > 0
+    assert pieces.min() >= 0.90 * THRESHOLD  # type: ignore[operator]
     assert pieces.max() < THRESHOLD  # type: ignore[operator]
 
 
@@ -269,10 +270,10 @@ def test_structuring_pieces_are_90_to_99_percent_of_threshold(budget: float) -> 
         assert 0.95 * budget - THRESHOLD <= sum(pieces) <= budget
 
 
-def test_structuring_sends_an_amount_below_the_band_as_one_payment() -> None:
+def test_structuring_keeps_an_amount_too_small_for_one_piece() -> None:
     rng = np.random.default_rng(5)
-    assert structuring_pieces(rng, 12_345, THRESHOLD) == [12_345]
-    assert structuring_pieces(rng, 0, THRESHOLD) == []
+    assert structuring_pieces(rng, 12_345, THRESHOLD) == []
+    assert structuring_pieces(rng, int(0.90 * THRESHOLD) - 1, THRESHOLD) == []
 
 
 @pytest.mark.parametrize("amount", [10_000, 2_000_000, 50_000_000])

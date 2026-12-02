@@ -8,7 +8,8 @@ Here, from drift.start_day on, new proceeds go to structuring rings instead of t
 rings. These are a batch of accounts opened in the 7 days before start_day at the institution
 with the fewest mule members so far. The entry account forwards 80-98% of what it received in
 pieces of 90-99% of the R001 amount threshold, and each piece moves on whole or a little smaller,
-across 3-6 hops (see mule.forward_chain), labelled STRUCTURING. No hop sends more than it received.
+across 3-6 hops (see mule.forward_chain), labelled STRUCTURING. No hop sends more than it received,
+and an amount too small for one piece stays where it is.
 It should shift amount ratios, hourly counts and fan-in, and lower the champion's recall: what
 the monitor must catch.
 """

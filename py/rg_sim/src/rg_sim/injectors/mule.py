@@ -90,10 +90,10 @@ def split_cents(rng: np.random.Generator, total: int, parts: int) -> list[int]:
 
 def structuring_pieces(rng: np.random.Generator, budget: int, threshold_cents: int) -> list[int]:
     """Payments of 90-99% of threshold_cents that add up to at most budget (spec 7.7). A budget too
-    small for one of them goes on as a single payment of the whole budget."""
+    small for one of them isn't forwarded: staying just under the threshold is the pattern."""
     low = int(0.90 * threshold_cents)
     if budget < low:
-        return [budget] if budget > 0 else []
+        return []
     count = max(1, int(budget // (0.945 * threshold_cents)))
     high = min(int(0.99 * threshold_cents), budget // count)
     return [int(x) for x in rng.integers(low, high + 1, size=count)]
