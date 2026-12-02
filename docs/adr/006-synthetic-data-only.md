@@ -17,7 +17,7 @@ The spec's honesty rules (§2.6) also require every output to say the data is sy
 - **The behaviour model** (plan decisions D1 to D3):
   - Retail accounts are paid by an employer, pay bills on schedules, and make person-to-person payments and purchases. Business accounts pay payroll and suppliers.
   - Amounts are lognormal for each account and payment type. Timing follows a Toronto-local daily curve and a weekly curve.
-  - Fraud comes from four injectors: account takeover, APP scams, mule rings that pass proceeds hop by hop, and structuring under the R001 amount from the drift start day.
+  - Fraud comes from four injectors: account takeover, APP scams, mule rings that pass proceeds hop by hop, and structuring under the R001 amount from the drift start day. A takeover drains at most `fraud.ato_max_drain_cents` ($50,000 in every config), and no mule or structuring hop sends on more than it received.
   - A fraud payment is reported with a probability for its type, after a lognormal delay. Some fraud is never reported.
 
 ## Limits
@@ -27,7 +27,7 @@ These limits are deliberate, and any result from this data carries them:
 - The world is simpler than reality. It has no salaries that change, no account closures, no seasonal spending, no refunds or reversals, and no customer who is both retail and business.
 - Fraud follows the patterns the injectors encode. A model that learns them has learned this simulator, not fraud in general. Recall on a new real-world pattern is unknown.
 - The fraud rates, report probabilities and delays come from the config, not from a measured source. The dev world multiplies the fraud probabilities by 10 so a 30-day world has enough cases to test with.
-- Balances are approximate: they update at each day's close, not at each payment.
+- Balances are approximate: they update at each day's close, not at each payment. Business balances also grow without limit, because businesses take in more than they pay out. The drain cap keeps those balances out of the fraud amounts.
 - Labels never come back as false positives. Every label is true fraud, while real investigations sometimes clear a reported payment.
 
 ## Alternatives considered

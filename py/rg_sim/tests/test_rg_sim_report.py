@@ -6,8 +6,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 import yaml
+from typer.testing import CliRunner
 
 from rg_common.contracts import CONTRACTS_DIR
+from rg_sim.cli import sim_app
 from rg_sim.config import SimConfig
 from rg_sim.report import build_report, render
 from rg_sim.world import build
@@ -61,3 +63,29 @@ def test_report_html_says_synthetic_data_and_embeds_all_charts(
     assert "Synthetic data. Portfolio project. Not real bank data." in html
     assert html.count('src="data:image/png;base64,') == 8
     assert (tmp_path / "report.json").exists()
+
+
+def test_report_fails_when_drift_starts_inside_the_run_but_never_happens(tmp_path: Path) -> None:
+    raw = yaml.safe_load((CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml").read_text())
+    raw.update({"seed": 5, "days": 3})
+    raw["accounts"].update({"retail": 300, "business": 30, "new_accounts_per_day": 3})
+    raw["drift"].update({"enabled": True, "start_day": 1})  # nothing opens before day 1 to recruit
+    cfg = SimConfig.model_validate(raw)
+    build(cfg, tmp_path / "run")
+    report = build_report(tmp_path / "run", cfg)
+    drift = [c for c in report["checks"] if c["name"].startswith("STRUCTURING payments")]
+    assert len(drift) == 1 and drift[0]["observed"] == 0 and not drift[0]["within_20pct"]
+
+
+def test_report_has_no_drift_check_when_drift_starts_after_the_run(rates_world: Path) -> None:
+    cfg = rates_config().model_copy(
+        update={"drift": rates_config().drift.model_copy(update={"start_day": 999})}
+    )
+    names = {c["name"] for c in build_report(rates_world, cfg)["checks"]}
+    assert not any(n.startswith("STRUCTURING payments") for n in names)
+
+
+def test_report_strict_exits_0_when_every_check_passes(rates_world: Path) -> None:
+    result = CliRunner().invoke(sim_app, ["report", "--run", str(rates_world), "--strict"])
+    assert result.exit_code == 0, result.output
+    assert "FAIL" not in result.output

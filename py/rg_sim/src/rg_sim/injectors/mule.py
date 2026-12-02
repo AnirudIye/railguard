@@ -8,7 +8,8 @@ Here each ring has 3-15 members, about half of them accounts opened during the r
 cash-out account at another institution. Proceeds arriving at a member hop on: each hop
 forwards 80-98% of what it received, 5-90 minutes later, split into 1-3 payments, for 2-4
 hops, then reach the cash-out account. Every hop payment is labelled MULE. Structuring rings
-(spec 7.7) forward in pieces just under the R001 threshold instead; see structuring.py.
+(spec 7.7) forward in pieces just under the R001 threshold instead; see structuring.py. No hop
+sends more than it received.
 """
 
 from collections import Counter
@@ -81,9 +82,21 @@ def split_cents(rng: np.random.Generator, total: int, parts: int) -> list[int]:
     parts = max(1, min(parts, total))
     cuts: Ints = np.empty(0, dtype=np.int64)
     if parts > 1:
-        cuts = np.sort(rng.choice(np.arange(1, total), size=parts - 1, replace=False))
+        # An int population lets numpy sample without building an array of every cent.
+        cuts = np.sort(rng.choice(total - 1, size=parts - 1, replace=False) + 1)
     edges = np.concatenate([[0], cuts, [total]]).astype(np.int64)
     return [int(x) for x in np.diff(edges)]
+
+
+def structuring_pieces(rng: np.random.Generator, budget: int, threshold_cents: int) -> list[int]:
+    """Payments of 90-99% of threshold_cents that add up to at most budget (spec 7.7). A budget too
+    small for one of them goes on as a single payment of the whole budget."""
+    low = int(0.90 * threshold_cents)
+    if budget < low:
+        return [budget] if budget > 0 else []
+    count = max(1, int(budget // (0.945 * threshold_cents)))
+    high = min(int(0.99 * threshold_cents), budget // count)
+    return [int(x) for x in rng.integers(low, high + 1, size=count)]
 
 
 def build_rings(pop: Population, rng: np.random.Generator, config: SimConfig) -> list[Ring]:
@@ -133,12 +146,9 @@ def forward_chain(
         following: list[tuple[int, int, int]] = []
         for account, received, arrived in frontier:
             if structuring:
-                pieces = (
-                    max(1, round(received * rng.uniform(0.80, 0.98) / (0.945 * threshold_cents)))
-                    if hop == 0
-                    else 1
-                )
-                amounts = [int(rng.uniform(0.90, 0.99) * threshold_cents) for _ in range(pieces)]
+                # The entry keeps a cut; later hops pass their piece on whole or a little smaller.
+                budget = int(received * rng.uniform(0.80, 0.98)) if hop == 0 else received
+                amounts = structuring_pieces(rng, budget, threshold_cents)
             else:
                 forwarded = int(received * rng.uniform(0.80, 0.98))
                 if forwarded < 1:

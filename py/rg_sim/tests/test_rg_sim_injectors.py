@@ -1,5 +1,6 @@
 """Fraud injectors: mule rings, account takeover and APP scams (spec 3.5, 7.5)."""
 
+import tracemalloc
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -14,7 +15,13 @@ from rg_sim.behaviour import DAY_MS
 from rg_sim.config import SimConfig
 from rg_sim.injectors.app_scam import APP_TEMPLATES, app_incidents
 from rg_sim.injectors.ato import ato_incidents
-from rg_sim.injectors.mule import IncidentLog, build_rings, forward_chain
+from rg_sim.injectors.mule import (
+    IncidentLog,
+    build_rings,
+    forward_chain,
+    split_cents,
+    structuring_pieces,
+)
 from rg_sim.injectors.structuring import recruit_structuring_rings
 from rg_sim.population import build_population
 from rg_sim.world import build
@@ -93,6 +100,36 @@ def test_ato_drains_50_to_95_percent_to_unpaid_ring_entries() -> None:
         compromised = log.compromised_at[victim]
         assert (group["event_ms"] >= compromised + 2 * 3_600_000).all()
         assert (group["event_ms"] <= compromised + 48 * 3_600_000 + 6 * 15 * MINUTE).all()
+
+
+def test_ato_drains_are_capped_however_large_the_balance() -> None:
+    cfg = config(ato=1.0)
+    pop, rings, rng = setup(cfg)
+    balances = np.full(pop.n, 1_000_000_000, dtype=np.int64)  # $10M each
+    out = ato_incidents(5, pop, balances, rings, rng, cfg, TZ, IncidentLog())
+    drains = out.filter(pl.col("gt_fraud_type") == "ATO").group_by("gt_scenario_id")
+    totals = drains.agg(pl.col("amount_cents").sum())["amount_cents"]
+    assert totals.len() > 0
+    assert totals.max() <= cfg.fraud.ato_max_drain_cents  # type: ignore[operator]
+
+
+def test_split_cents_adds_up_to_positive_parts() -> None:
+    rng = np.random.default_rng(3)
+    for total in (1, 2, 7, 10_000_000):
+        for parts in (1, 3, 6):
+            amounts = split_cents(rng, total, parts)
+            assert sum(amounts) == total
+            assert all(a >= 1 for a in amounts)
+            assert len(amounts) == min(parts, total)
+
+
+def test_split_cents_does_not_allocate_an_array_per_cent() -> None:
+    rng = np.random.default_rng(3)
+    tracemalloc.start()
+    split_cents(rng, 10_000_000, 6)  # $100,000; one int64 per cent would be 80 MB
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert peak < 1_000_000
 
 
 def test_ato_on_zero_balance_makes_no_payment() -> None:
@@ -212,15 +249,58 @@ def test_no_structuring_before_start_day(drift_world: tuple[SimConfig, Path]) ->
     assert _days(structuring).min() >= cfg.drift.start_day - 1  # type: ignore[operator]
 
 
-def test_structuring_pieces_are_90_to_99_percent_of_threshold(
+def test_structuring_payments_stay_under_the_threshold(
     drift_world: tuple[SimConfig, Path],
 ) -> None:
     _, out = drift_world
     pieces = pl.read_parquet(out / "payments.parquet").filter(
         pl.col("gt_fraud_type") == "STRUCTURING"
     )["amount_cents"]
-    assert pieces.min() >= 0.90 * THRESHOLD  # type: ignore[operator]
+    assert pieces.len() > 0
     assert pieces.max() < THRESHOLD  # type: ignore[operator]
+
+
+@pytest.mark.parametrize("budget", [0.90 * THRESHOLD, THRESHOLD, 2 * THRESHOLD, 40 * THRESHOLD])
+def test_structuring_pieces_are_90_to_99_percent_of_threshold(budget: float) -> None:
+    rng = np.random.default_rng(5)
+    for _ in range(50):
+        pieces = structuring_pieces(rng, int(budget), THRESHOLD)
+        assert pieces and all(0.90 * THRESHOLD <= p <= 0.99 * THRESHOLD for p in pieces)
+        assert 0.95 * budget - THRESHOLD <= sum(pieces) <= budget
+
+
+def test_structuring_sends_an_amount_below_the_band_as_one_payment() -> None:
+    rng = np.random.default_rng(5)
+    assert structuring_pieces(rng, 12_345, THRESHOLD) == [12_345]
+    assert structuring_pieces(rng, 0, THRESHOLD) == []
+
+
+@pytest.mark.parametrize("amount", [10_000, 2_000_000, 50_000_000])
+def test_structuring_hops_never_send_more_than_they_received(amount: int) -> None:
+    cfg = drift_config()
+    pop, rings, rng = setup(cfg)
+    ring = recruit_structuring_rings(pop, rings, rng, cfg)[0]
+    entry = int(ring.open_members(pop, cfg.drift.start_day)[0])
+    start = int(datetime(2027, 1, 12, tzinfo=UTC).timestamp() * 1000)
+    for _ in range(20):
+        chain = forward_chain(
+            ring,
+            pop,
+            entry,
+            start,
+            amount,
+            rng,
+            day=cfg.drift.start_day,
+            scenario_id="ATO-000009",
+            threshold_cents=THRESHOLD,
+        )
+        received = chain.group_by("payee").agg(pl.col("amount_cents").sum().alias("got"))
+        sent = chain.group_by("payer").agg(pl.col("amount_cents").sum().alias("sent"))
+        flows = sent.join(received, left_on="payer", right_on="payee", how="left")
+        flows = flows.with_columns(
+            pl.col("got").fill_null(0) + pl.when(pl.col("payer") == entry).then(amount).otherwise(0)
+        )
+        assert (flows["sent"] <= flows["got"]).all()
 
 
 def test_structuring_uses_the_least_mule_heavy_institution() -> None:
