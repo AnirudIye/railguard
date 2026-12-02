@@ -65,7 +65,7 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | structlog | 26.1.0 | M1 |
 | matplotlib | 3.11.2 | M2 |
 | jinja2 | 3.1.6 | M2 |
-| shap | 0.54.1 | M5 |
+| shap | 0.54.1 | M3 (reason reference importances) |
 | sqlalchemy | 2.1.9 | M5 |
 | psycopg (with psycopg-binary) | 3.3.9 | M5 |
 | alembic | 1.20.1 | M5 |
