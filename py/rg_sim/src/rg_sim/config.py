@@ -38,6 +38,7 @@ class Behaviour(_Strict):
 
 class Fraud(_Strict):
     ato_monthly_prob: float = Field(ge=0, le=1)
+    ato_max_drain_cents: int = Field(ge=100)  # one takeover never drains more than this
     app_scam_monthly_prob: float = Field(ge=0, le=1)
     mule_rings: int = Field(ge=1)
     mule_ring_size: tuple[int, int]

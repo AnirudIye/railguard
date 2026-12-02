@@ -7,7 +7,8 @@ often at night, before the customer notices.
 Here each month each open account is compromised with probability ato_monthly_prob. Between
 2 and 48 hours later (preferring night-time), it makes 1-6 payments a few minutes apart to 1-3
 entry accounts of one mule ring that it has never paid, totalling 50-95% of its balance at the
-start of the compromise day, with short generic remittance text. Those payments are labelled
+start of the compromise day (at most fraud.ato_max_drain_cents), with short generic remittance
+text. Those payments are labelled
 ATO; the proceeds then move through the ring (MULE or STRUCTURING hops).
 """
 
@@ -77,7 +78,8 @@ def ato_incidents(
         entries = rng.choice(
             candidates, size=min(int(rng.integers(1, 4)), candidates.size), replace=False
         )
-        total = int(balances[victim] * rng.uniform(0.50, 0.95))
+        drain = int(balances[victim] * rng.uniform(0.50, 0.95))
+        total = min(drain, config.fraud.ato_max_drain_cents)
         amounts = split_cents(rng, total, min(int(rng.integers(1, 7)), max(1, total // 100)))
         options = compromised + rng.integers(2 * HOUR_MS, 48 * HOUR_MS + 1, size=8)
         night = [

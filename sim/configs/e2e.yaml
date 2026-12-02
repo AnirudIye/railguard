@@ -14,6 +14,7 @@ behaviour:
   new_payee_rate_per_month: 1.5
 fraud:
   ato_monthly_prob: 0.005
+  ato_max_drain_cents: 5000000 # $50,000 per takeover
   app_scam_monthly_prob: 0.004
   mule_rings: 6
   mule_ring_size: [3, 15]

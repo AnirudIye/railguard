@@ -162,7 +162,8 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
     buckets = DayBuckets(start_ms, config.days)
     balances = pop.opening_balance_cents.copy()
     parts = out_dir / "parts"
-    parts.mkdir(exist_ok=True)
+    shutil.rmtree(parts, ignore_errors=True)  # day files an interrupted run left behind
+    parts.mkdir()
     rows = 0
     labels: list[pl.DataFrame] = []
     for day in range(config.days):

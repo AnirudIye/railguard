@@ -88,6 +88,17 @@ def build_report(run_dir: Path, config: SimConfig | None = None) -> dict[str, An
         delay_days=(pl.col("labelled_ms") - pl.col("event_ms")) / DAY_MS
     )
     counts = fraud["payments_by_type"]
+    if config.drift.enabled and config.drift.start_day <= config.days:
+        # Drift that never happens (no structuring ring could be recruited) must not pass silently.
+        structuring = counts.get("STRUCTURING", 0)
+        checks.append(
+            {
+                "name": "STRUCTURING payments from the drift start day (at least 1)",
+                "configured": 1,
+                "observed": structuring,
+                "within_20pct": structuring > 0,
+            }
+        )
     for kind in FRAUD_TYPES:
         if counts.get(kind, 0) == 0:
             continue
@@ -216,7 +227,8 @@ def _charts(report: dict[str, Any]) -> dict[str, str]:
             alpha=0.5,
             label=k,
         )
-    ax.legend()
+    if delays.height:  # a world too short for any label has nothing to put in a legend
+        ax.legend()
     ax.set(title="Label delay (days from payment to report)", xlabel="days", ylabel="labels")
     charts["Label delays"] = _png(fig)
 

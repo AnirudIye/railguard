@@ -171,3 +171,15 @@ def test_payments_parquet_has_payment_type_and_no_parts_left(tmp_path: Path) -> 
     build(config(days=2, retail=50, business=8, new=1), out)
     assert not (out / "parts").exists()
     assert "gt_payment_type" in pl.read_parquet_schema(out / "payments.parquet")
+
+
+def test_a_rebuild_ignores_day_files_left_by_an_interrupted_run(tmp_path: Path) -> None:
+    cfg = config(days=3, retail=60, business=6, new=1)
+    out = tmp_path / "run"
+    build(cfg, out)
+    first = pl.read_parquet(out / "payments.parquet")
+    (out / "parts").mkdir()
+    first.write_parquet(out / "parts" / "day-999.parquet")  # left over from an earlier run
+    build(cfg, out)
+    assert pl.read_parquet(out / "payments.parquet").equals(first)
+    assert not (out / "parts").exists()
