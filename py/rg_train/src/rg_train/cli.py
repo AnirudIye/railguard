@@ -9,7 +9,9 @@ import typer
 
 from rg_train.baseline import baseline_metrics, score_matured
 from rg_train.dataset import build_dataset
+from rg_train.evaluate import BANNER
 from rg_train.honesty import ground_truth_summary
+from rg_train.run import ParityError, run
 
 app = typer.Typer(help="Railguard training and baselines. All data is synthetic.")
 
@@ -63,3 +65,46 @@ def build_dataset_cmd(
         "dataset_sha256": data.sha256,
     }
     typer.echo(json.dumps(summary, indent=2))
+
+
+def _pct(x: float | None) -> str:
+    return "n/a" if x is None else f"{x:.2%}"
+
+
+@app.command("run")
+def run_cmd(
+    run_dir: Annotated[Path, typer.Option("--run", exists=True, file_okay=False)],
+    as_of_day: Annotated[int, typer.Option("--as-of-day", min=1)],
+    seed: Annotated[int, typer.Option(help="Seeds the search, sampling and bootstrap")] = 20270104,
+    trials: Annotated[int, typer.Option(min=1)] = 30,
+    search_sample: Annotated[
+        float, typer.Option("--search-sample", min=0.01, max=1.0, help="Legit-row share per trial")
+    ] = 0.25,
+    artifacts: Annotated[Path, typer.Option("--artifacts", file_okay=False)] = Path("artifacts"),
+    open_report: Annotated[bool, typer.Option("--open", help="Open eval.html when done")] = False,
+) -> None:
+    """Train, evaluate and export the fraud model as of AS_OF_DAY into a new artifacts/v<N>/."""
+    try:
+        out = run(run_dir, as_of_day, seed=seed, trials=trials, search_sample=search_sample,
+                  artifacts_dir=artifacts)  # fmt: skip
+    except ParityError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    evaluation = json.loads((out / "eval.json").read_text())
+    typer.echo(BANNER)
+    typer.echo(f"Out-of-time test split, days {evaluation['split_days']['test']}:")
+    header = f"{'model':<21}{'PR-AUC [95% CI]':<26}{'recall':>9}{'precision':>11}"
+    typer.echo(header + f"{'value det.':>12}")
+    for name, m in evaluation["models"].items():
+        ci, at = m["pr_auc_ci"], m["at_t_hold"]
+        band = f"[{ci['low']:.3f}, {ci['high']:.3f}]" if ci["low"] is not None else ""
+        pr = "n/a" if m["pr_auc"] is None else f"{m['pr_auc']:.3f}"
+        typer.echo(
+            f"{name:<21}{pr + ' ' + band:<26}{_pct(at['recall']):>9}"
+            f"{_pct(at['precision']):>11}{_pct(at['value_detection_rate']):>12}"
+        )
+    parity = evaluation["run"]["onnx_parity_max_abs_diff"]
+    typer.echo(f"PAR-001: max |onnx - sklearn| = {parity:.3g} (limit 1e-5)")
+    typer.echo(f"artifacts: {out}")
+    if open_report:
+        typer.launch(str(out / "eval.html"))

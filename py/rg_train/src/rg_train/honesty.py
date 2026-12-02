@@ -4,7 +4,7 @@ The only rg_train module allowed to read gt_ columns (G8). Its output is printed
 baseline and labelled as ground truth, so nobody mistakes it for a measurable result.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +54,7 @@ def ground_truth_summary(
 
 
 def test_split_summary(
-    run_dir: Path, as_of_day: int, test_uetrs: Sequence[str], held: dict[str, Sequence[str]]
+    run_dir: Path, as_of_day: int, test_uetrs: Sequence[str], held: Mapping[str, Sequence[str]]
 ) -> dict[str, Any]:
     """Over the test split's true fraud: the share never reported (no label at all), the share
     not reported by T, and each model's recall and value detection against ground truth. held

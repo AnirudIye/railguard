@@ -14,6 +14,7 @@ dependencies = [
     # shortcut: skl2onnx 1.20.0 writes bools into int attributes, which protobuf 7 rejects; lift when skl2onnx fixes it
     "protobuf==6.33.6",
     "scikit-learn==1.9.1",
+    "shap==0.54.1",
     "skl2onnx==1.20.0",
     "typer==0.29.3",
 ]

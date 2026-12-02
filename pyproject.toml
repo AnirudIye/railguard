@@ -31,7 +31,7 @@ strict = true
 python_version = "3.12"
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "skl2onnx.*", "onnxruntime.*", "lxml.*"]
+module = ["sklearn.*", "skl2onnx.*", "onnxruntime.*", "lxml.*", "shap.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

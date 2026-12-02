@@ -1,0 +1,176 @@
+"""rg-train run (spec 14 M3, M3 plan D7): dataset, search, calibration and thresholds, both
+baselines, the out-of-time evaluation, ONNX export with PAR-001, golden vectors and the reason
+reference, written as a new artifacts/v<N>/ that never overwrites an earlier version.
+
+PAR-001 is checked before anything is written: a model whose ONNX graph disagrees with
+scikit-learn by more than 1e-5 on the test split leaves no version folder behind.
+"""
+
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+from datetime import UTC, datetime
+from importlib.metadata import version as package_version
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from rg_common.features import load_feature_spec
+from rg_train.baseline import fit_logistic, rules_only
+from rg_train.dataset import build_dataset
+from rg_train.evaluate import evaluate, render_eval
+from rg_train.export import (
+    PARITY_TOLERANCE,
+    TARGET_OPSET,
+    export_onnx,
+    golden_vectors,
+    missing_meta_fields,
+    onnx_max_abs_diff,
+)
+from rg_train.honesty import test_split_summary
+from rg_train.reasons import reason_reference
+from rg_train.scored import binary_model, score_champion
+from rg_train.train import search
+
+MODEL_NAME = "fraud_gbm"
+DEVELOPER = "anirud.dev"
+LIBRARIES = ("numpy", "polars", "scikit-learn", "skl2onnx", "onnx", "onnxruntime", "shap")
+
+
+class ParityError(RuntimeError):
+    """PAR-001 failed: the ONNX graph and scikit-learn disagree beyond the tolerance."""
+
+
+def _git_commit() -> str:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=Path(__file__).parent,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def next_version(artifacts_dir: Path) -> int:
+    taken = [
+        int(m.group(1))
+        for p in (artifacts_dir.iterdir() if artifacts_dir.exists() else [])
+        if (m := re.fullmatch(r"v(\d+)", p.name))
+    ]
+    return max(taken, default=0) + 1
+
+
+def run(
+    run_dir: Path,
+    as_of_day: int,
+    *,
+    seed: int,
+    trials: int,
+    search_sample: float = 0.25,
+    artifacts_dir: Path = Path("artifacts"),
+) -> Path:
+    """Train, evaluate and export model v<N>; returns the new artifacts/v<N> folder."""
+    dataset = build_dataset(run_dir, as_of_day)
+    x, y = dataset.matrix("train")
+    xv, yv = dataset.matrix("valid")
+    found = search(x, y, xv, yv, seed=seed, trials=trials, search_sample=search_sample)
+    del x, y, xv, yv
+    champion = score_champion(found.model, dataset)
+    logistic = fit_logistic(dataset, seed)
+    test = dataset.frame.filter(pl.col("split") == "test")
+    rules_held, rules_fired = rules_only(test)
+    rules = binary_model("rules_only", rules_held)
+    uetrs = test["uetr"].to_list()
+    models = [champion, logistic, rules]
+    flagged = {m.name: test.filter(pl.Series(m.held | m.blocked))["uetr"].to_list() for m in models}
+    honesty = test_split_summary(run_dir, as_of_day, uetrs, flagged)
+    evaluation = evaluate(
+        test.select("uetr", "day", "amount_cents", "is_fraud"),
+        models,
+        seed=seed,
+        splits=dataset.splits,
+        honesty=honesty,
+    )
+    evaluation["rules_only_fired_by_rule"] = rules_fired
+
+    xt, _ = dataset.matrix("test")
+    onnx_bytes = export_onnx(found.model)
+    parity = onnx_max_abs_diff(onnx_bytes, found.model, xt)
+    if parity > PARITY_TOLERANCE:
+        raise ParityError(f"PAR-001 failed: ONNX differs from scikit-learn by {parity:.3g}")
+    assert champion.calibrated is not None and champion.calibration is not None
+    golden = golden_vectors(uetrs, xt, champion.raw, champion.calibrated, seed=seed)
+    reasons = reason_reference(found.model, dataset, seed=seed)
+
+    version = next_version(artifacts_dir)
+    meta: dict[str, Any] = {
+        "model_name": MODEL_NAME,
+        "version": version,
+        "run_id": dataset.run_id,
+        "feature_spec_version": load_feature_spec().version,
+        "feature_names": load_feature_spec().names,
+        "train_days": list(dataset.splits.train),
+        "valid_days": list(dataset.splits.valid),
+        "test_days": list(dataset.splits.test),
+        "label_as_of_day": as_of_day,
+        "maturity_days": dataset.maturity_days,
+        "hyperparameters": found.params
+        | {
+            "early_stopping": True,
+            "n_iter_no_change": 20,
+            "random_state": seed,
+            "n_iter": int(found.model.n_iter_),
+            "search_trials": trials,
+            "search_sample": found.search_sample,
+        },
+        "calibration": {
+            "thresholds": champion.calibration.thresholds,
+            "values": champion.calibration.values,
+        },
+        "t_hold": champion.t_hold,
+        "t_block": champion.t_block,
+        "reason_reference": reasons,
+        "onnx_opset": TARGET_OPSET,
+        "onnx_parity_max_abs_diff": parity,
+        "library_versions": {"python": platform.python_version()}
+        | {name: package_version(name) for name in LIBRARIES},
+        "onnx_sha256": hashlib.sha256(onnx_bytes).hexdigest(),
+        "dataset_sha256": dataset.sha256,
+        "git_commit": _git_commit(),
+        "developer": DEVELOPER,
+        "created_at_wall": datetime.now(UTC).isoformat(timespec="seconds"),
+        "golden_vectors": golden,
+    }
+    if missing := missing_meta_fields(meta):
+        raise AssertionError(f"DOC-001: model_meta.json lacks {missing}")
+    evaluation["run"] = {
+        "model_name": MODEL_NAME,
+        "version": version,
+        "run_id": dataset.run_id,
+        "as_of_day": as_of_day,
+        "maturity_days": dataset.maturity_days,
+        "dataset_sha256": dataset.sha256,
+        "onnx_parity_max_abs_diff": parity,
+    }
+    search_log = {"seed": seed, "search_sample": found.search_sample, "trials": found.trials,
+                  "best": found.params}  # fmt: skip
+
+    # Write into a hidden folder, then rename: a crash midway leaves no half-written v<N>.
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    staging = artifacts_dir / f".v{version}-{os.getpid()}"
+    staging.mkdir()
+    (staging / "model.onnx").write_bytes(onnx_bytes)
+    for name, body in (("model_meta.json", meta), ("eval.json", evaluation),
+                       ("search.json", search_log)):  # fmt: skip
+        (staging / name).write_text(json.dumps(body, indent=2) + "\n")
+    render_eval(evaluation, staging)
+    final = artifacts_dir / f"v{version}"
+    staging.rename(final)
+    return final

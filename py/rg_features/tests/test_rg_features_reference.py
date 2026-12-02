@@ -61,6 +61,7 @@ def test_spec_has_25_features_in_index_order() -> None:
     assert [f.index for f in spec.features] == list(range(25))
     assert {f.dtype for f in spec.features} == {"float64"}
     assert {f.expected_direction for f in spec.features} <= {"up", "down", "none"}
+    assert all(f.reason_code is None or f.reason_code.isupper() for f in spec.features)
     assert spec.timezone == "America/Toronto"
     assert "SAFE" in spec.remit_keywords
 
