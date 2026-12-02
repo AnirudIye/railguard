@@ -81,7 +81,7 @@ def run_cmd(
         float, typer.Option("--search-sample", min=0.01, max=1.0, help="Legit-row share per trial")
     ] = 0.25,
     artifacts: Annotated[Path, typer.Option("--artifacts", file_okay=False)] = Path("artifacts"),
-    open_report: Annotated[bool, typer.Option("--open", help="Open eval.html when done")] = False,
+    open_report: Annotated[bool, typer.Option("--open/--no-open", help="Open eval.html")] = False,
 ) -> None:
     """Train, evaluate and export the fraud model as of AS_OF_DAY into a new artifacts/v<N>/."""
     try:
