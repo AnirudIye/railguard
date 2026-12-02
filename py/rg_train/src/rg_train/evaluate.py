@@ -85,7 +85,7 @@ def day_block_bootstrap(
 def calibration_line(y: npt.ArrayLike, score: npt.ArrayLike) -> tuple[float, float] | None:
     """Slope and intercept of an unpenalised logistic regression of the label on logit(score)."""
     labels = np.asarray(y)
-    if labels.min(initial=0) == labels.max(initial=0):
+    if np.unique(labels).size < 2:  # one class: no line to fit
         return None
     p = np.clip(np.asarray(score, dtype=np.float64), 1e-6, 1 - 1e-6)
     fit = LogisticRegression(C=np.inf).fit(np.log(p / (1 - p)).reshape(-1, 1), labels)
@@ -164,7 +164,7 @@ def _measure(
     seed: int,
 ) -> dict[str, Any]:  # fmt: skip
     ones = np.ones_like(y)
-    both = y.min(initial=0) != y.max(initial=0)
+    both = np.unique(y).size == 2  # ROC-AUC needs fraud and legitimate rows
     ap = _sorted_ap(model.raw, y)
     flagged = model.held | model.blocked
     rates = _rates(y, cents, flagged)

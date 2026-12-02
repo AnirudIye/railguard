@@ -12,6 +12,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from rg_train.baseline import fit_logistic, rules_only, score_matured
 from rg_train.calibration import calibrate
 from rg_train.dataset import Dataset, build_dataset
+from rg_train.export import export_onnx, onnx_probability
 from rg_train.scored import ScoredModel, score_champion
 
 
@@ -59,7 +60,10 @@ def test_champion_is_calibrated_and_thresholded_on_validation(dev_data: Dataset)
     x, y = dev_data.matrix("train")
     xv, yv = dev_data.matrix("valid")
     model = HistGradientBoostingClassifier(max_iter=50, random_state=0).fit(x, y)
-    scored = score_champion(model, dev_data)
+    onnx_bytes = export_onnx(model)
+    scored = score_champion(onnx_bytes, dev_data)
     assert scored.name == "champion"
     check_thresholds(scored, dev_data.matrix("test")[0].shape[0])
-    np.testing.assert_array_equal(scored.raw, model.predict_proba(dev_data.matrix("test")[0])[:, 1])
+    np.testing.assert_array_equal(
+        scored.raw, onnx_probability(onnx_bytes, dev_data.matrix("test")[0])
+    )

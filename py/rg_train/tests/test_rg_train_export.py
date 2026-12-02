@@ -17,9 +17,16 @@ from rg_common.features import load_feature_spec
 from rg_sim.config import SimConfig
 from rg_sim.world import build
 from rg_train import run as run_module
+from rg_train.calibration import CalibrationTable, calibrate, fit_calibration, hold_threshold
 from rg_train.cli import app
 from rg_train.dataset import Dataset, build_dataset
-from rg_train.export import export_onnx, golden_vectors, missing_meta_fields, onnx_max_abs_diff
+from rg_train.export import (
+    export_onnx,
+    golden_vectors,
+    missing_meta_fields,
+    onnx_max_abs_diff,
+    onnx_probability,
+)
 from rg_train.reasons import reason_reference
 
 REASONS = {
@@ -173,3 +180,24 @@ def test_run_command_prints_the_summary(small_run: Path, tmp_path: Path) -> None
     assert result.exit_code == 0, result.output
     assert "champion" in result.output and "rules_only" in result.output
     assert "PAR-001" in result.output and str(tmp_path / "a" / "v1") in result.output
+
+
+def test_shipped_onnx_reproduces_calibration_thresholds_and_golden_vectors(
+    small_run: Path, tmp_path: Path
+) -> None:
+    """The scorer runs model.onnx, so the table, t_hold and golden vectors come from its scores."""
+    v1 = run_module.run(small_run, 70, seed=5, trials=1, artifacts_dir=tmp_path / "a")
+    meta = json.loads((v1 / "model_meta.json").read_text())
+    onnx_bytes = (v1 / "model.onnx").read_bytes()
+    data = build_dataset(small_run, 70)
+    xv, yv = data.matrix("valid")
+    valid_raw = onnx_probability(onnx_bytes, xv)
+    table = fit_calibration(valid_raw, yv)
+    assert meta["calibration"] == {"thresholds": table.thresholds, "values": table.values}
+    assert meta["t_hold"] == hold_threshold(calibrate(valid_raw, table))
+    golden = meta["golden_vectors"]
+    features = np.array([g["features"] for g in golden], dtype=np.float32)
+    raw = onnx_probability(onnx_bytes, features)
+    assert raw.tolist() == [g["raw"] for g in golden]
+    shipped = CalibrationTable(**meta["calibration"])
+    assert calibrate(raw, shipped).tolist() == [g["calibrated"] for g in golden]

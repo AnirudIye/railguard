@@ -19,7 +19,7 @@ The model's 25 features are computed in three places: a slow, readable reference
 
 ## Alternatives considered
 
-- **Training on the reference features.** Exact by definition, but about 33,700 payments a second means over five minutes for the 10.5 million payments up to day 55, every time the dataset is built.
+- **Training on the reference features.** Exact by definition, but it rescans each window for every payment. That's about 33,700 payments a second on the dev world, and quadratic for busy accounts: the busiest full-world creditor receives about 35,000 payments a day, so the 10.5 million payments up to day 55 would take hours, every time the dataset is built.
 - **Polars rolling windows per account.** `rolling` by time handles counts and sums, but not distinct counterparties, the uetr tie-break at equal timestamps, or the inclusive lower edge as the spec defines them without the same care.
 - **Exploding windows for every feature.** Simple, and too large for busy creditors at full-world scale.
 

@@ -3,12 +3,15 @@
 
 import json
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from rg_common.features import load_feature_spec
@@ -53,7 +56,8 @@ def write_run(run_dir: Path, payments: list[int], labels: list[tuple[int, int]])
     ).write_parquet(run_dir / "payments.parquet")
     pl.DataFrame(
         [(uetr(i), True, "ATO", iso(ms), "CUSTOMER_REPORT") for i, ms in labels],
-        schema=["uetr", "is_fraud", "fraud_type", "labelled_at", "source"],
+        schema={"uetr": pl.String, "is_fraud": pl.Boolean, "fraud_type": pl.String,
+                "labelled_at": pl.String, "source": pl.String},  # fmt: skip
         orient="row",
     ).write_parquet(run_dir / "labels.parquet")
     (run_dir / "manifest.json").write_text(
@@ -187,3 +191,38 @@ def test_build_dataset_command_writes_the_dataset_and_prints_its_hash(tmp_path: 
     assert printed["rows"] == 2
     assert printed["by_split"]["test"] == {"rows": 1, "fraud": 1}
     assert printed["dataset_sha256"] == dataset_sha256(pl.read_parquet(out))
+
+
+def test_build_dataset_refuses_an_as_of_day_past_the_run(tmp_path: Path) -> None:
+    write_run(tmp_path, [S + 14 * DAY, S + 30 * DAY], labels=[(2, S + 40 * DAY)])
+    manifest = json.loads((tmp_path / "manifest.json").read_text()) | {"days": 40}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="40 days"):
+        build_dataset(tmp_path, as_of_day=85)  # needs days up to 55
+
+
+EDGES = [S + 14 * DAY - 1, S + 14 * DAY, S + 30 * DAY, S + 55 * DAY - 1, CUTOFF, CUTOFF + 1]
+LABEL_TIMES = [None, T85 - 1, T85, T85 + 1, CUTOFF]
+
+
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(
+    st.lists(
+        st.tuples(st.sampled_from(EDGES), st.sampled_from(LABEL_TIMES)), min_size=1, max_size=8
+    )
+)
+def test_maturity_rules_hold_for_any_payments_and_labels(
+    rows: list[tuple[int, int | None]],
+) -> None:
+    """A row is in the dataset iff it was created by T - 30 days on days 15 to 55; it is fraud
+    iff its label arrived by T."""
+    with tempfile.TemporaryDirectory() as tmp:
+        labels = [(i, at) for i, (_, at) in enumerate(rows, start=1) if at is not None]
+        write_run(Path(tmp), [ms for ms, _ in rows], labels)
+        frame = build_dataset(Path(tmp), as_of_day=85).frame
+    want = {
+        uetr(i): at is not None and at <= T85
+        for i, (ms, at) in enumerate(rows, start=1)
+        if ms <= CUTOFF and 15 <= (ms - S) // DAY + 1 <= 55
+    }
+    assert dict(zip(frame["uetr"], frame["is_fraud"], strict=True)) == want

@@ -79,6 +79,13 @@ def dataset_sha256(frame: pl.DataFrame) -> str:
 def build_dataset(run_dir: Path, as_of_day: int, maturity_days: int = MATURITY_DAYS) -> Dataset:
     """The dataset as of sim-day as_of_day; raises ValueError naming any failed data check."""
     splits = Splits.for_as_of(as_of_day, maturity_days)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    if manifest.get("days") is not None and splits.test[1] > manifest["days"]:
+        raise ValueError(
+            f"run {manifest['run_id']} has {manifest['days']} days, but as-of day {as_of_day} "
+            f"needs payments up to day {splits.test[1]}; use an as-of day of at most "
+            f"{manifest['days'] + maturity_days}"
+        )
     start = run_start_ms(run_dir)
     as_of_ms = start + as_of_day * DAY_MS
     labels = pl.read_parquet(run_dir / "labels.parquet", columns=["uetr", "labelled_at"])
@@ -114,5 +121,6 @@ def build_dataset(run_dir: Path, as_of_day: int, maturity_days: int = MATURITY_D
     )
     if problems:
         raise ValueError("data checks failed: " + "; ".join(problems))
-    run_id = str(json.loads((run_dir / "manifest.json").read_text())["run_id"])
-    return Dataset(frame, run_id, as_of_day, maturity_days, splits, dataset_sha256(frame))
+    return Dataset(
+        frame, str(manifest["run_id"]), as_of_day, maturity_days, splits, dataset_sha256(frame)
+    )

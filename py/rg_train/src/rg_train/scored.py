@@ -1,8 +1,9 @@
 """A model scored on the test split, with thresholds set on validation (spec 8.5, 8.6; M3 plan
 D3, D4). The evaluation (evaluate.py) measures each ScoredModel on its own."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -15,6 +16,7 @@ from rg_train.calibration import (
     hold_threshold,
 )
 from rg_train.dataset import Dataset
+from rg_train.export import onnx_probability
 
 Bools = npt.NDArray[np.bool_]
 Floats = npt.NDArray[np.float64]
@@ -41,15 +43,18 @@ def binary_model(name: str, held: Bools) -> ScoredModel:
     )
 
 
-def probability_model(name: str, model: Any, dataset: Dataset) -> ScoredModel:
-    """Calibrate on validation, set t_hold and t_block there, then score the test split."""
+def probability_model(
+    name: str, predict: Callable[[npt.NDArray[np.float32]], Floats], dataset: Dataset
+) -> ScoredModel:
+    """Calibrate on validation, set t_hold and t_block there, then score the test split.
+    predict maps the float32 feature matrix to fraud probabilities."""
     xv, yv = dataset.matrix("valid")
-    raw_valid = model.predict_proba(xv)[:, 1]
+    raw_valid = predict(xv)
     table = fit_calibration(raw_valid, yv)
     valid = calibrate(raw_valid, table)
     t_hold = hold_threshold(valid)
     t_block = block_threshold(valid, yv)
-    raw = model.predict_proba(dataset.matrix("test")[0])[:, 1].astype(np.float64)
+    raw = np.asarray(predict(dataset.matrix("test")[0]), dtype=np.float64)
     calibrated = calibrate(raw, table)
     blocked = calibrated >= t_block if t_block is not None else np.zeros(raw.size, dtype=bool)
     held = (calibrated >= t_hold) & ~blocked
@@ -59,5 +64,7 @@ def probability_model(name: str, model: Any, dataset: Dataset) -> ScoredModel:
     )
 
 
-def score_champion(model: Any, dataset: Dataset) -> ScoredModel:
-    return probability_model("champion", model, dataset)
+def score_champion(onnx_bytes: bytes, dataset: Dataset) -> ScoredModel:
+    """The champion scored by its exported ONNX graph, the scores the scorer will compute, so the
+    calibration table, thresholds, evaluation and golden vectors all match what ships."""
+    return probability_model("champion", lambda x: onnx_probability(onnx_bytes, x), dataset)

@@ -67,7 +67,8 @@ def test_spec_has_25_features_in_index_order() -> None:
 
 
 TIMES = [T0, T0 + 1, T0 + H1 - 1, T0 + H1, T0 + H1 + 1, T0 + DAY - 1, T0 + DAY, T0 + DAY + 1,
-         T0 + 3 * DAY, T0 + 95 * DAY]  # fmt: skip
+         T0 + 3 * DAY, T0 + 90 * DAY - 1, T0 + 90 * DAY, T0 + 90 * DAY + 1,
+         T0 + 95 * DAY]  # fmt: skip
 
 
 @st.composite

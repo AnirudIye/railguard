@@ -112,4 +112,4 @@ def fit_logistic(dataset: Dataset, seed: int) -> ScoredModel:
         StandardScaler(),
         LogisticRegression(class_weight="balanced", max_iter=2000, random_state=seed),
     ).fit(x, y)
-    return probability_model("logistic_regression", model, dataset)
+    return probability_model("logistic_regression", lambda x: model.predict_proba(x)[:, 1], dataset)

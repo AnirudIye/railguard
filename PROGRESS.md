@@ -39,7 +39,8 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 4. The structuring drift is weak. In the full world (seed 20270104, commit 054014e) it adds 114 payments over sim-days 100 to 120, about 5 a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band. Before the M2 review fixes it looked like 1,343, but most of that money didn't exist (see the 2 Dec entry). Score and feature distribution checks (PSI, CSI) are unlikely to breach, and its 54 labels make "recall on the structuring pattern" noisy. M8 must decide whether to make the drift stronger, for example by sending more proceeds to the structuring rings (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
 5. R004 at exactly 80% of the hour's inflow: Python's and Java's `expm1` can differ by one ulp, so the two sides can disagree on that exact boundary. M4 must pin it (compare in cents, or add a shared case at the boundary) before the scorer computes features.
 6. DATA-001 needs null and sentinel rate ranges in `features.v1.yaml` before the M4 freeze. The M3 dataset (`data/datasets/full-85.parquet`, or `rg-train build-dataset`) gives the observed rates to set them from.
-7. Two ONNX exports of the same model have different `onnx_sha256` values (artifacts v1 and v2 of the M3 run). The graph computes the same scores, but M5's registry and M6's hash gate treat the hash as the model's identity, so an export must be hashed once and that file kept. Find out what skl2onnx varies before M5.
+7. Two ONNX exports of the same model have different `onnx_sha256` values (artifacts v1 and v2 of the M3 run). The M3 review found the cause: skl2onnx gives each graph a random UUID as `graph.name`. Passing `name="fraud_gbm"` to `convert_sklearn` makes the bytes identical. Fix it before M5, whose registry and M6's hash gate treat the hash as the model's identity.
+8. Reason codes for flags and capped features can never fire under spec §9.5's rule (unusual means strictly above p99 or below p01 of legitimate payments). In the M3 model's reason reference, `dbt_new_payee` and `is_night` have p99 1.0, their maximum, `pair_count_90d` has p01 0, its minimum, and `dbt_in_out_ratio_24h` has p99 10.0, its cap. So NEW_PAYEE and NIGHT_TIME are unreachable. The p99 and p01 values are also set by busy merchants (`cdt_distinct_senders_24h` p99 is 17,597; `dbt_secs_since_last_in` p01 is 27 s), so PAYEE_FAN_IN and FAST_FORWARDING will rarely fire on mule hops. The M4 plan must settle a rule for flags and capped features with Anirud before the freeze, because it changes a spec-defined behaviour.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -336,6 +337,6 @@ M3 demo passed.
 ```
 
 - Stubs in place: R000 (removed in M4), the registry-api stub (M6). `rg-train submit` waits for M5.
-- Open: items 6 and 7 above are new in M3.
+- Open: items 6, 7 and 8 above are new in M3.
 - Next: M4 online features in the scorer, ONNX scoring in Java with the calibration table, thresholds, rules and reason codes. Its detailed plan comes first.
 - Commit: d061d23 (the clean-clone demo ran on this commit)

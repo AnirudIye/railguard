@@ -3,6 +3,8 @@
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.isotonic import IsotonicRegression
 
@@ -126,3 +128,24 @@ def test_search_with_no_validation_fraud_raises() -> None:
     x, y, xv, _ = small_data(6)
     with pytest.raises(ValueError, match="validation split has no fraud"):
         search(x, y, xv, np.zeros(len(xv), dtype=np.int64), seed=1, trials=1)
+
+
+def test_search_with_no_training_fraud_raises() -> None:
+    x, y, xv, yv = small_data(6)
+    with pytest.raises(ValueError, match="training split has no fraud"):
+        search(x, np.zeros(len(x), dtype=np.int64), xv, yv, seed=1, trials=1)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(st.tuples(st.floats(0, 1), st.booleans()), min_size=2, max_size=60),
+    st.lists(st.floats(-1, 2), min_size=1, max_size=20),
+)
+def test_calibrate_equals_isotonic_predict_for_any_data(
+    points: list[tuple[float, bool]], probe: list[float]
+) -> None:
+    raw = np.array([r for r, _ in points])
+    y = np.array([int(f) for _, f in points])
+    table = fit_calibration(raw, y)
+    want = IsotonicRegression(out_of_bounds="clip").fit(raw, y).predict(np.array(probe))
+    np.testing.assert_allclose(calibrate(np.array(probe), table), want, rtol=0, atol=1e-12)

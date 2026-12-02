@@ -2,8 +2,9 @@
 baselines, the out-of-time evaluation, ONNX export with PAR-001, golden vectors and the reason
 reference, written as a new artifacts/v<N>/ that never overwrites an earlier version.
 
-PAR-001 is checked before anything is written: a model whose ONNX graph disagrees with
-scikit-learn by more than 1e-5 on the test split leaves no version folder behind.
+PAR-001 is checked right after the search, before anything is written: a model whose ONNX graph
+disagrees with scikit-learn by more than 1e-5 on the test split leaves no version folder behind.
+The champion is then calibrated, thresholded and evaluated on the ONNX graph's own scores.
 """
 
 import hashlib
@@ -82,7 +83,12 @@ def run(
     xv, yv = dataset.matrix("valid")
     found = search(x, y, xv, yv, seed=seed, trials=trials, search_sample=search_sample)
     del x, y, xv, yv
-    champion = score_champion(found.model, dataset)
+    xt, _ = dataset.matrix("test")
+    onnx_bytes = export_onnx(found.model)
+    parity = onnx_max_abs_diff(onnx_bytes, found.model, xt)
+    if parity > PARITY_TOLERANCE:
+        raise ParityError(f"PAR-001 failed: ONNX differs from scikit-learn by {parity:.3g}")
+    champion = score_champion(onnx_bytes, dataset)
     logistic = fit_logistic(dataset, seed)
     test = dataset.frame.filter(pl.col("split") == "test")
     rules_held, rules_fired = rules_only(test)
@@ -100,11 +106,6 @@ def run(
     )
     evaluation["rules_only_fired_by_rule"] = rules_fired
 
-    xt, _ = dataset.matrix("test")
-    onnx_bytes = export_onnx(found.model)
-    parity = onnx_max_abs_diff(onnx_bytes, found.model, xt)
-    if parity > PARITY_TOLERANCE:
-        raise ParityError(f"PAR-001 failed: ONNX differs from scikit-learn by {parity:.3g}")
     assert champion.calibrated is not None and champion.calibration is not None
     golden = golden_vectors(uetrs, xt, champion.raw, champion.calibrated, seed=seed)
     reasons = reason_reference(found.model, dataset, seed=seed)

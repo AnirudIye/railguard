@@ -66,6 +66,7 @@ def test_calibration_slope_and_intercept_near_identity() -> None:
     slope, intercept = line
     assert abs(slope - 1) < 0.05 and abs(intercept) < 0.1
     assert calibration_line(np.zeros(10, dtype=np.int64), np.full(10, 0.5)) is None
+    assert calibration_line(np.ones(10, dtype=np.int64), np.full(10, 0.5)) is None
 
 
 def sample_frame(n_per_day: int = 400, seed: int = 0) -> pl.DataFrame:
@@ -199,3 +200,12 @@ def test_reliability_keeps_its_bins_when_most_scores_share_a_plateau() -> None:
     assert sum(b["n"] for b in table["table"]) == 100_000
     assert all(b["n"] > 0 for b in table["table"])
     assert table["table"][0]["low"] == 0.0 and table["table"][-1]["high"] == 1.0
+
+
+def test_evaluate_gives_nulls_not_a_crash_when_every_test_row_is_fraud() -> None:
+    frame = sample_frame(n_per_day=20).with_columns(is_fraud=pl.lit(True))
+    result = evaluate(frame, [probability("champion", frame, 1)], seed=1,
+                      splits=Splits.for_as_of(85), honesty={"note": NOTE})  # fmt: skip
+    m = result["models"]["champion"]
+    assert m["roc_auc"] is None and m["calibration_slope"] is None
+    assert m["pr_auc"] == 1.0

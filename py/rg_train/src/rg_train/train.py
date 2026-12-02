@@ -74,6 +74,11 @@ def search(
     trials: int = 30,
     search_sample: float = 1.0,
 ) -> SearchResult:
+    if not y_train.any():
+        raise ValueError(
+            "the training split has no fraud, so there is nothing to learn; "
+            "use a later as-of day or a world with more fraud"
+        )
     if not y_valid.any():
         raise ValueError(
             "the validation split has no fraud, so validation average precision is undefined; "
