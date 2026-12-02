@@ -37,7 +37,12 @@ def matured(
 ) -> pl.DataFrame:
     """uetr and is_fraud for the matured payments (uetr, created_at), in payment order."""
     as_of_ms = start_ms + as_of_day * DAY_MS
-    known = labels.filter(epoch_ms("labelled_at") <= as_of_ms)["uetr"]
+    known = known_by(labels, as_of_ms)
     return payments.filter(as_of_ms - epoch_ms("created_at") >= maturity_days * DAY_MS).select(
         "uetr", is_fraud=pl.col("uetr").is_in(known.implode())
     )
+
+
+def known_by(labels: pl.DataFrame, as_of_ms: int) -> pl.Series:
+    """UETRs whose fraud label arrived at or before as_of_ms."""
+    return labels.filter(epoch_ms("labelled_at") <= as_of_ms)["uetr"]

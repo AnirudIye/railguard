@@ -5,7 +5,7 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 report
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -59,3 +59,9 @@ demo-m1: up
 
 demo-m2: up
 	scripts/demo-m2.sh
+
+train:
+	uv run rg-train run --run data/runs/full --as-of-day 85
+
+demo-m3:
+	scripts/demo-m3.sh

@@ -61,12 +61,14 @@ def test_spec_has_25_features_in_index_order() -> None:
     assert [f.index for f in spec.features] == list(range(25))
     assert {f.dtype for f in spec.features} == {"float64"}
     assert {f.expected_direction for f in spec.features} <= {"up", "down", "none"}
+    assert all(f.reason_code is None or f.reason_code.isupper() for f in spec.features)
     assert spec.timezone == "America/Toronto"
     assert "SAFE" in spec.remit_keywords
 
 
 TIMES = [T0, T0 + 1, T0 + H1 - 1, T0 + H1, T0 + H1 + 1, T0 + DAY - 1, T0 + DAY, T0 + DAY + 1,
-         T0 + 3 * DAY, T0 + 95 * DAY]  # fmt: skip
+         T0 + 3 * DAY, T0 + 90 * DAY - 1, T0 + 90 * DAY, T0 + 90 * DAY + 1,
+         T0 + 95 * DAY]  # fmt: skip
 
 
 @st.composite

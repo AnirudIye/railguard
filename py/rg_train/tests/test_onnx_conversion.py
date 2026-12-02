@@ -6,7 +6,7 @@ from skl2onnx import convert_sklearn
 from skl2onnx.common.data_types import FloatTensorType
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-TARGET_OPSET = 22  # highest opset skl2onnx 1.20.0 supports; ADR-001
+from rg_train.export import TARGET_OPSET
 
 
 def test_hist_gbm_onnx_matches_sklearn_within_1e_5() -> None:

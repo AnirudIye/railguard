@@ -18,6 +18,7 @@ class FeatureDef:
     definition: str
     missing_value: float | None
     expected_direction: str
+    reason_code: str | None  # decision.v1 reason this feature raises when unusual
 
 
 @dataclass(frozen=True)
