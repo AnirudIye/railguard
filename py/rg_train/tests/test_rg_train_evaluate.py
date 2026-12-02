@@ -17,6 +17,7 @@ from rg_train.evaluate import (
     calibration_line,
     day_block_bootstrap,
     evaluate,
+    reliability,
     render_eval,
     weighted_average_precision,
 )
@@ -187,3 +188,14 @@ def test_honesty_test_split_summary(tmp_path: Path) -> None:
     assert out["models"]["champion"]["recall"] == pytest.approx(2 / 3)
     assert out["models"]["champion"]["value_detection_rate"] == pytest.approx(700 / 1_000)
     assert out["by_type"]["MULE"]["payments"] == 2
+
+
+def test_reliability_keeps_its_bins_when_most_scores_share_a_plateau() -> None:
+    rng = np.random.default_rng(9)
+    score = np.where(rng.random(100_000) < 0.97, 0.0004, rng.uniform(0.05, 1.0, size=100_000))
+    y = (rng.random(100_000) < score).astype(np.float64)
+    table = reliability(y, score)
+    assert table["bins"] >= 8  # isotonic plateaus must not collapse the table to one bin
+    assert sum(b["n"] for b in table["table"]) == 100_000
+    assert all(b["n"] > 0 for b in table["table"])
+    assert table["table"][0]["low"] == 0.0 and table["table"][-1]["high"] == 1.0

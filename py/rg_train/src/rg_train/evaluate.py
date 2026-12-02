@@ -93,16 +93,17 @@ def calibration_line(y: npt.ArrayLike, score: npt.ArrayLike) -> tuple[float, flo
 
 
 def reliability(y: Floats, score: Floats, bins: int = 10) -> dict[str, Any]:
-    """Quantile bins of the calibrated scores; tied edges merge, so there can be fewer bins."""
-    edges = np.unique(np.quantile(score, np.linspace(0, 1, bins + 1)))
-    which = np.clip(np.searchsorted(edges, score, side="right") - 1, 0, max(edges.size - 2, 0))
+    """Equal-width bins of the calibrated scores over [0, 1], empty bins left out. Quantile bins
+    collapse here: most payments share the lowest isotonic plateau, so every decile edge ties."""
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    which = np.clip(np.searchsorted(edges, score, side="right") - 1, 0, bins - 1)
     table = []
     for b in np.unique(which):
         rows = which == b
         table.append(
             {
                 "low": float(edges[b]),
-                "high": float(edges[min(b + 1, edges.size - 1)]),
+                "high": float(edges[b + 1]),
                 "n": int(rows.sum()),
                 "mean_score": float(score[rows].mean()),
                 "observed_rate": float(y[rows].mean()),
@@ -265,7 +266,7 @@ def _charts(evaluation: dict[str, Any]) -> dict[str, str]:
             table = m["reliability"]["table"]
             ax.plot([b["mean_score"] for b in table], [b["observed_rate"] for b in table],
                     marker="o", label=name)  # fmt: skip
-    ax.set(title="Reliability (10 quantile bins of calibrated scores)",
+    ax.set(title="Reliability (10 equal-width bins of calibrated scores)",
            xlabel="mean calibrated score", ylabel="observed fraud rate")  # fmt: skip
     ax.legend()
     charts["Reliability diagram"] = _png(fig)
