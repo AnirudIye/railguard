@@ -36,7 +36,8 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
 2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
-4. In the full world, structuring adds only about 30 to 50 payments a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band (`data/runs/full/report.html`, drift chart). Score and feature distribution checks (PSI, CSI) may not breach. The early-recall drop is the likelier signal. M8 must decide whether to make the drift scenario stronger (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
+4. The structuring drift is weak. In the full world (seed 20270104, commit 054014e) it adds 114 payments over sim-days 100 to 120, about 5 a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band. Before the M2 review fixes it looked like 1,343, but most of that money didn't exist (see the 2 Dec entry). Score and feature distribution checks (PSI, CSI) are unlikely to breach, and about 57 labelled cases make "recall on the structuring pattern" noisy. M8 must decide whether to make the drift stronger, for example by sending more proceeds to the structuring rings (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
+5. R004 at exactly 80% of the hour's inflow: Python's and Java's `expm1` can differ by one ulp, so the two sides can disagree on that exact boundary. M4 must pin it (compare in cents, or add a shared case at the boundary) before the scorer computes features.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -253,3 +254,26 @@ M2 demo passed.
 - Open: see "Open" above. New in M2: item 4, the structuring drift may be too weak for PSI and CSI to catch (M8 decides).
 - Next: M3 offline features in polars with the parity test against the reference, the training dataset and splits, and model v1 with both baselines. Its detailed plan comes first.
 - Commit: 5cf4435 (the demo ran on this commit)
+
+## 2026-12-02 · M2 review fixes
+
+A fresh reviewer tested M2 end to end before M3 and found five problems worth fixing first. Anirud approved fixing them on a branch, with each account takeover capped at $50,000.
+
+- Done:
+  - I1, memory: `split_cents` built one array element per cent, so a $1M drain allocated 800 MB and a rare seed could run out of memory. It now samples cut points directly (a $10B split peaks at 4 KB). New config field `fraud.ato_max_drain_cents`, $50,000 in every config, caps each takeover. Business balances still grow without limit (now a stated limit in ADR-006); the cap keeps them out of fraud amounts.
+  - I2, structuring: hops sent pieces of 90–99% of the R001 amount whatever they had received, so $1.2M stolen became $6.35M of structuring payments. Now the entry forwards 80–98% of what it received in band pieces, and later hops pass a piece on whole or smaller. An amount too small for one piece isn't forwarded, because staying just under R001 is the point of the scenario (spec line 802). No hop sends more than it received.
+  - I3: the `gt_` isolation test skipped every file when the checkout sat inside a dot folder such as `.claude/worktrees/`. It now skips only dot folders below `py/`.
+  - I4: `rg-sim report` adds a check that fails when drift starts inside the run but no STRUCTURING payment exists (for example `drift.start_day: 1`, when no one can be recruited).
+  - I5: CLI tests for `rg-sim generate`, `rg-sim report --strict` (exit 0 and exit 1) and `rg-train baseline`. Coverage is logged below.
+  - `generate` now clears day files an interrupted run left in `parts/`. Before, the next run into the same folder merged them in.
+- Decisions: the $50,000 drain cap (Anirud, 2 Dec). Ruling: structuring doesn't forward amounts under 90% of the R001 amount. A first version forwarded them as one small payment, which left 79% of the full world's STRUCTURING payments outside the band.
+- Tests (`make check` and `uv run pytest` on 054014e): ruff and mypy clean, Python 213 passed. Java unchanged (104 passed on 5cf4435).
+- Line coverage (`pytest --cov`, spec §13.1 target 85%): rg_sim 88.5% (904 of 1,021 lines), rg_features 100%, rg_train 100%, rg_common 97.8%. The uncovered rg_sim lines are the Kafka paths (`replay`, `collect`, `inject`, `tail`), which `make e2e` and the demos exercise.
+- Results (commit 054014e):
+  - Full world: 104,800 accounts, 23,089,767 payments, 8,310 labels. Generation 37.2 s (38.4 s wall), 4.5 GB peak RSS (was 5.5 GB). Not generated twice at this commit; the determinism tests pass on small worlds.
+  - Fraud (ground truth): ATO 714 payments from 208 incidents (largest drain $50,000; 4 of 190 drains hit the cap), APP_SCAM 299 from 147, MULE 14,513, STRUCTURING 114, all between $4,500.00 and $4,943.59. None of the 7 structuring senders sent more than it received.
+  - `rg-sim report --run data/runs/full --strict`: exit 0, 12 of 12 checks within 20%, including the new drift check (114 STRUCTURING payments). Reported share STRUCTURING 0.474, median delay 10.7 days (configured 0.5, 12).
+  - `make demo-m2` (seed 1796228605): exit 0. Baseline as of day 60: hold rate 4.20%, precision 1.06%, recall 13.9%, value detection 20.9% on 573,209 matured payments with 1,833 known frauds. Replay of days 14–15: 33,649 decisions for 33,649 payments, 0 lost, 54 labels. The dev world's ATO and APP_SCAM checks missed 20% by chance (39 against 49.8, 45 against 35.8), as noted in the M2 entry.
+- Deferred minors from the review: `config_sha256` hashes compact JSON, not the `config.json` file; no Java record for `label.v1` yet (M4); PyYAML (YAML 1.1) and Jackson (1.2) read some scalars differently, so rule values stay plain numbers; `make replay` of the full world takes about 216 minutes because it also sends labels; `rg-train baseline` gives a traceback on pre-M2 runs and nulls for `--as-of-day` under 31; `unreported_share` means not reported by day T (M3 adds the never-reported share); businesses make about 6.3 payments a day against 6.0 configured; small report and doc wording nits.
+- Open: items 4 (updated) and 5 (new) above.
+- Commits: 33db1c5, a06b525, c5e3087, 054014e on `m2-review-fixes`.
