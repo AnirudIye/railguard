@@ -8,6 +8,7 @@ import com.railguard.scorer.config.ScorerStreams;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.ParityFixture;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.model.ModelHolder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -60,7 +61,8 @@ class ScorerKafkaIntegrationTest {
 
   @TempDir Path tmp;
 
-  private record Topics(String inbound, String decisions, String dlq, String hop1, String hop2) {}
+  private record Topics(
+      String inbound, String decisions, String dlq, String hop1, String hop2, String shadow) {}
 
   private static Topics createTopics() throws Exception {
     return createTopics(3);
@@ -74,7 +76,8 @@ class ScorerKafkaIntegrationTest {
             "decisions-" + suffix,
             "dlq-" + suffix,
             "hop1-" + suffix,
-            "hop2-" + suffix);
+            "hop2-" + suffix,
+            "shadow-" + suffix);
     try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
       admin
           .createTopics(
@@ -83,7 +86,8 @@ class ScorerKafkaIntegrationTest {
                   new NewTopic(topics.decisions(), partitions, (short) 1),
                   new NewTopic(topics.dlq(), 1, (short) 1),
                   new NewTopic(topics.hop1(), partitions, (short) 1),
-                  new NewTopic(topics.hop2(), partitions, (short) 1)))
+                  new NewTopic(topics.hop2(), partitions, (short) 1),
+                  new NewTopic(topics.shadow(), partitions, (short) 1)))
           .all()
           .get();
     }
@@ -96,7 +100,12 @@ class ScorerKafkaIntegrationTest {
         new ScorerProperties(
             new ScorerProperties.Kafka(KAFKA.getBootstrapServers()),
             new ScorerProperties.Topics(
-                topics.inbound(), topics.decisions(), topics.dlq(), topics.hop1(), topics.hop2()),
+                topics.inbound(),
+                topics.decisions(),
+                topics.dlq(),
+                topics.hop1(),
+                topics.hop2(),
+                topics.shadow()),
             Duration.ofDays(7),
             new ScorerProperties.Streams(true, appId, 1, 100, stateDir.toString()),
             new ScorerProperties.Model(
@@ -108,7 +117,8 @@ class ScorerKafkaIntegrationTest {
             IngestService.fromClasspath(),
             ScorerTopologyTest.rules(),
             System::currentTimeMillis,
-            new SimpleMeterRegistry()));
+            new SimpleMeterRegistry(),
+            new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))));
   }
 
   private static KafkaProducer<String, byte[]> producer() {

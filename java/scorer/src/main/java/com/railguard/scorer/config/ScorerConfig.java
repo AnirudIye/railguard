@@ -54,8 +54,13 @@ public class ScorerConfig {
       havingValue = "true",
       matchIfMissing = true)
   ScorerStreams scorerStreams(
-      ScorerProperties props, IngestService ingest, RuleSet rules, MeterRegistry meters) {
+      ScorerProperties props,
+      IngestService ingest,
+      RuleSet rules,
+      MeterRegistry meters,
+      ModelHolder holder) {
     return new ScorerStreams(
-        props, ScorerTopology.build(props, ingest, rules, System::currentTimeMillis, meters));
+        props,
+        ScorerTopology.build(props, ingest, rules, System::currentTimeMillis, meters, holder));
   }
 }

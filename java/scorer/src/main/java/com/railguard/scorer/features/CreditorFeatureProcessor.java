@@ -3,11 +3,14 @@ package com.railguard.scorer.features;
 import com.railguard.scorer.features.WindowedRole.Role;
 import com.railguard.scorer.features.WindowedRole.Summary;
 import com.railguard.scorer.ingest.PaymentEvent;
+import com.railguard.scorer.topology.StageTimers;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
@@ -26,6 +29,8 @@ import org.apache.kafka.streams.state.Stores;
 public final class CreditorFeatureProcessor
     implements Processor<String, HopMessage, String, HopMessage> {
 
+  private final Timer stageTimer;
+
   public static final String NAME = "hop1";
   static final String EVENTS = "hop1-events";
   static final String ROLES = "hop1-roles";
@@ -41,6 +46,7 @@ public final class CreditorFeatureProcessor
   private KeyValueStore<Bytes, byte[]> accounts;
 
   CreditorFeatureProcessor(FeatureSpec spec, MeterRegistry meters) {
+    this.stageTimer = StageTimers.timer(meters, "hop1");
     this.spec = spec;
     this.late = meters.counter("railguard_feature_late_events", "hop", "1");
   }
@@ -73,32 +79,37 @@ public final class CreditorFeatureProcessor
 
   @Override
   public void process(Record<String, HopMessage> record) {
-    HopMessage m = record.value();
-    long t = m.eventMs();
-    switch (m.kind()) {
-      case OUTFLOW -> {
-        roles.advance(m.account(), Role.OUT, t);
-        roles.add(m.account(), Role.OUT, t, m.uetr(), m.counterparty(), m.cents(), false);
-        firstSeen(m.account(), t);
+    long started = System.nanoTime();
+    try {
+      HopMessage m = record.value();
+      long t = m.eventMs();
+      switch (m.kind()) {
+        case OUTFLOW -> {
+          roles.advance(m.account(), Role.OUT, t);
+          roles.add(m.account(), Role.OUT, t, m.uetr(), m.counterparty(), m.cents(), false);
+          firstSeen(m.account(), t);
+        }
+        case PAYMENT -> {
+          PaymentEvent e = m.payment();
+          String creditor = e.creditorAccount();
+          Summary in = roles.advance(creditor, Role.IN, t);
+          Summary out = roles.advance(creditor, Role.OUT, t);
+          double[] features = {
+            in.count1h(),
+            in.count24h(),
+            in.distinct24h(),
+            Math.min((t - firstSeen(creditor, t)) / DAY_MS, 365.0),
+            out.count1h(),
+          };
+          roles.add(creditor, Role.IN, t, e.uetr(), e.debtorAccount(), e.amountCents(), false);
+          context.forward(
+              record.withKey(e.debtorAccount()).withValue(m.withCreditorFeatures(features)));
+          context.forward(record.withKey(creditor).withValue(HopMessage.inflow(e)));
+        }
+        case INFLOW -> throw new IllegalStateException("hop 1 never receives INFLOW records");
       }
-      case PAYMENT -> {
-        PaymentEvent e = m.payment();
-        String creditor = e.creditorAccount();
-        Summary in = roles.advance(creditor, Role.IN, t);
-        Summary out = roles.advance(creditor, Role.OUT, t);
-        double[] features = {
-          in.count1h(),
-          in.count24h(),
-          in.distinct24h(),
-          Math.min((t - firstSeen(creditor, t)) / DAY_MS, 365.0),
-          out.count1h(),
-        };
-        roles.add(creditor, Role.IN, t, e.uetr(), e.debtorAccount(), e.amountCents(), false);
-        context.forward(
-            record.withKey(e.debtorAccount()).withValue(m.withCreditorFeatures(features)));
-        context.forward(record.withKey(creditor).withValue(HopMessage.inflow(e)));
-      }
-      case INFLOW -> throw new IllegalStateException("hop 1 never receives INFLOW records");
+    } finally {
+      stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
     }
   }
 

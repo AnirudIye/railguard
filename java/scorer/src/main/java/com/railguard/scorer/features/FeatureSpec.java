@@ -15,14 +15,16 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
  * The feature spec, contracts/features/features.v1.yaml (spec 8.1): the 25 names in index order,
- * the window lengths, the timezone and the remittance keywords. Python reads the same file.
+ * the window lengths, the timezone, the remittance keywords and each feature's sentinel
+ * (missing_value), if any. Python reads the same file.
  */
 public record FeatureSpec(
     String version,
     ZoneId zone,
     List<String> names,
     Map<String, Long> windowsMs,
-    Set<String> remitKeywords) {
+    Set<String> remitKeywords,
+    Map<String, Double> missingValues) {
 
   public static final int SIZE = 25;
   private static final String RESOURCE = "/contracts/features/features.v1.yaml";
@@ -34,8 +36,12 @@ public record FeatureSpec(
       }
       JsonNode root = YAMLMapper.builder().build().readTree(in);
       String[] names = new String[root.get("features").size()];
+      Map<String, Double> missing = new LinkedHashMap<>();
       for (JsonNode f : root.get("features").values()) {
         names[f.get("index").asInt()] = f.get("name").asString();
+        if (!f.get("missing_value").isNull()) {
+          missing.put(f.get("name").asString(), f.get("missing_value").asDouble());
+        }
       }
       if (names.length != SIZE || Arrays.asList(names).contains(null)) {
         throw new IllegalStateException("features.v1.yaml needs indexes 0..24 with no gaps");
@@ -51,7 +57,8 @@ public record FeatureSpec(
           ZoneId.of(root.get("timezone").asString()),
           List.of(names),
           Map.copyOf(windows),
-          Set.copyOf(keywords));
+          Set.copyOf(keywords),
+          Map.copyOf(missing));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

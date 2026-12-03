@@ -7,6 +7,7 @@ import com.railguard.scorer.features.DebtorFeatureProcessor;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.function.LongSupplier;
@@ -35,7 +36,8 @@ public final class ScorerTopology {
       IngestService ingest,
       RuleSet rules,
       LongSupplier wallClock,
-      MeterRegistry meters) {
+      MeterRegistry meters,
+      ModelHolder holder) {
     FeatureSpec spec = FeatureSpec.load();
     Topology topology = new Topology();
     topology.addSource(
@@ -77,11 +79,19 @@ public final class ScorerTopology {
         props.topics().hop2());
     DebtorFeatureProcessor.addTo(topology, spec, meters, "from-hop2");
     topology.addProcessor(
-        "decide", () -> new DecisionProcessor(rules, wallClock), DebtorFeatureProcessor.NAME);
+        "decide",
+        () -> new DecisionProcessor(rules, wallClock, holder, spec, meters),
+        DebtorFeatureProcessor.NAME);
     topology.addSink(
         DLQ, props.topics().dlq(), new StringSerializer(), new ByteArraySerializer(), "ingest");
     topology.addSink(
-        "decisions",
+        DecisionProcessor.SHADOW,
+        props.topics().shadow(),
+        new StringSerializer(),
+        new ByteArraySerializer(),
+        "decide");
+    topology.addSink(
+        DecisionProcessor.DECISIONS,
         props.topics().decisions(),
         new StringSerializer(),
         new ByteArraySerializer(),

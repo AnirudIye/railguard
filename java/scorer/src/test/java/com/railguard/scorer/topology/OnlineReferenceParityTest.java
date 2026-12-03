@@ -7,9 +7,11 @@ import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.features.ParityFixture;
 import com.railguard.scorer.features.StateSizes;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.model.ModelHolder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -52,7 +54,8 @@ class OnlineReferenceParityTest {
                 IngestService.fromClasspath(),
                 ScorerTopologyTest.rules(),
                 () -> 0L,
-                new SimpleMeterRegistry()),
+                new SimpleMeterRegistry(),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(
@@ -108,7 +111,8 @@ class OnlineReferenceParityTest {
                 IngestService.fromClasspath(),
                 ScorerTopologyTest.rules(),
                 () -> 0L,
-                new SimpleMeterRegistry()),
+                new SimpleMeterRegistry(),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(

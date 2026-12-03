@@ -1,11 +1,14 @@
 package com.railguard.scorer.dedupe;
 
 import com.railguard.scorer.ingest.PaymentEvent;
+import com.railguard.scorer.topology.StageTimers;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.streams.KeyValue;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
@@ -23,6 +26,8 @@ import org.apache.kafka.streams.state.KeyValueStore;
 public final class UetrDedupeProcessor
     implements Processor<String, PaymentEvent, String, PaymentEvent> {
 
+  private final Timer stageTimer;
+
   private final String storeName;
   private final long retentionMs;
   private final Counter duplicates;
@@ -30,6 +35,7 @@ public final class UetrDedupeProcessor
   private KeyValueStore<String, Long> seen;
 
   public UetrDedupeProcessor(String storeName, Duration retention, MeterRegistry meters) {
+    this.stageTimer = StageTimers.timer(meters, "dedupe");
     this.storeName = storeName;
     this.retentionMs = retention.toMillis();
     this.duplicates = meters.counter("railguard_duplicates_dropped");
@@ -45,13 +51,18 @@ public final class UetrDedupeProcessor
 
   @Override
   public void process(Record<String, PaymentEvent> record) {
-    String uetr = record.value().uetr();
-    if (seen.get(uetr) != null) {
-      duplicates.increment();
-      return;
+    long started = System.nanoTime();
+    try {
+      String uetr = record.value().uetr();
+      if (seen.get(uetr) != null) {
+        duplicates.increment();
+        return;
+      }
+      seen.put(uetr, record.timestamp());
+      context.forward(record);
+    } finally {
+      stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
     }
-    seen.put(uetr, record.timestamp());
-    context.forward(record);
   }
 
   private void evictOlderThanRetention(long streamTimeMs) {

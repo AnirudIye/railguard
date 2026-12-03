@@ -72,4 +72,34 @@ public record Decision(
         decidedAtWall,
         Mode.RULES_ONLY);
   }
+
+  /** A decision with the model: score is the calibrated score; reasons are already chosen. */
+  public static Decision model(
+      PaymentEvent event,
+      Outcome outcome,
+      double score,
+      String modelName,
+      int modelVersion,
+      List<Rule> fired,
+      List<String> reasons,
+      List<Double> features,
+      String featureSpecVersion,
+      long decidedAtWall) {
+    return new Decision(
+        event.uetr(),
+        event.createdAt(),
+        outcome,
+        score,
+        modelName,
+        modelVersion,
+        fired.stream().map(Rule::id).toList(),
+        reasons,
+        features,
+        featureSpecVersion,
+        event.debtorAccount(),
+        event.creditorAccount(),
+        event.amountCents(),
+        decidedAtWall,
+        Mode.MODEL);
+  }
 }

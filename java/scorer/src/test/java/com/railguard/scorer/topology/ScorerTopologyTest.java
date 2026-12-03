@@ -7,6 +7,7 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
@@ -58,7 +59,8 @@ class ScorerTopologyTest {
             "payments.decisions.v1",
             "payments.dlq.v1",
             "scorer.hop1.v1",
-            "scorer.hop2.v1"),
+            "scorer.hop2.v1",
+            "payments.shadow.v1"),
         Duration.ofDays(7),
         new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"),
         new ScorerProperties.Model("", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)));
@@ -98,7 +100,12 @@ class ScorerTopologyTest {
     driver =
         new TopologyTestDriver(
             ScorerTopology.build(
-                properties(), IngestService.fromClasspath(), rules(), () -> WALL_CLOCK, meters),
+                properties(),
+                IngestService.fromClasspath(),
+                rules(),
+                () -> WALL_CLOCK,
+                meters,
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
             config);
     inbound =
         driver.createInputTopic(
