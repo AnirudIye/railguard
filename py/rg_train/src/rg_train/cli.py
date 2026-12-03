@@ -10,6 +10,7 @@ import typer
 from rg_train.baseline import baseline_metrics, score_matured
 from rg_train.dataset import build_dataset
 from rg_train.evaluate import BANNER
+from rg_train.export import score_fixture
 from rg_train.honesty import ground_truth_summary
 from rg_train.run import ParityError, run
 
@@ -108,3 +109,13 @@ def run_cmd(
     typer.echo(f"artifacts: {out}")
     if open_report:
         typer.launch(str(out / "eval.html"))
+
+
+@app.command("score-fixture")
+def score_fixture_cmd(
+    fixture: Annotated[Path, typer.Option("--fixture", exists=True, file_okay=False)],
+    model: Annotated[Path, typer.Option("--model", exists=True, file_okay=False)],
+    out: Annotated[Path, typer.Option("--out", dir_okay=False)],
+) -> None:
+    """Score a parity fixture's expected features with an artifacts/v<N> model folder."""
+    typer.echo(json.dumps({"out": str(out), "rows": score_fixture(fixture, model, out)}))

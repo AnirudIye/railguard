@@ -1,4 +1,4 @@
-"""Shared fixtures: the dev world, built once per test session (synthetic data)."""
+"""Fixtures shared by every package's tests: the dev world, built once (synthetic data)."""
 
 from pathlib import Path
 

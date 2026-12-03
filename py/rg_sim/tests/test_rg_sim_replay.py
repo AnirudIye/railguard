@@ -220,3 +220,19 @@ def test_label_message_is_label_v1_keyed_by_uetr_at_labelled_time(fraud_run_dir:
     jsonschema.Draft202012Validator(load_schema("label")).validate(body)
     assert key == body["uetr"] == row["uetr"]
     assert timestamp_ms == row["event_ms"]
+
+
+def test_format_decision_line_shows_the_model_score_and_version() -> None:
+    line = format_decision(
+        _decision("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", 0, "HOLD")
+        | {
+            "amount_cents": 1_250_000,
+            "rules_fired": [],
+            "reasons": ["NEW_PAYEE"],
+            "mode": "MODEL",
+            "score": 0.07314,
+            "model_name": "fraud_gbm",
+            "model_version": 4,
+        }
+    )
+    assert line.split()[-4:] == ["NEW_PAYEE", "0.0731", "fraud_gbm:v4", "MODEL"]
