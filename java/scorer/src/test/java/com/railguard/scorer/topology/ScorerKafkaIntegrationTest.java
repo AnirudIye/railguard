@@ -109,7 +109,8 @@ class ScorerKafkaIntegrationTest {
             Duration.ofDays(7),
             new ScorerProperties.Streams(true, appId, 1, 100, stateDir.toString()),
             new ScorerProperties.Model(
-                "", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)));
+                "", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)),
+            new ScorerProperties.Reorder(0, 10));
     return new ScorerStreams(
         props,
         ScorerTopology.build(

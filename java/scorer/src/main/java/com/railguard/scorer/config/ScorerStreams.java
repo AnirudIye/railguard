@@ -25,6 +25,9 @@ public final class ScorerStreams implements SmartLifecycle {
     config.put(StreamsConfig.NUM_STREAM_THREADS_CONFIG, props.streams().threads());
     config.put(StreamsConfig.COMMIT_INTERVAL_MS_CONFIG, props.streams().commitIntervalMs());
     config.put(StreamsConfig.STATE_DIR_CONFIG, props.streams().stateDir());
+    // The reorder buffers drain on wall-clock punctuations, which wait for the poll to return.
+    config.put(
+        StreamsConfig.POLL_MS_CONFIG, Math.min(100L, Math.max(1L, props.reorder().tickMs())));
     this.streams = new KafkaStreams(topology, config);
   }
 

@@ -6,7 +6,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /** Typed scorer settings from application.yml (the scorer.* keys). */
 @ConfigurationProperties("scorer")
 public record ScorerProperties(
-    Kafka kafka, Topics topics, Duration dedupeRetention, Streams streams, Model model) {
+    Kafka kafka,
+    Topics topics,
+    Duration dedupeRetention,
+    Streams streams,
+    Model model,
+    Reorder reorder) {
 
   /** Where the broker is. */
   public record Kafka(String bootstrapServers) {}
@@ -26,4 +31,10 @@ public record ScorerProperties(
    */
   public record Model(
       String dir, String shadowDir, Duration drain, boolean requireModel, Duration retry) {}
+
+  /**
+   * The event-time reorder buffer in front of each hop (ADR-010): how long a record waits for
+   * earlier ones (0 processes it at once) and how often the buffers are checked.
+   */
+  public record Reorder(long graceMs, long tickMs) {}
 }

@@ -164,4 +164,55 @@ class OnlineReferenceParityTest {
     ParityFixture.Report report = ParityFixture.compare(SPEC, cases, actual, ALL);
     assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
   }
+
+  /**
+   * Option 2's reorder buffers: the fixture arrives shuffled within blocks of 8 payments, the wall
+   * clock passes the grace twice per block (once per hop), and every feature still matches.
+   */
+  @Test
+  void theReorderBuffersRestoreEventTimeOrder() throws IOException {
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    Properties config = new Properties();
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "railguard-scorer-reorder");
+    config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
+    config.put(StreamsConfig.STATE_DIR_CONFIG, stateDir.toString());
+    java.util.Map<String, double[]> byUetr = new java.util.HashMap<>();
+    java.util.Random random = new java.util.Random(11);
+    try (TopologyTestDriver driver =
+        new TopologyTestDriver(
+            ScorerTopology.build(
+                ScorerTopologyTest.properties(50),
+                IngestService.fromClasspath(),
+                ScorerTopologyTest.rules(),
+                () -> 0L,
+                new SimpleMeterRegistry(),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+            config)) {
+      TestInputTopic<String, byte[]> inbound =
+          driver.createInputTopic(
+              "payments.inbound.v1", new StringSerializer(), new ByteArraySerializer());
+      TestOutputTopic<String, byte[]> decisions =
+          driver.createOutputTopic(
+              "payments.decisions.v1", new StringDeserializer(), new ByteArrayDeserializer());
+      for (int start = 0; start < cases.size(); start += 8) {
+        List<ParityFixture.Case> block =
+            new ArrayList<>(cases.subList(start, Math.min(cases.size(), start + 8)));
+        java.util.Collections.shuffle(block, random);
+        for (ParityFixture.Case c : block) {
+          inbound.pipeInput(new TestRecord<>(c.key(), c.xmlBytes(), null, c.eventMs()));
+        }
+        assertThat(decisions.isEmpty()).isTrue(); // held in the buffers until the grace passes
+        driver.advanceWallClockTime(Duration.ofMillis(100));
+        driver.advanceWallClockTime(Duration.ofMillis(100));
+        for (byte[] value : decisions.readValuesToList()) {
+          JsonNode d = JSON.readTree(value);
+          byUetr.put(d.get("uetr").asString(), features(d));
+        }
+      }
+    }
+    List<double[]> actual = cases.stream().map(c -> byUetr.get(c.uetr())).toList();
+    assertThat(actual).doesNotContainNull();
+    ParityFixture.Report report = ParityFixture.compare(SPEC, cases, actual, ALL);
+    assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
+  }
 }

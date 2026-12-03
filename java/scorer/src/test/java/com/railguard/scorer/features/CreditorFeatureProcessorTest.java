@@ -2,6 +2,7 @@ package com.railguard.scorer.features;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.ingest.PaymentEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Path;
@@ -70,7 +71,12 @@ class CreditorFeatureProcessorTest {
     Topology topology = new Topology();
     topology.addSource(
         "in", Serdes.String().deserializer(), HopMessage.SERDE.deserializer(), "hop1");
-    CreditorFeatureProcessor.addTo(topology, FeatureSpec.load(), new SimpleMeterRegistry(), "in");
+    CreditorFeatureProcessor.addTo(
+        topology,
+        FeatureSpec.load(),
+        new SimpleMeterRegistry(),
+        new ScorerProperties.Reorder(0, 10),
+        "in");
     topology.addSink(
         "out",
         "hop2",

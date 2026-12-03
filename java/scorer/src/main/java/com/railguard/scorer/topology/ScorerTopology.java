@@ -65,7 +65,7 @@ public final class ScorerTopology {
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop1());
-    CreditorFeatureProcessor.addTo(topology, spec, meters, "from-hop1");
+    CreditorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop1");
     topology.addSink(
         "to-hop2",
         props.topics().hop2(),
@@ -77,7 +77,7 @@ public final class ScorerTopology {
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop2());
-    DebtorFeatureProcessor.addTo(topology, spec, meters, "from-hop2");
+    DebtorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop2");
     topology.addProcessor(
         "decide",
         () -> new DecisionProcessor(rules, wallClock, holder, spec, meters),

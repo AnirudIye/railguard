@@ -1,5 +1,6 @@
 package com.railguard.scorer.features;
 
+import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.features.WindowedRole.Role;
 import com.railguard.scorer.features.WindowedRole.Summary;
 import com.railguard.scorer.ingest.PaymentEvent;
@@ -9,11 +10,13 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
@@ -36,16 +39,22 @@ public final class CreditorFeatureProcessor
   static final String ROLES = "hop1-roles";
   static final String COUNTERPARTIES = "hop1-counterparties";
   static final String ACCOUNTS = "hop1-accounts";
-  public static final List<String> STORES = List.of(EVENTS, ROLES, COUNTERPARTIES, ACCOUNTS);
+  static final String REORDER = "hop1-reorder";
+  public static final List<String> STORES =
+      List.of(EVENTS, ROLES, COUNTERPARTIES, ACCOUNTS, REORDER);
   static final double DAY_MS = 86_400_000.0;
 
   private final FeatureSpec spec;
+  private final ScorerProperties.Reorder reorder;
+  private ReorderBuffer buffer;
   private final Counter late;
   private ProcessorContext<String, HopMessage> context;
   private WindowedRole roles;
   private KeyValueStore<Bytes, byte[]> accounts;
 
-  CreditorFeatureProcessor(FeatureSpec spec, MeterRegistry meters) {
+  CreditorFeatureProcessor(
+      FeatureSpec spec, MeterRegistry meters, ScorerProperties.Reorder reorder) {
+    this.reorder = reorder;
     this.stageTimer = StageTimers.timer(meters, "hop1");
     this.spec = spec;
     this.late = meters.counter("railguard_feature_late_events", "hop", "1");
@@ -53,8 +62,12 @@ public final class CreditorFeatureProcessor
 
   /** Adds the processor and its stores (persistent, with changelogs) under parent. */
   public static void addTo(
-      Topology topology, FeatureSpec spec, MeterRegistry meters, String parent) {
-    topology.addProcessor(NAME, () -> new CreditorFeatureProcessor(spec, meters), parent);
+      Topology topology,
+      FeatureSpec spec,
+      MeterRegistry meters,
+      ScorerProperties.Reorder reorder,
+      String parent) {
+    topology.addProcessor(NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder), parent);
     for (String store : STORES) {
       topology.addStateStore(
           Stores.keyValueStoreBuilder(
@@ -75,10 +88,25 @@ public final class CreditorFeatureProcessor
             spec.windowMs("24h"),
             late::increment);
     this.accounts = context.getStateStore(ACCOUNTS);
+    this.buffer = new ReorderBuffer(context.getStateStore(REORDER));
+    if (reorder.graceMs() > 0) {
+      context.schedule(
+          Duration.ofMillis(reorder.tickMs()),
+          PunctuationType.WALL_CLOCK_TIME,
+          now -> buffer.drain(now, reorder.graceMs(), this::handle));
+    }
   }
 
   @Override
   public void process(Record<String, HopMessage> record) {
+    if (reorder.graceMs() > 0) {
+      buffer.add(record, context.currentSystemTimeMs());
+    } else {
+      handle(record);
+    }
+  }
+
+  private void handle(Record<String, HopMessage> record) {
     long started = System.nanoTime();
     try {
       HopMessage m = record.value();

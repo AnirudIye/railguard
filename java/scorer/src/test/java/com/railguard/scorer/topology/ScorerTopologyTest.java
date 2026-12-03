@@ -52,6 +52,11 @@ class ScorerTopologyTest {
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
   static ScorerProperties properties() {
+    return properties(0);
+  }
+
+  /** reorderGraceMs 0 processes each record at once; above 0 the hops buffer it that long. */
+  static ScorerProperties properties(long reorderGraceMs) {
     return new ScorerProperties(
         new ScorerProperties.Kafka("unused:9092"),
         new ScorerProperties.Topics(
@@ -63,7 +68,8 @@ class ScorerTopologyTest {
             "payments.shadow.v1"),
         Duration.ofDays(7),
         new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"),
-        new ScorerProperties.Model("", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)));
+        new ScorerProperties.Model("", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)),
+        new ScorerProperties.Reorder(reorderGraceMs, 10));
   }
 
   static RuleSet rules() throws IOException {
