@@ -3,6 +3,9 @@
 # rg_features.offline (polars, M3) and the scorer's Kafka Streams topology (Java, M4).
 # May change until the end of M4; after that it is frozen and a change means features.v2.yaml.
 # reason_code is the decision.v1 reason a feature raises when it is unusual (spec 9.5); null if none.
+# null_rate_max and sentinel_rate are DATA-001's declared ranges (spec 10.6): the share of a
+# dataset's rows that may be null, and the range the share at missing_value must fall in. Set in M4
+# from the M3 full-world and dev-world datasets: half the lower and 1.5 times the higher, rounded out.
 version: v1
 timezone: America/Toronto
 order: >-
@@ -22,6 +25,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: AMOUNT_HIGH
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: is_round_amount
     index: 1
     dtype: float64
@@ -31,6 +36,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: ROUND_AMOUNT
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: hour_local
     index: 2
     dtype: float64
@@ -40,6 +47,8 @@ features:
     missing_value: null
     expected_direction: none
     reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: is_night
     index: 3
     dtype: float64
@@ -49,6 +58,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: NIGHT_TIME
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: cross_institution
     index: 4
     dtype: float64
@@ -58,6 +69,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: remit_keyword
     index: 5
     dtype: float64
@@ -67,6 +80,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: REMITTANCE_KEYWORD
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_out_count_1h
     index: 6
     dtype: float64
@@ -76,6 +91,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: BURST_OUTGOING
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_out_count_24h
     index: 7
     dtype: float64
@@ -85,6 +102,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: BURST_OUTGOING
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_out_sum_log_24h
     index: 8
     dtype: float64
@@ -94,6 +113,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: BURST_OUTGOING
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_amount_ratio_median
     index: 9
     dtype: float64
@@ -103,6 +124,8 @@ features:
     missing_value: -1
     expected_direction: up
     reason_code: AMOUNT_VS_HISTORY
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.001]
   - name: dbt_new_payee
     index: 10
     dtype: float64
@@ -112,6 +135,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: NEW_PAYEE
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_new_payees_24h
     index: 11
     dtype: float64
@@ -121,6 +146,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: MANY_NEW_PAYEES
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_distinct_payees_24h
     index: 12
     dtype: float64
@@ -130,6 +157,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: MANY_NEW_PAYEES
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_secs_since_last_out
     index: 13
     dtype: float64
@@ -139,6 +168,8 @@ features:
     missing_value: -1
     expected_direction: down
     reason_code: BURST_OUTGOING
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.001]
   - name: dbt_age_days
     index: 14
     dtype: float64
@@ -148,6 +179,8 @@ features:
     missing_value: null
     expected_direction: down
     reason_code: YOUNG_ACCOUNT
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_in_sum_log_1h
     index: 15
     dtype: float64
@@ -157,6 +190,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: FAST_FORWARDING
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: dbt_secs_since_last_in
     index: 16
     dtype: float64
@@ -166,6 +201,8 @@ features:
     missing_value: -1
     expected_direction: down
     reason_code: FAST_FORWARDING
+    null_rate_max: 0.0
+    sentinel_rate: [0.003, 0.011]
   - name: dbt_in_out_ratio_24h
     index: 17
     dtype: float64
@@ -175,6 +212,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: FAST_FORWARDING
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: cdt_in_count_1h
     index: 18
     dtype: float64
@@ -184,6 +223,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: PAYEE_FAN_IN
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: cdt_in_count_24h
     index: 19
     dtype: float64
@@ -193,6 +234,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: PAYEE_FAN_IN
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: cdt_distinct_senders_24h
     index: 20
     dtype: float64
@@ -202,6 +245,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: PAYEE_FAN_IN
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: cdt_age_days
     index: 21
     dtype: float64
@@ -211,6 +256,8 @@ features:
     missing_value: null
     expected_direction: down
     reason_code: YOUNG_PAYEE
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: cdt_out_count_1h
     index: 22
     dtype: float64
@@ -220,6 +267,8 @@ features:
     missing_value: null
     expected_direction: up
     reason_code: FAST_FORWARDING
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: pair_count_90d
     index: 23
     dtype: float64
@@ -229,6 +278,8 @@ features:
     missing_value: null
     expected_direction: down
     reason_code: NEW_PAYEE
+    null_rate_max: 0.0
+    sentinel_rate: null
   - name: pair_secs_since_last
     index: 24
     dtype: float64
@@ -238,3 +289,5 @@ features:
     missing_value: -1
     expected_direction: none
     reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.024, 0.127]

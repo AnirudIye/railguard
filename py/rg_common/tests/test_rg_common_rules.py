@@ -26,7 +26,7 @@ def test_shipped_rules_match_the_parity_table(case: dict[str, Any]) -> None:
     assert [r.id for r in fired] == case["fired"]
 
 
-def test_without_features_only_r000_and_r005_can_fire() -> None:
+def test_without_features_only_r005_can_fire() -> None:
     rules = load_rules()
     fired = {
         r.id
@@ -34,7 +34,7 @@ def test_without_features_only_r000_and_r005_can_fire() -> None:
         for mode in ("MODEL", "RULES_ONLY")
         for r in evaluate(rules, amount_cents=cents, mode=mode, features=None)
     }
-    assert fired == {"R000", "R005"}
+    assert fired == {"R005"}  # R000, the M1 skeleton rule, is retired (M4)
 
 
 def test_fraud_rules_are_r001_to_r004() -> None:
@@ -61,14 +61,14 @@ MALFORMED = {
 def _rules_file(tmp_path: Path, condition: str, extra: str = "") -> Path:
     path = tmp_path / "rules.yaml"
     path.write_text(
-        "version: v1\nrules:\n  - id: R000\n    role: skeleton\n    outcome: HOLD\n"
+        "version: v1\nrules:\n  - id: R900\n    role: skeleton\n    outcome: HOLD\n"
         f"    code: AMOUNT_HIGH\n{extra}    when:\n      - {condition}\n"
     )
     return path
 
 
 def test_a_well_formed_file_loads(tmp_path: Path) -> None:
-    assert [r.id for r in load_rules(_rules_file(tmp_path, GOOD))] == ["R000"]
+    assert [r.id for r in load_rules(_rules_file(tmp_path, GOOD))] == ["R900"]
 
 
 @pytest.mark.parametrize("condition", MALFORMED.values(), ids=MALFORMED.keys())
@@ -85,7 +85,7 @@ def test_unknown_rule_key_is_rejected(tmp_path: Path) -> None:
 def test_rule_without_conditions_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "rules.yaml"
     path.write_text(
-        "version: v1\nrules:\n  - {id: R000, role: skeleton, outcome: HOLD, code: X, when: []}\n"
+        "version: v1\nrules:\n  - {id: R900, role: skeleton, outcome: HOLD, code: X, when: []}\n"
     )
     with pytest.raises(ValueError):
         load_rules(path)

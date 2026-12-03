@@ -5,7 +5,11 @@ requires-python = "==3.12.*"
 dependencies = [
     "rg-common",
     "polars==2.2.0",
+    "typer==0.29.3",
 ]
+
+[project.scripts]
+rg-features = "rg_features.cli:app"
 
 [tool.uv.sources]
 rg-common = { workspace = true }

@@ -1,0 +1,135 @@
+package com.railguard.scorer.features;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.utils.Bytes;
+import org.apache.kafka.streams.processor.api.Record;
+import org.apache.kafka.streams.state.KeyValueStore;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** The event-time reorder buffer in front of each hop (Anirud's option 2, M4 Task 9). */
+class ReorderBufferTest {
+
+  private ReorderBuffer buffer;
+  private final List<Record<String, HopMessage>> released = new ArrayList<>();
+
+  static HopMessage message(HopMessage.Kind kind, long t, String uetr) {
+    return new HopMessage(
+        kind, null, null, "CA-905-000000000001", "CA-911-000000000002", t, uetr, 100);
+  }
+
+  static Record<String, HopMessage> record(HopMessage.Kind kind, long t, String uetr) {
+    RecordHeaders headers = new RecordHeaders();
+    headers.add("rg-run-id", ("run-" + uetr).getBytes(StandardCharsets.UTF_8));
+    return new Record<>("key-" + uetr, message(kind, t, uetr), t, headers);
+  }
+
+  @BeforeEach
+  void setUp() {
+    buffer = new ReorderBuffer(WindowedRoleTest.store("reorder"));
+  }
+
+  private List<String> drain(long now, long grace) {
+    released.clear();
+    buffer.drain(now, grace, released::add);
+    return released.stream().map(r -> r.value().uetr() + ":" + r.value().kind()).toList();
+  }
+
+  @Test
+  void releasesInEventTimeThenUetrOrderOnceTheGraceHasPassed() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 300, "c"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "b"), 1_001);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_002);
+    assertThat(drain(1_040, 50)).isEmpty(); // nothing has waited 50 ms
+    assertThat(drain(1_060, 50)).containsExactly("a:PAYMENT", "b:PAYMENT", "c:PAYMENT");
+    assertThat(drain(5_000, 50)).isEmpty();
+  }
+
+  @Test
+  void aYoungRecordAtTheHeadHoldsBackLaterOnes() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_040); // arrives late, sorts first
+    assertThat(drain(1_060, 50)).isEmpty();
+    assertThat(drain(1_090, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
+  }
+
+  @Test
+  void aPaymentComesBeforeItsOwnActivityRecord() {
+    buffer.add(record(HopMessage.Kind.OUTFLOW, 100, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "a:OUTFLOW");
+  }
+
+  @Test
+  void keyTimestampAndHeadersSurviveTheBuffer() {
+    buffer.add(record(HopMessage.Kind.INFLOW, 123, "z"), 1_000);
+    drain(2_000, 50);
+    Record<String, HopMessage> r = released.get(0);
+    assertThat(r.key()).isEqualTo("key-z");
+    assertThat(r.timestamp()).isEqualTo(123);
+    assertThat(new String(r.headers().lastHeader("rg-run-id").value(), StandardCharsets.UTF_8))
+        .isEqualTo("run-z");
+    assertThat(r.value()).isEqualTo(message(HopMessage.Kind.INFLOW, 123, "z"));
+  }
+
+  /** The store, recording the name of every method the buffer calls on it. */
+  @SuppressWarnings("unchecked")
+  static KeyValueStore<Bytes, byte[]> recording(
+      KeyValueStore<Bytes, byte[]> store, List<String> calls) {
+    return (KeyValueStore<Bytes, byte[]>)
+        Proxy.newProxyInstance(
+            KeyValueStore.class.getClassLoader(),
+            new Class<?>[] {KeyValueStore.class},
+            (proxy, method, args) -> {
+              calls.add(method.getName());
+              try {
+                return method.invoke(store, args);
+              } catch (InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+  }
+
+  @Test
+  void drainsSeekPastReleasedRecordsInsteadOfStartingAtTheFirstKey() {
+    // RocksDB keeps a tombstone for every released record until compaction, and all() walks every
+    // one of them: a scorer that had seen a few hundred thousand payments spent each 10 ms tick
+    // there.
+    List<String> calls = new ArrayList<>();
+    buffer = new ReorderBuffer(recording(WindowedRoleTest.store("reorder"), calls));
+    for (int i = 0; i < 5; i++) {
+      buffer.add(record(HopMessage.Kind.PAYMENT, 100 + i, "u" + i), 1_000);
+      assertThat(drain(2_000 + i, 50)).containsExactly("u" + i + ":PAYMENT");
+    }
+    assertThat(drain(3_000, 50)).isEmpty();
+    assertThat(calls).filteredOn("all"::equals).hasSizeLessThanOrEqualTo(1);
+  }
+
+  @Test
+  void aRecordOlderThanEverythingAlreadyReleasedIsStillReleased() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 1_000, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 2_000, "b"), 1_000);
+    assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
+    buffer.add(record(HopMessage.Kind.PAYMENT, 3_000, "c"), 2_100);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 500, "late"), 2_100);
+    assertThat(drain(3_000, 50)).containsExactly("late:PAYMENT", "c:PAYMENT");
+  }
+
+  @Test
+  void aNewBufferReleasesWhatItsStoreAlreadyHolds() { // after a restart, state comes back first
+    KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
+    ReorderBuffer before = new ReorderBuffer(store);
+    before.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    before.drain(1_010, 50, r -> {}); // b hasn't waited the grace
+    before.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_020);
+    buffer = new ReorderBuffer(store);
+    assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
+  }
+}

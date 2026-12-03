@@ -66,6 +66,19 @@ def test_spec_has_25_features_in_index_order() -> None:
     assert "SAFE" in spec.remit_keywords
 
 
+def test_spec_declares_data_001_ranges() -> None:
+    """DATA-001 (spec 10.6): every feature declares its null-rate ceiling, and every feature with a
+    sentinel declares the sentinel-rate range a dataset must fall in."""
+    for f in load_feature_spec().features:
+        assert f.null_rate_max == 0.0, f.name
+        if f.missing_value is None:
+            assert f.sentinel_rate is None, f.name
+        else:
+            assert f.sentinel_rate is not None, f.name
+            low, high = f.sentinel_rate
+            assert 0 <= low <= high <= 1, f.name
+
+
 TIMES = [T0, T0 + 1, T0 + H1 - 1, T0 + H1, T0 + H1 + 1, T0 + DAY - 1, T0 + DAY, T0 + DAY + 1,
          T0 + 3 * DAY, T0 + 90 * DAY - 1, T0 + 90 * DAY, T0 + 90 * DAY + 1,
          T0 + 95 * DAY]  # fmt: skip

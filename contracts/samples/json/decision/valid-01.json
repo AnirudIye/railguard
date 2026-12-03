@@ -6,10 +6,10 @@
   "model_name": null,
   "model_version": null,
   "rules_fired": [
-    "R000"
+    "R005"
   ],
   "reasons": [
-    "AMOUNT_HIGH"
+    "FAIL_SAFE_REVIEW"
   ],
   "features": [],
   "feature_spec_version": null,

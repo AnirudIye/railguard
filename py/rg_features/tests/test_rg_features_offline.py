@@ -9,12 +9,9 @@ import polars as pl
 import pytest
 from hypothesis import HealthCheck, given, settings
 
-from rg_common.contracts import CONTRACTS_DIR
 from rg_common.features import load_feature_spec
 from rg_features.offline import offline_features, read_inputs, run_features
 from rg_features.reference import reference_features
-from rg_sim.config import load_config
-from rg_sim.world import build
 
 sys.path.insert(0, str(Path(__file__).parent))  # reuse the reference test's stream strategy
 from test_rg_features_reference import payment, streams  # noqa: E402
@@ -41,13 +38,6 @@ def assert_parity(got: pl.DataFrame, want: pl.DataFrame) -> None:
         if bad.size:
             i = int(bad[0])
             pytest.fail(f"{name}: {bad.size} rows differ; row {i}: offline {g[i]!r}, ref {w[i]!r}")
-
-
-@pytest.fixture(scope="session")
-def dev_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    out = tmp_path_factory.mktemp("runs") / "dev"
-    build(load_config(CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml"), out)
-    return out
 
 
 @pytest.fixture(scope="session")

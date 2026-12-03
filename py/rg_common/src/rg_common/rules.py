@@ -30,6 +30,7 @@ ROLES = ("skeleton", "fraud", "fail_safe")
 OUTCOMES = ("ALLOW", "HOLD", "BLOCK")
 SHARE = "amount_share_of_inflow_1h"
 RULE_KEYS = {"id", "role", "outcome", "code", "when"}
+SHARE_TOLERANCE = 1e-9  # Java's Condition.SHARE_TOLERANCE; see rules.v1.yaml
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,23 @@ class Condition:
 
     def holds(self, amount_cents: int, mode: str, features: Mapping[str, float] | None) -> bool:
         actual = _value(self.input, amount_cents, mode, features)
-        return actual is not None and COMPARATORS[self.op](actual, self.value)
+        if actual is None:
+            return False
+        if self.input == SHARE:
+            return _within(self.op, float(actual), float(self.value))
+        return COMPARATORS[self.op](actual, self.value)
+
+
+def _within(op: str, actual: float, value: float) -> bool:
+    """A comparison where anything within SHARE_TOLERANCE of the threshold counts as on it."""
+    slack = SHARE_TOLERANCE * abs(value)
+    return {
+        "eq": abs(actual - value) <= slack,
+        "lt": actual < value - slack,
+        "lte": actual <= value + slack,
+        "gt": actual > value + slack,
+        "gte": actual >= value - slack,
+    }[op]
 
 
 @dataclass(frozen=True)

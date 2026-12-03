@@ -60,9 +60,21 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 - **Eviction cost at full scale is unmeasured.** Eviction scans the whole store every simulated hour. At full-world scale, about 1.3M UETRs over 7 days, that may be slow at maximum replay speed. M7 measures it.
 - **Commit interval and latency (gap G4).** Spec §9.7 measures end-to-end latency from `rg-sent-at` to `decided_at_wall`. In M1's single sub-topology, the input comes from a non-transactional producer, so the commit interval enters only indirectly. M4's two repartition hops each wait for the previous transaction to commit, so expect the interval to matter much more there.
 
-  Measured on 30 Nov 2026 on the dev laptop (Apple M5 Pro, Colima VM with 8 CPUs and 10 GiB), 3 stream threads, 6 inbound partitions. One dev sim-day was replayed at a steady 200 payments/s, one run per setting, M1 code at commit b72f144. This is an early signal, not a claim:
+  Measured on 30 Nov 2026 on the dev laptop (Apple M5 Pro, Colima VM with 8 CPUs and 10 GiB), 3 stream threads, 6 inbound partitions. One dev sim-day was replayed at a steady 200 payments/s, one run per setting, M1 code at commit ac709a3. This is an early signal, not a claim:
 
 | `commit.interval.ms` | Payments | Lost | p50 | p95 | p99 | max |
 | --- | --- | --- | --- | --- | --- | --- |
 | 100 | 12,577 | 0 | 14 ms | 16 ms | 17 ms | 70 ms |
 | 10 | 12,609 | 0 | 8 ms | 11 ms | 12 ms | 268 ms |
+
+  M4 measured it with the full topology on 3 Dec 2026 (same laptop; 3 stream threads; 6 partitions; model v4; host clock, receipt minus `rg-sent-at`, because the Colima VM's clock skews `decided_at_wall`). One dev sim-day (19,086 payments) at a steady 1,000 payments a second, one run per setting. The reorder buffer's grace (ADR-010) adds to each of the two hops:
+
+| `commit.interval.ms` | Reorder grace | p50 | p95 | p99 | max |
+| --- | --- | --- | --- | --- | --- |
+| 100 | none | 216 ms | 321 ms | 594 ms | 791 ms |
+| 100 | 100 ms | 469 ms | 573 ms | 696 ms | 882 ms |
+| 20 | 100 ms | 266 ms | 577 ms | 1,251 ms | 1,471 ms |
+| 10 | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
+| 10 | 100 ms | 245 ms | 686 ms | 1,317 ms | 1,503 ms |
+
+  The scorer now defaults to 10 ms, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.

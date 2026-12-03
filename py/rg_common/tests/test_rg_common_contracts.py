@@ -9,13 +9,14 @@ import pydantic
 import pytest
 
 from rg_common.contracts import CONTRACTS_DIR, load_schema
-from rg_common.models import Decision, DlqRecord, Label, PaymentEvent
+from rg_common.models import Decision, DlqRecord, Label, PaymentEvent, ShadowScore
 
 MODELS: dict[str, type[pydantic.BaseModel]] = {
     "payment_event": PaymentEvent,
     "decision": Decision,
     "dlq_record": DlqRecord,
     "label": Label,
+    "shadow_score": ShadowScore,
 }
 
 

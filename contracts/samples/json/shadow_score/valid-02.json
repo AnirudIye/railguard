@@ -1,0 +1,10 @@
+{
+  "uetr": "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f",
+  "event_time": "2027-01-04T08:15:02.120Z",
+  "model_name": "fraud_gbm",
+  "model_version": 4,
+  "score": 0.0002,
+  "would_decide": "ALLOW",
+  "champion_version": null,
+  "champion_decision": "HOLD"
+}

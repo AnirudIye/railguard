@@ -2,7 +2,12 @@ package com.railguard.scorer.topology;
 
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.dedupe.UetrDedupeProcessor;
+import com.railguard.scorer.features.CreditorFeatureProcessor;
+import com.railguard.scorer.features.DebtorFeatureProcessor;
+import com.railguard.scorer.features.FeatureSpec;
+import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.function.LongSupplier;
@@ -15,9 +20,8 @@ import org.apache.kafka.streams.Topology;
 import org.apache.kafka.streams.state.Stores;
 
 /**
- * The M1 scorer topology (spec 9.3, walking skeleton): inbound bytes, then ingest (DLQ on error),
- * UETR dedupe and the rules, then decisions. One sub-topology, no repartition yet; M4 inserts the
- * two feature hops between dedupe and decide.
+ * The scorer topology (spec 9.3): inbound bytes, ingest (DLQ on error) and UETR dedupe, then hop 1
+ * keyed by creditor and hop 2 keyed by debtor (M4 plan D1), then the decision.
  */
 public final class ScorerTopology {
 
@@ -32,7 +36,9 @@ public final class ScorerTopology {
       IngestService ingest,
       RuleSet rules,
       LongSupplier wallClock,
-      MeterRegistry meters) {
+      MeterRegistry meters,
+      ModelHolder holder) {
+    FeatureSpec spec = FeatureSpec.load();
     Topology topology = new Topology();
     topology.addSource(
         "inbound", new StringDeserializer(), new ByteArrayDeserializer(), props.topics().inbound());
@@ -46,11 +52,46 @@ public final class ScorerTopology {
         Stores.keyValueStoreBuilder(
             Stores.persistentKeyValueStore(DEDUPE_STORE), Serdes.String(), Serdes.Long()),
         DEDUPE);
-    topology.addProcessor("decide", () -> new DecisionProcessor(rules, wallClock), DEDUPE);
+    // Hop 1 is keyed by creditor, hop 2 by debtor (M4 plan D1); the hop topics carry HopMessages.
+    topology.addProcessor("fan-out", HopFanOut::new, DEDUPE);
+    topology.addSink(
+        "to-hop1",
+        props.topics().hop1(),
+        new StringSerializer(),
+        HopMessage.SERDE.serializer(),
+        "fan-out");
+    topology.addSource(
+        "from-hop1",
+        new StringDeserializer(),
+        HopMessage.SERDE.deserializer(),
+        props.topics().hop1());
+    CreditorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop1");
+    topology.addSink(
+        "to-hop2",
+        props.topics().hop2(),
+        new StringSerializer(),
+        HopMessage.SERDE.serializer(),
+        CreditorFeatureProcessor.NAME);
+    topology.addSource(
+        "from-hop2",
+        new StringDeserializer(),
+        HopMessage.SERDE.deserializer(),
+        props.topics().hop2());
+    DebtorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop2");
+    topology.addProcessor(
+        "decide",
+        () -> new DecisionProcessor(rules, wallClock, holder, spec, meters),
+        DebtorFeatureProcessor.NAME);
     topology.addSink(
         DLQ, props.topics().dlq(), new StringSerializer(), new ByteArraySerializer(), "ingest");
     topology.addSink(
-        "decisions",
+        DecisionProcessor.SHADOW,
+        props.topics().shadow(),
+        new StringSerializer(),
+        new ByteArraySerializer(),
+        "decide");
+    topology.addSink(
+        DecisionProcessor.DECISIONS,
         props.topics().decisions(),
         new StringSerializer(),
         new ByteArraySerializer(),

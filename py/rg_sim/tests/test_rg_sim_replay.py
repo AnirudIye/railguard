@@ -151,7 +151,7 @@ def test_summarise_with_no_latency_headers_reports_none() -> None:
 def test_format_decision_line() -> None:
     line = format_decision(
         _decision("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", 0, "HOLD")
-        | {"amount_cents": 1_250_000, "rules_fired": ["R000"], "reasons": ["AMOUNT_HIGH"]}
+        | {"amount_cents": 1_250_000, "rules_fired": ["R005"], "reasons": ["FAIL_SAFE_REVIEW"]}
     )
     assert line.split() == [
         "2027-01-04",
@@ -159,8 +159,8 @@ def test_format_decision_line() -> None:
         "8a1f7c3e",
         "HOLD",
         "$12,500.00",
-        "R000",
-        "AMOUNT_HIGH",
+        "R005",
+        "FAIL_SAFE_REVIEW",
         "RULES_ONLY",
     ]
 
@@ -220,3 +220,19 @@ def test_label_message_is_label_v1_keyed_by_uetr_at_labelled_time(fraud_run_dir:
     jsonschema.Draft202012Validator(load_schema("label")).validate(body)
     assert key == body["uetr"] == row["uetr"]
     assert timestamp_ms == row["event_ms"]
+
+
+def test_format_decision_line_shows_the_model_score_and_version() -> None:
+    line = format_decision(
+        _decision("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", 0, "HOLD")
+        | {
+            "amount_cents": 1_250_000,
+            "rules_fired": [],
+            "reasons": ["NEW_PAYEE"],
+            "mode": "MODEL",
+            "score": 0.07314,
+            "model_name": "fraud_gbm",
+            "model_version": 4,
+        }
+    )
+    assert line.split()[-4:] == ["NEW_PAYEE", "0.0731", "fraud_gbm:v4", "MODEL"]

@@ -19,6 +19,14 @@ def format_decision(decision: Mapping[str, Any]) -> str:
             f"${cents // 100:,}.{cents % 100:02d}".rjust(15),
             " ".join(decision["rules_fired"]) or "-",
             " ".join(decision["reasons"]) or "-",
+            *(
+                [
+                    f"{decision['score']:.4f}",
+                    f"{decision['model_name']}:v{decision['model_version']}",
+                ]
+                if decision.get("score") is not None
+                else []
+            ),
             decision["mode"],
         ]
     )

@@ -22,11 +22,13 @@ make demo-m2
 
 `make demo-m3` trains the fraud model and needs no Docker. It generates the full 120-day world (about 23 million payments; skipped if `data/runs/full` already matches `sim/configs/full.yaml`), then runs `rg-train run` as of sim-day 85. That builds the dataset from payments whose labels have had 30 days to arrive, runs a seeded 30-trial search, calibrates the model and sets its hold and block thresholds on the validation days, scores both baselines, and evaluates all three on the test days. It exports the model to ONNX, checks that onnxruntime and scikit-learn agree within 1e-5, writes everything to a new `artifacts/v<N>/` and opens the evaluation report. It takes about 7 minutes and 9 GB of memory once the world exists. `make train` does the same without opening the report.
 
+`make demo-m4` scores payments live with the model. It takes the newest `artifacts/v<N>` (running `make demo-m3` first if there is none), starts the stack with that version mounted, and checks that the scorer loaded it. Then it generates the dev world, replays sim-days 1 to 7 through Kafka at full speed, and checks that every payment got a decision from that model version. It prints 20 decisions from day 7 with their scores and reasons, and the decision mix. It takes about 3 minutes once a model exists.
+
 `make demo-m1` replays two sim-days at 600x while decisions print as they arrive, then shows that re-sent payments add no decisions and malformed messages land on the dead-letter topic. `make e2e` runs the end-to-end count checks on a fresh 3-day world. `make down` stops the stack, and `make reset` also deletes its data.
 
 ## Status
 
-Milestones M0 (bootstrap), M1 (walking skeleton), M2 (realistic synthetic world) and M3 (fraud model v1, offline) are done. The scorer still decides with rules only: a placeholder rule until the model is wired in during M4, and the R005 fail-safe, which holds every payment of $3,000 or more while no model is loaded.
+Milestones M0 (bootstrap), M1 (walking skeleton), M2 (realistic synthetic world), M3 (fraud model v1, offline) and M4 (online scoring) are done. The scorer computes the model's 25 features as payments stream in, in two Kafka Streams hops (one keyed by creditor, one by debtor, [ADR-010](docs/adr/010-two-hop-topology.md)), and gets the same values as the Python reference. It scores each payment with the ONNX model, its calibration table and its hold and block thresholds, applies rules R001 to R004, and gives up to three reasons for each hold or block. If no model loads, it decides with the rules and the R005 fail-safe, which holds every payment of $3,000 or more.
 
 Model v1 results, out-of-time on the test days (sim-days 49 to 55) of the synthetic full world, with 95% day-block bootstrap intervals:
 
@@ -37,3 +39,12 @@ Model v1 results, out-of-time on the test days (sim-days 49 to 55) of the synthe
 | Rules only (R001 to R004) | 0.0005 [0.0001, 0.004] | 7.4% | 0.24% | 0.92% |
 
 These are results on synthetic data, and the fraud follows the simulator's injectors. Most fraud in the test days is mule-ring forwarding (893 of 948 true fraud payments), which in this world moves money within minutes of receiving it, so a model can learn it far more easily than real fraud. The numbers show the pipeline works and that the champion beats both baselines on the same days; they say nothing about performance on real payments. [ADR-006](docs/adr/006-synthetic-data-only.md) explains why all data is synthetic and what that limits. See [PROGRESS.md](PROGRESS.md) for the build log.
+
+M4 results, on the synthetic dev world (`make demo-m4`, seed 20270202, model v5, a fresh scorer replaying sim-days 1 to 7):
+
+| | Decisions | Allow | Hold | Block |
+| --- | --- | --- | --- | --- |
+| Day 7 | 14,388 | 90.41% | 9.59% | 0 |
+| Days 1 to 7 | 127,483 | 72.63% | 27.36% | 6 |
+
+The hold rate is far above the 0.21% the model holds on the full world's test days because this world is only a week old. Every account and payee is young against a model trained on weeks of history, so the most common reasons are YOUNG_PAYEE and YOUNG_ACCOUNT. With 6 partitions at 1,000 payments a second, 10 of 50,000 payments had a feature different from the reference, and no decision changed. End-to-end latency at that rate was 245 ms at p50 and 1,317 ms at p99 on this laptop, far over the 100 ms p99 target. The load test in M7 measures it properly.

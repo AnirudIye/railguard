@@ -1,0 +1,97 @@
+package com.railguard.scorer.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/** scorer.jar parity and bench (spec 9.8): PAR-002 and OPS-001 run without the web server. */
+class CliTest {
+
+  static final JsonMapper JSON = JsonMapper.builder().build();
+  static final String MODEL = "build/test-model/model.onnx";
+  static final String META = "build/test-model/model_meta.json";
+  @TempDir Path tmp;
+
+  @Test
+  void parityOnTheGoldenVectorsWritesEveryScoreAndPasses() throws Exception {
+    Path out = tmp.resolve("scores.jsonl");
+    int code =
+        Cli.run(
+            new String[] {
+              "parity", "--model", MODEL, "--meta", META, "--golden", "--out", out.toString()
+            });
+    assertThat(code).isZero();
+    List<String> lines = Files.readAllLines(out);
+    assertThat(lines).hasSize(100);
+    JsonNode first = JSON.readTree(lines.get(0));
+    assertThat(
+            first.has("uetr")
+                && first.has("raw")
+                && first.has("calibrated")
+                && first.has("model_outcome"))
+        .isTrue();
+  }
+
+  @Test
+  void aFixtureWithAWrongExpectedScoreFails() throws Exception {
+    JsonNode meta = JSON.readTree(Files.readString(Path.of(META)));
+    ObjectNode row = (ObjectNode) meta.get("golden_vectors").get(0).deepCopy();
+    row.put("raw", row.get("raw").asDouble() + 0.01);
+    Path fixture = tmp.resolve("fixture.jsonl");
+    Files.writeString(fixture, JSON.writeValueAsString(row) + "\n");
+    int code =
+        Cli.run(
+            new String[] {
+              "parity",
+              "--model",
+              MODEL,
+              "--meta",
+              META,
+              "--fixture",
+              fixture.toString(),
+              "--out",
+              tmp.resolve("o.jsonl").toString()
+            });
+    assertThat(code).isEqualTo(1);
+  }
+
+  @Test
+  void benchPrintsLatencyPercentiles() throws Exception {
+    PrintStream original = System.out;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+    int code;
+    try {
+      code =
+          Cli.run(new String[] {"bench", "--model", MODEL, "--meta", META, "--vectors", "20000"});
+    } finally {
+      System.setOut(original);
+    }
+    assertThat(code).isZero();
+    JsonNode result = JSON.readTree(captured.toString(StandardCharsets.UTF_8).strip());
+    assertThat(result.get("vectors").asInt()).isEqualTo(20_000);
+    assertThat(result.get("p50_ms").asDouble()).isPositive();
+    assertThat(result.get("p99_ms").asDouble())
+        .isGreaterThanOrEqualTo(result.get("p50_ms").asDouble());
+    assertThat(result.get("max_ms").asDouble())
+        .isGreaterThanOrEqualTo(result.get("p99_ms").asDouble());
+  }
+
+  @Test
+  void badArgumentsExitWithTwo() {
+    assertThat(Cli.run(new String[] {"parity", "--model"})).isEqualTo(2);
+    assertThat(Cli.run(new String[] {"bench", "--vectors", "x", "--model", MODEL, "--meta", META}))
+        .isEqualTo(2);
+    assertThat(Cli.run(new String[] {"nope"})).isEqualTo(2);
+  }
+}

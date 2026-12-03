@@ -1,7 +1,10 @@
 """ONNX export, the PAR-001 parity check, golden vectors and the DOC-001 metadata check (spec 8.8,
 10.6; M3 plan D6). The scorer (M4) loads model.onnx and checks itself against the golden vectors."""
 
+import gzip
+import json
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -9,6 +12,8 @@ import numpy.typing as npt
 import onnxruntime as ort
 from skl2onnx import convert_sklearn
 from skl2onnx.common.data_types import FloatTensorType
+
+from rg_train.calibration import CalibrationTable, calibrate
 
 TARGET_OPSET = 22  # highest opset skl2onnx 1.20.0 supports; ADR-001
 PARITY_TOLERANCE = 1e-5
@@ -27,12 +32,23 @@ def export_onnx(model: Any) -> bytes:
         initial_types=[("features", FloatTensorType([None, 25]))],
         options={id(model): {"zipmap": False}},
         target_opset=TARGET_OPSET,
+        name="fraud_gbm",  # skl2onnx otherwise names the graph with a random UUID
     )
     return bytes(onx.SerializeToString())
 
 
+def onnx_session(onnx_bytes: bytes) -> ort.InferenceSession:
+    """One thread: onnxruntime's tree ensemble sums trees in a different order when it splits work
+    across threads, so a row's score would depend on the batch it came in. Single-threaded scores
+    are the same for any batch size, and match the Java scorer's one-payment-at-a-time calls."""
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    return ort.InferenceSession(onnx_bytes, options, providers=["CPUExecutionProvider"])
+
+
 def onnx_probability(onnx_bytes: bytes, x: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
-    session = ort.InferenceSession(onnx_bytes, providers=["CPUExecutionProvider"])
+    session = onnx_session(onnx_bytes)
     return np.asarray(session.run(None, {"features": x})[1][:, 1], dtype=np.float64)
 
 
@@ -74,3 +90,28 @@ def golden_vectors(
 def missing_meta_fields(meta: dict[str, Any]) -> list[str]:
     """DOC-001: the model_meta.json fields (spec 8.8, plus run_id) that are absent."""
     return [name for name in META_FIELDS if name not in meta]
+
+
+def score_fixture(fixture_dir: Path, model_dir: Path, out: Path) -> int:
+    """Score a parity fixture's expected features with a model folder: one {uetr, raw,
+    calibrated} line per row, raw from onnxruntime on the float32 vector. Returns the row count."""
+    path = fixture_dir / "expected.jsonl"
+    text = (
+        gzip.decompress(path.with_name(path.name + ".gz").read_bytes()).decode()
+        if not path.exists()
+        else path.read_text()
+    )
+    rows = [json.loads(line) for line in text.splitlines()]
+    meta = json.loads((model_dir / "model_meta.json").read_text())
+    table = CalibrationTable(**meta["calibration"])
+    x = np.array([r["features"] for r in rows], dtype=np.float32).reshape(len(rows), 25)
+    raw = onnx_probability((model_dir / "model.onnx").read_bytes(), x)
+    calibrated = calibrate(raw, table)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        "".join(
+            json.dumps({"uetr": r["uetr"], "raw": float(a), "calibrated": float(c)}) + "\n"
+            for r, a, c in zip(rows, raw, calibrated, strict=True)
+        )
+    )
+    return len(rows)

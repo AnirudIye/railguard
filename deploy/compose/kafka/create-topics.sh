@@ -16,5 +16,8 @@ create payments.inbound.v1 "$INBOUND_PARTITIONS" "${by_size[@]}"
 create payments.dlq.v1 "$DLQ_PARTITIONS" "${by_size[@]}"
 create payments.decisions.v1 "$DECISIONS_PARTITIONS" "${by_size[@]}"
 create payments.shadow.v1 "$SHADOW_PARTITIONS" "${by_size[@]}"
+# The scorer's two feature hops (M4 plan D1), partitioned like the inbound topic.
+create scorer.hop1.v1 "$INBOUND_PARTITIONS" "${by_size[@]}"
+create scorer.hop2.v1 "$INBOUND_PARTITIONS" "${by_size[@]}"
 create payments.labels.v1 "$LABELS_PARTITIONS" "${by_size[@]}"
 create models.lifecycle.v1 1 --config cleanup.policy=compact

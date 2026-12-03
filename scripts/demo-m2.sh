@@ -2,8 +2,8 @@
 # M2 MVP demo (spec 14): the realistic synthetic world. Generates the 30-day dev world, writes and
 # opens its data report, prints the rules-only baseline on matured labels (and, apart from it, the
 # ground-truth numbers a real bank wouldn't have), then replays sim-days 14-15, payments and
-# labels, through the live pipeline. The scorer still decides with R000 and, with no model loaded,
-# the R005 fail-safe. Exits non-zero on any failure. Synthetic data only.
+# labels, through the live pipeline. The scorer has no model loaded here, so it decides with the R005
+# fail-safe. Exits non-zero on any failure. Synthetic data only.
 # Set DEMO_SEED to reproduce a run; the default is a fresh seed so earlier runs can't collide.
 set -euo pipefail
 cd "$(dirname "$0")/.."

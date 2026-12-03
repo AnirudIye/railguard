@@ -26,6 +26,7 @@ from rg_train.export import (
     missing_meta_fields,
     onnx_max_abs_diff,
     onnx_probability,
+    score_fixture,
 )
 from rg_train.reasons import reason_reference
 
@@ -111,6 +112,7 @@ def test_reason_reference_excludes_sentinels() -> None:
     clean = legit[legit != -1.0]
     assert ratio["p01"] == pytest.approx(float(np.percentile(clean, 1)))
     assert ratio["p01"] > 0  # the 30% of -1 rows would have dragged it to -1
+    assert ratio["p50"] == pytest.approx(float(np.percentile(clean, 50)))
     assert all(r["importance"] >= 0 for r in reference)
     assert sum(r["importance"] for r in reference) > 0
     spec = {f.name: f for f in load_feature_spec().features}
@@ -201,3 +203,37 @@ def test_shipped_onnx_reproduces_calibration_thresholds_and_golden_vectors(
     assert raw.tolist() == [g["raw"] for g in golden]
     shipped = CalibrationTable(**meta["calibration"])
     assert calibrate(raw, shipped).tolist() == [g["calibrated"] for g in golden]
+
+
+def test_onnx_export_is_byte_identical_for_one_model() -> None:
+    model, _ = fitted(3)
+    assert export_onnx(model) == export_onnx(model)
+
+
+def test_score_fixture_matches_onnx_and_calibrate(tmp_path: Path) -> None:
+    model, x = fitted(4)
+    onnx_bytes = export_onnx(model)
+    raw = onnx_probability(onnx_bytes, x[:500])
+    table = fit_calibration(raw, (raw > np.median(raw)).astype(int))
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "model.onnx").write_bytes(onnx_bytes)
+    meta = {"calibration": {"thresholds": table.thresholds, "values": table.values}}
+    (tmp_path / "model" / "model_meta.json").write_text(json.dumps(meta))
+    (tmp_path / "fx").mkdir()
+    rows = [{"uetr": f"u{i}", "features": [float(v) for v in x[i]]} for i in range(50)]
+    (tmp_path / "fx" / "expected.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    out = tmp_path / "scored.jsonl"
+    assert score_fixture(tmp_path / "fx", tmp_path / "model", out) == 50
+    scored = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [r["uetr"] for r in scored] == [r["uetr"] for r in rows]
+    assert [r["raw"] for r in scored] == raw[:50].tolist()
+    assert [r["calibrated"] for r in scored] == calibrate(raw[:50], table).tolist()
+
+
+def test_onnx_scores_do_not_depend_on_the_batch() -> None:
+    """A batch of 500 once came out one float32 step away from batches of 50 or 1 (threads)."""
+    model, x = fitted(4)
+    onnx_bytes = export_onnx(model)
+    whole = onnx_probability(onnx_bytes, x[:500])
+    one_at_a_time = [onnx_probability(onnx_bytes, x[i : i + 1])[0] for i in range(500)]
+    assert whole.tolist() == one_at_a_time

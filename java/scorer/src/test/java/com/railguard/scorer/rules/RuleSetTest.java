@@ -91,10 +91,12 @@ class RuleSetTest {
   }
 
   @Test
-  void r000FiresAtTenThousandDollarsBesideR005() {
+  void withoutFeaturesOnlyTheFailSafeRuleCanFire() {
+    // R000, the M1 skeleton rule, is retired (M4): $10,000 alone no longer holds in MODEL mode.
     assertThat(shipped().evaluate(rulesOnly(1_000_000)))
         .extracting(Rule::id)
-        .containsExactly("R000", "R005");
+        .containsExactly("R005");
+    assertThat(shipped().evaluate(new RuleInputs(1_000_000, Decision.Mode.MODEL, null))).isEmpty();
   }
 
   @Test
@@ -108,8 +110,8 @@ class RuleSetTest {
     PaymentEvent e = payment(1_250_000);
     Decision d = Decision.rulesOnly(e, shipped().evaluate(rulesOnly(e.amountCents())), 42L);
     assertThat(d.decision()).isEqualTo(Decision.Outcome.HOLD);
-    assertThat(d.rulesFired()).containsExactly("R000", "R005");
-    assertThat(d.reasons()).containsExactly("AMOUNT_HIGH", "FAIL_SAFE_REVIEW");
+    assertThat(d.rulesFired()).containsExactly("R005");
+    assertThat(d.reasons()).containsExactly("FAIL_SAFE_REVIEW");
     assertThat(d.mode()).isEqualTo(Decision.Mode.RULES_ONLY);
     assertThat(d.score()).isNull();
     assertThat(d.modelVersion()).isNull();
@@ -129,7 +131,7 @@ class RuleSetTest {
   }
 
   private static String file(String rule) {
-    return "version: v1\nrules:\n  - id: R000\n    role: skeleton\n    outcome: HOLD\n"
+    return "version: v1\nrules:\n  - id: R900\n    role: skeleton\n    outcome: HOLD\n"
         + "    code: AMOUNT_HIGH\n"
         + rule;
   }
@@ -137,7 +139,7 @@ class RuleSetTest {
   @Test
   void wellFormedFileLoads() {
     RuleSet rules = parse(file("    when:\n      - {input: amount_cents, gte: 1000000}\n"));
-    assertThat(rules.evaluate(rulesOnly(1_000_000))).extracting(Rule::id).containsExactly("R000");
+    assertThat(rules.evaluate(rulesOnly(1_000_000))).extracting(Rule::id).containsExactly("R900");
     assertThat(rules.evaluate(rulesOnly(999_999))).isEmpty();
   }
 

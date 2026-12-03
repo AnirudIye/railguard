@@ -19,10 +19,22 @@ scorer:
     inbound: payments.inbound.v1
     decisions: payments.decisions.v1
     dlq: payments.dlq.v1
+    hop1: scorer.hop1.v1 # between the scorer's own hops (M4 plan D1)
+    hop2: scorer.hop2.v1
+    shadow: payments.shadow.v1
   dedupe-retention: 7d
+  reorder: # each hop waits this long for earlier payments before computing features (ADR-010)
+    grace-ms: 100
+    tick-ms: 10
+  model: # STUB until M6: model folders on disk; blank dir means rules only (spec 9.4)
+    dir: ${SCORER_MODEL_DIR:}
+    shadow-dir: ${SCORER_SHADOW_MODEL_DIR:}
+    drain: 30s
+    require-model: false
+    retry: 30s
   streams:
     enabled: true
     application-id: railguard-scorer
     threads: 3
-    commit-interval-ms: 100
+    commit-interval-ms: 10 # short commits keep the hops' input nearly in order (ADR-010, ADR-008)
     state-dir: ${java.io.tmpdir}/railguard-streams

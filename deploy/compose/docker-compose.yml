@@ -151,9 +151,15 @@ services:
       SCORER_KAFKA_BOOTSTRAPSERVERS: kafka:9092
       SCORER_STREAMS_STATEDIR: /var/lib/railguard/streams
       # G4 measurement knob: exactly-once commit interval (ADR-008).
-      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-100}
+      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-10}
+      # How long each hop waits for earlier payments before computing features (ADR-010).
+      SCORER_REORDER_GRACEMS: ${SCORER_REORDER_GRACE_MS:-100}
+      # STUB until M6: a model folder under /models (artifacts/ mounted read-only); empty means
+      # rules only, which e2e and demo-m2 use.
+      SCORER_MODEL_DIR: ${SCORER_MODEL_DIR:-}
     volumes:
       - scorer-state:/var/lib/railguard/streams
+      - ../../artifacts:/models:ro
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

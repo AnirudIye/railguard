@@ -995,12 +995,14 @@ source = { editable = "py/rg_features" }
 dependencies = [
     { name = "polars" },
     { name = "rg-common" },
+    { name = "typer" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "polars", specifier = "==2.2.0" },
     { name = "rg-common", editable = "py/rg_common" },
+    { name = "typer", specifier = "==0.29.3" },
 ]
 
 [[package]]

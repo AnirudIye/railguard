@@ -1,6 +1,9 @@
 package com.railguard.scorer.config;
 
+import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.model.FileModelSource;
+import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
 import com.railguard.scorer.topology.ScorerTopology;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -34,14 +37,30 @@ public class ScorerConfig {
     }
   }
 
+  @Bean(destroyMethod = "close")
+  ModelHolder modelHolder(ScorerProperties props, MeterRegistry meters) {
+    return new ModelHolder(meters, props.model().drain());
+  }
+
+  /** STUB until M6: the model comes from a local folder (spec 9.4). */
+  @Bean(initMethod = "start", destroyMethod = "close")
+  FileModelSource fileModelSource(ScorerProperties props, ModelHolder holder) {
+    return new FileModelSource(holder, props.model(), FeatureSpec.load());
+  }
+
   @Bean
   @ConditionalOnProperty(
       name = "scorer.streams.enabled",
       havingValue = "true",
       matchIfMissing = true)
   ScorerStreams scorerStreams(
-      ScorerProperties props, IngestService ingest, RuleSet rules, MeterRegistry meters) {
+      ScorerProperties props,
+      IngestService ingest,
+      RuleSet rules,
+      MeterRegistry meters,
+      ModelHolder holder) {
     return new ScorerStreams(
-        props, ScorerTopology.build(props, ingest, rules, System::currentTimeMillis, meters));
+        props,
+        ScorerTopology.build(props, ingest, rules, System::currentTimeMillis, meters, holder));
   }
 }
