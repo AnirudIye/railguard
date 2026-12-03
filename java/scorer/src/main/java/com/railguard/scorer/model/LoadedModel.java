@@ -40,8 +40,12 @@ public final class LoadedModel implements AutoCloseable {
   }
 
   public static LoadedModel load(Path dir, FeatureSpec spec) throws ModelLoadException {
-    Path onnx = dir.resolve("model.onnx");
-    Path metaFile = dir.resolve("model_meta.json");
+    return load(dir.resolve("model.onnx"), dir.resolve("model_meta.json"), spec);
+  }
+
+  public static LoadedModel load(Path onnx, Path metaFile, FeatureSpec spec)
+      throws ModelLoadException {
+    Path dir = onnx.getParent();
     if (!Files.isRegularFile(onnx) || !Files.isRegularFile(metaFile)) {
       throw new ModelLoadException(dir + " needs model.onnx and model_meta.json");
     }
