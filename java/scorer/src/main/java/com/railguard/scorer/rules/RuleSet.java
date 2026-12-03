@@ -1,9 +1,8 @@
 package com.railguard.scorer.rules;
 
 import com.railguard.scorer.decision.Decision;
-import java.io.IOException;
+import com.railguard.scorer.features.FeatureSpec;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,7 +42,7 @@ public final class RuleSet {
     if (!root.get("rules").isArray()) {
       throw new IllegalArgumentException("rules must be a list");
     }
-    Set<String> inputs = new HashSet<>(featureNames());
+    Set<String> inputs = new HashSet<>(FeatureSpec.load().names());
     inputs.addAll(List.of("amount_cents", "mode", Condition.SHARE));
     List<Rule> rules = new ArrayList<>();
     for (JsonNode rule : root.get("rules").values()) {
@@ -121,21 +120,5 @@ public final class RuleSet {
       throw new IllegalArgumentException(key + " must be text: " + node);
     }
     return node.get(key).asString();
-  }
-
-  private static Set<String> featureNames() {
-    try (InputStream in =
-        RuleSet.class.getResourceAsStream("/contracts/features/features.v1.yaml")) {
-      if (in == null) {
-        throw new IllegalStateException("features.v1.yaml is missing from the classpath");
-      }
-      Set<String> names = new HashSet<>();
-      for (JsonNode f : YAML.readTree(in).get("features").values()) {
-        names.add(f.get("name").asString());
-      }
-      return names;
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
   }
 }
