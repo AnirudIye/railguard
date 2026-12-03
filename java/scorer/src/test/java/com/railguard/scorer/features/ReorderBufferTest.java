@@ -2,11 +2,15 @@ package com.railguard.scorer.features;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.processor.api.Record;
+import org.apache.kafka.streams.state.KeyValueStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -73,5 +77,59 @@ class ReorderBufferTest {
     assertThat(new String(r.headers().lastHeader("rg-run-id").value(), StandardCharsets.UTF_8))
         .isEqualTo("run-z");
     assertThat(r.value()).isEqualTo(message(HopMessage.Kind.INFLOW, 123, "z"));
+  }
+
+  /** The store, recording the name of every method the buffer calls on it. */
+  @SuppressWarnings("unchecked")
+  static KeyValueStore<Bytes, byte[]> recording(
+      KeyValueStore<Bytes, byte[]> store, List<String> calls) {
+    return (KeyValueStore<Bytes, byte[]>)
+        Proxy.newProxyInstance(
+            KeyValueStore.class.getClassLoader(),
+            new Class<?>[] {KeyValueStore.class},
+            (proxy, method, args) -> {
+              calls.add(method.getName());
+              try {
+                return method.invoke(store, args);
+              } catch (InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+  }
+
+  @Test
+  void drainsSeekPastReleasedRecordsInsteadOfStartingAtTheFirstKey() {
+    // RocksDB keeps a tombstone for every released record until compaction, and all() walks every
+    // one of them: a scorer that had seen a few hundred thousand payments spent each 10 ms tick
+    // there.
+    List<String> calls = new ArrayList<>();
+    buffer = new ReorderBuffer(recording(WindowedRoleTest.store("reorder"), calls));
+    for (int i = 0; i < 5; i++) {
+      buffer.add(record(HopMessage.Kind.PAYMENT, 100 + i, "u" + i), 1_000);
+      assertThat(drain(2_000 + i, 50)).containsExactly("u" + i + ":PAYMENT");
+    }
+    assertThat(drain(3_000, 50)).isEmpty();
+    assertThat(calls).filteredOn("all"::equals).hasSizeLessThanOrEqualTo(1);
+  }
+
+  @Test
+  void aRecordOlderThanEverythingAlreadyReleasedIsStillReleased() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 1_000, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 2_000, "b"), 1_000);
+    assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
+    buffer.add(record(HopMessage.Kind.PAYMENT, 3_000, "c"), 2_100);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 500, "late"), 2_100);
+    assertThat(drain(3_000, 50)).containsExactly("late:PAYMENT", "c:PAYMENT");
+  }
+
+  @Test
+  void aNewBufferReleasesWhatItsStoreAlreadyHolds() { // after a restart, state comes back first
+    KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
+    ReorderBuffer before = new ReorderBuffer(store);
+    before.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    before.drain(1_010, 50, r -> {}); // b hasn't waited the grace
+    before.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_020);
+    buffer = new ReorderBuffer(store);
+    assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
   }
 }

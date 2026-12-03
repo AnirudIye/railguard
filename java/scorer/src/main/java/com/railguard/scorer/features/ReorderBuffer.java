@@ -25,6 +25,16 @@ public final class ReorderBuffer {
 
   private final KeyValueStore<Bytes, byte[]> store;
 
+  /**
+   * Every waiting key is at or after floor, so a drain seeks there instead of to the store's first
+   * key: RocksDB keeps a tombstone for each released record until compaction, and seeking to the
+   * first key walks all of them. Null with scanned set means nothing waits. Unknown (scanned unset)
+   * until the first drain, because a restarted task gets its waiting records back from the store.
+   */
+  private Bytes floor;
+
+  private boolean scanned;
+
   public ReorderBuffer(KeyValueStore<Bytes, byte[]> store) {
     this.store = store;
   }
@@ -35,7 +45,11 @@ public final class ReorderBuffer {
     byte kind = (byte) (m.kind() == HopMessage.Kind.PAYMENT ? 0 : 1);
     byte[] key =
         ByteBuffer.allocate(9 + uetr.length).putLong(m.eventMs()).put(uetr).put(kind).array();
-    store.put(Bytes.wrap(key), encode(record, arrivedMs));
+    Bytes k = Bytes.wrap(key);
+    store.put(k, encode(record, arrivedMs));
+    if (scanned && (floor == null || k.compareTo(floor) < 0)) {
+      floor = k;
+    }
   }
 
   /**
@@ -43,16 +57,23 @@ public final class ReorderBuffer {
    * stops at the first that hasn't, so a late arrival holds back the records after it.
    */
   public void drain(long nowMs, long graceMs, Consumer<Record<String, HopMessage>> handler) {
+    if (scanned && floor == null) {
+      return;
+    }
     List<KeyValue<Bytes, byte[]>> ready = new ArrayList<>();
-    try (KeyValueIterator<Bytes, byte[]> it = store.all()) {
+    Bytes stop = null;
+    try (KeyValueIterator<Bytes, byte[]> it = scanned ? store.range(floor, null) : store.all()) {
       while (it.hasNext()) {
         KeyValue<Bytes, byte[]> kv = it.next();
         if (ByteBuffer.wrap(kv.value).getLong() > nowMs - graceMs) {
+          stop = kv.key;
           break;
         }
         ready.add(kv);
       }
     }
+    scanned = true;
+    floor = stop;
     for (KeyValue<Bytes, byte[]> kv : ready) {
       store.delete(kv.key);
       handler.accept(decode(kv.value));
