@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://railguard.local/contracts/shadow_score.v1.schema.json",
+  "title": "shadow_score.v1",
+  "description": "A shadow (challenger) model's score for one payment, written beside the champion's decision and never used to decide (spec 6.2, 11). champion_version is null when no champion was loaded. Synthetic data only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["uetr", "event_time", "model_name", "model_version", "score", "would_decide", "champion_version", "champion_decision"],
+  "properties": {
+    "uetr": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "event_time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "model_name": { "type": "string", "minLength": 1 },
+    "model_version": { "type": "integer", "minimum": 1 },
+    "score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "would_decide": { "enum": ["ALLOW", "HOLD", "BLOCK"] },
+    "champion_version": { "type": ["integer", "null"], "minimum": 1 },
+    "champion_decision": { "enum": ["ALLOW", "HOLD", "BLOCK"] }
+  }
+}

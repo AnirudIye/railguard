@@ -3,16 +3,12 @@
 # comparator (eq, lt, lte, gt, gte). Inputs: amount_cents, mode (MODEL or RULES_ONLY), any
 # feature from features.v1.yaml, or amount_share_of_inflow_1h = amount_cents /
 # (expm1(dbt_in_sum_log_1h) * 100), undefined (the rule doesn't fire) when that inflow is 0.
-# A rule whose inputs aren't available (features before M4) doesn't fire.
-# Roles: skeleton (M1 only, retired in M4), fraud (the rules-only baseline), fail_safe (ADR-012).
+# A rule whose inputs aren't available (no features in rules-only mode) doesn't fire. The share is
+# derived through expm1, which Python and Java may round 1 ulp apart, so both engines compare it
+# with a relative tolerance of 1e-9: a share within it of the threshold counts as on the threshold.
+# Roles: skeleton (M1's R000, retired in M4), fraud (the rules-only baseline), fail_safe (ADR-012).
 version: v1
 rules:
-  - id: R000
-    role: skeleton
-    outcome: HOLD
-    code: AMOUNT_HIGH
-    when:
-      - {input: amount_cents, gte: 1000000}
   - id: R001
     role: fraud
     outcome: HOLD

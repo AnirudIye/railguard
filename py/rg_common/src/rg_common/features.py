@@ -19,6 +19,8 @@ class FeatureDef:
     missing_value: float | None
     expected_direction: str
     reason_code: str | None  # decision.v1 reason this feature raises when unusual
+    null_rate_max: float  # DATA-001: the most rows that may be null
+    sentinel_rate: tuple[float, float] | None  # DATA-001: the range of rows at missing_value
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,12 @@ def load_feature_spec(version: str = "v1") -> FeatureSpec:
     raw: dict[str, Any] = yaml.safe_load(
         (CONTRACTS_DIR / "features" / f"features.{version}.yaml").read_text()
     )
-    features = tuple(FeatureDef(**f) for f in sorted(raw["features"], key=lambda f: f["index"]))
+    features = tuple(
+        FeatureDef(
+            **f | {"sentinel_rate": tuple(f["sentinel_rate"]) if f["sentinel_rate"] else None}
+        )
+        for f in sorted(raw["features"], key=lambda f: f["index"])
+    )
     if [f.index for f in features] != list(range(len(features))):
         raise ValueError(f"features.{version}.yaml indexes must be 0..n-1 with no gaps")
     return FeatureSpec(

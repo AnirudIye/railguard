@@ -6,6 +6,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.railguard.scorer.decision.Decision;
+import com.railguard.scorer.decision.ShadowScore;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
@@ -29,7 +30,8 @@ class ContractRecordsTest {
       Map.of(
           "payment_event", PaymentEvent.class,
           "decision", Decision.class,
-          "dlq_record", DlqRecord.class);
+          "dlq_record", DlqRecord.class,
+          "shadow_score", ShadowScore.class);
 
   static Stream<Arguments> validSamples() throws IOException, URISyntaxException {
     Path root = Path.of(ContractRecordsTest.class.getResource("/contracts/samples/json").toURI());

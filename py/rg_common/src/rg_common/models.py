@@ -106,3 +106,14 @@ class Label(_Contract):
     fraud_type: Literal["ATO", "APP_SCAM", "MULE", "STRUCTURING"]
     labelled_at: UtcMillis
     source: Literal["CUSTOMER_REPORT", "INVESTIGATION"]
+
+
+class ShadowScore(_Contract):
+    uetr: Uetr
+    event_time: UtcMillis
+    model_name: str = Field(min_length=1)
+    model_version: int = Field(ge=1)
+    score: float = Field(ge=0, le=1)
+    would_decide: Literal["ALLOW", "HOLD", "BLOCK"]
+    champion_version: int | None = Field(ge=1)
+    champion_decision: Literal["ALLOW", "HOLD", "BLOCK"]

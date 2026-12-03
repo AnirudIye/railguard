@@ -144,12 +144,13 @@ class ScorerTopologyTest {
   }
 
   @Test
-  void largePaymentIsHeldByR000() throws IOException {
+  void largePaymentIsHeldByTheFailSafeRuleWithNoModel() throws IOException {
     send("CA-903-000000000303", "valid-03.xml", eventMs("2027-01-04T19:45:10.001Z"));
     JsonNode d = MAPPER.readTree(decisions.readValue());
     assertThat(d.get("decision").asString()).isEqualTo("HOLD");
-    assertThat(d.get("rules_fired").get(0).asString()).isEqualTo("R000");
-    assertThat(d.get("reasons").get(0).asString()).isEqualTo("AMOUNT_HIGH");
+    assertThat(d.get("rules_fired").size()).isEqualTo(1);
+    assertThat(d.get("rules_fired").get(0).asString()).isEqualTo("R005");
+    assertThat(d.get("reasons").get(0).asString()).isEqualTo("FAIL_SAFE_REVIEW");
   }
 
   @Test

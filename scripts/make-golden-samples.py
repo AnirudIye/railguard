@@ -54,7 +54,7 @@ VALID = {
         creditor_agent="901",
         creditor_name="SIM PERSON 2",
     ),
-    "valid-03.xml": event(  # $12,500.00: R000 holds it
+    "valid-03.xml": event(  # $12,500.00: R005 holds it when no model is loaded
         3,
         uetr="0f1e2d3c-4b5a-4968-8776-655443322110",
         created_at="2027-01-04T19:45:10.001Z",
