@@ -13,6 +13,7 @@ dependencies {
   implementation(libs.spring.boot.starter.actuator)
   implementation(libs.jackson.dataformat.yaml)
   implementation(libs.kafka.streams)
+  implementation(libs.onnxruntime)
   runtimeOnly(libs.micrometer.registry.prometheus)
 
   testImplementation(platform(libs.spring.boot.bom))
@@ -54,7 +55,24 @@ tasks.processResources { from("../../contracts") { into("contracts") } }
 
 tasks.bootJar { archiveFileName = "scorer.jar" }
 
+// The tests' tiny model, built by Python each time its inputs change: ONNX files stay out of git.
+val testModel by
+  tasks.registering(Exec::class) {
+    description = "Builds the deterministic test model (scripts/make-test-model.py)."
+    val repo = rootProject.projectDir.parentFile
+    val out = layout.buildDirectory.dir("test-model").get().asFile
+    val fixture = file("src/test/resources/fixtures/parity-small")
+    workingDir = repo
+    commandLine(
+      "uv", "run", "python", "scripts/make-test-model.py", "--out", out.path, "--fixture", fixture.path,
+    )
+    inputs.file(repo.resolve("scripts/make-test-model.py"))
+    inputs.dir(fixture)
+    outputs.dir(out)
+  }
+
 tasks.test {
+  dependsOn(testModel)
   useJUnitPlatform { excludeTags("parity-50k") }
   // Colima (the dev laptop) needs these for Testcontainers; Docker Desktop and CI don't.
   val colimaSocket = file("${System.getProperty("user.home")}/.colima/default/docker.sock")

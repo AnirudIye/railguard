@@ -1,0 +1,141 @@
+package com.railguard.scorer.model;
+
+import ai.onnxruntime.OnnxTensor;
+import ai.onnxruntime.OrtEnvironment;
+import ai.onnxruntime.OrtException;
+import ai.onnxruntime.OrtSession;
+import com.railguard.scorer.features.FeatureSpec;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * One servable model (spec 9.4): its onnxruntime session, calibration table, thresholds and reason
+ * reference. load checks the folder before anything is served: the ONNX file's hash, the feature
+ * names, the required metadata, and every golden vector (GoldenSmokeTest).
+ */
+public final class LoadedModel implements AutoCloseable {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  private final OrtEnvironment env;
+  private final OrtSession session;
+  private final ModelMeta meta;
+  private final Calibration calibration;
+  private volatile boolean closed;
+
+  private LoadedModel(OrtEnvironment env, OrtSession session, ModelMeta meta) {
+    this.env = env;
+    this.session = session;
+    this.meta = meta;
+    this.calibration =
+        new Calibration(meta.calibration().thresholds(), meta.calibration().values());
+  }
+
+  public static LoadedModel load(Path dir, FeatureSpec spec) throws ModelLoadException {
+    Path onnx = dir.resolve("model.onnx");
+    Path metaFile = dir.resolve("model_meta.json");
+    if (!Files.isRegularFile(onnx) || !Files.isRegularFile(metaFile)) {
+      throw new ModelLoadException(dir + " needs model.onnx and model_meta.json");
+    }
+    try {
+      byte[] bytes = Files.readAllBytes(onnx);
+      ModelMeta meta = JSON.readValue(Files.readString(metaFile), ModelMeta.class);
+      check(meta, bytes, spec);
+      OrtEnvironment env = OrtEnvironment.getEnvironment();
+      try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
+        // One thread: onnxruntime sums trees in a different order across threads (M4 Task 2).
+        options.setIntraOpNumThreads(1);
+        options.setInterOpNumThreads(1);
+        LoadedModel model = new LoadedModel(env, env.createSession(bytes, options), meta);
+        List<String> failures = GoldenSmokeTest.run(model);
+        if (!failures.isEmpty()) {
+          model.close();
+          throw new ModelLoadException(
+              "golden vectors disagree: "
+                  + String.join("; ", failures.subList(0, Math.min(3, failures.size()))));
+        }
+        return model;
+      }
+    } catch (IOException | JacksonException | OrtException e) {
+      throw new ModelLoadException("can't load " + dir + ": " + e.getMessage(), e);
+    }
+  }
+
+  private static void check(ModelMeta meta, byte[] onnx, FeatureSpec spec)
+      throws ModelLoadException {
+    if (meta.modelName() == null
+        || meta.version() == null
+        || meta.calibration() == null
+        || meta.tHold() == null
+        || meta.reasonReference() == null
+        || meta.onnxSha256() == null
+        || meta.goldenVectors() == null
+        || meta.goldenVectors().isEmpty()) {
+      throw new ModelLoadException(
+          "model_meta.json lacks one of model_name, version, calibration, t_hold, reason_reference,"
+              + " onnx_sha256 or golden_vectors");
+    }
+    if (!spec.names().equals(meta.featureNames())) {
+      throw new ModelLoadException(
+          "feature_names don't match features." + spec.version() + ".yaml");
+    }
+    if (!sha256(onnx).equals(meta.onnxSha256())) {
+      throw new ModelLoadException("model.onnx doesn't match its onnx_sha256");
+    }
+  }
+
+  private static String sha256(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** The model's fraud probability for one float32 feature vector. */
+  public double raw(float[] features) {
+    try (OnnxTensor tensor = OnnxTensor.createTensor(env, new float[][] {features});
+        OrtSession.Result result = session.run(Map.of("features", tensor))) {
+      float[][] probabilities = (float[][]) result.get("probabilities").orElseThrow().getValue();
+      return probabilities[0][1];
+    } catch (OrtException e) {
+      throw new IllegalStateException("scoring failed", e);
+    }
+  }
+
+  public double calibrated(double raw) {
+    return calibration.apply(raw);
+  }
+
+  public Calibration calibration() {
+    return calibration;
+  }
+
+  public ModelMeta meta() {
+    return meta;
+  }
+
+  public boolean isClosed() {
+    return closed;
+  }
+
+  @Override
+  public void close() {
+    if (!closed) {
+      closed = true;
+      try {
+        session.close();
+      } catch (OrtException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+  }
+}

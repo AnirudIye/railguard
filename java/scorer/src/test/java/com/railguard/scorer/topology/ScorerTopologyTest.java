@@ -60,7 +60,8 @@ class ScorerTopologyTest {
             "scorer.hop1.v1",
             "scorer.hop2.v1"),
         Duration.ofDays(7),
-        new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"));
+        new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"),
+        new ScorerProperties.Model("", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)));
   }
 
   static RuleSet rules() throws IOException {

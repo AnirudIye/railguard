@@ -22,6 +22,12 @@ scorer:
     hop1: scorer.hop1.v1 # between the scorer's own hops (M4 plan D1)
     hop2: scorer.hop2.v1
   dedupe-retention: 7d
+  model: # STUB until M6: model folders on disk; blank dir means rules only (spec 9.4)
+    dir: ${SCORER_MODEL_DIR:}
+    shadow-dir: ${SCORER_SHADOW_MODEL_DIR:}
+    drain: 30s
+    require-model: false
+    retry: 30s
   streams:
     enabled: true
     application-id: railguard-scorer
