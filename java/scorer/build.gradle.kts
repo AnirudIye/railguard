@@ -55,7 +55,7 @@ tasks.processResources { from("../../contracts") { into("contracts") } }
 tasks.bootJar { archiveFileName = "scorer.jar" }
 
 tasks.test {
-  useJUnitPlatform()
+  useJUnitPlatform { excludeTags("parity-50k") }
   // Colima (the dev laptop) needs these for Testcontainers; Docker Desktop and CI don't.
   val colimaSocket = file("${System.getProperty("user.home")}/.colima/default/docker.sock")
   if (colimaSocket.exists() && System.getenv("DOCKER_HOST") == null) {
@@ -65,3 +65,19 @@ tasks.test {
   jvmArgs("-Xshare:off") // Mockito's agent appends to the boot classpath; avoids the CDS warning
   finalizedBy(tasks.jacocoTestReport)
 }
+
+// make parity: the 50,000-payment slice against the reference (M4 plan D3).
+val parityTest by
+  tasks.registering(Test::class) {
+    description = "Online features against the reference on the exported 50,000-payment slice."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("parity-50k") }
+    systemProperty(
+      "parity.fixture",
+      providers.gradleProperty("parity.fixture").getOrElse("build/fixtures/slice-50k"),
+    )
+    maxHeapSize = "2g"
+    testLogging { showStandardStreams = true }
+  }

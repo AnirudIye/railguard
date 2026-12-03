@@ -3,6 +3,7 @@ package com.railguard.scorer.topology;
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.dedupe.UetrDedupeProcessor;
 import com.railguard.scorer.features.CreditorFeatureProcessor;
+import com.railguard.scorer.features.DebtorFeatureProcessor;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.ingest.IngestService;
@@ -74,7 +75,9 @@ public final class ScorerTopology {
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop2());
-    topology.addProcessor("decide", () -> new DecisionProcessor(rules, wallClock), "from-hop2");
+    DebtorFeatureProcessor.addTo(topology, spec, meters, "from-hop2");
+    topology.addProcessor(
+        "decide", () -> new DecisionProcessor(rules, wallClock), DebtorFeatureProcessor.NAME);
     topology.addSink(
         DLQ, props.topics().dlq(), new StringSerializer(), new ByteArraySerializer(), "ingest");
     topology.addSink(

@@ -5,6 +5,8 @@ import static org.awaitility.Awaitility.await;
 
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.config.ScorerStreams;
+import com.railguard.scorer.features.FeatureSpec;
+import com.railguard.scorer.features.ParityFixture;
 import com.railguard.scorer.ingest.IngestService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
@@ -14,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -32,6 +35,8 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
@@ -58,6 +63,10 @@ class ScorerKafkaIntegrationTest {
   private record Topics(String inbound, String decisions, String dlq, String hop1, String hop2) {}
 
   private static Topics createTopics() throws Exception {
+    return createTopics(3);
+  }
+
+  private static Topics createTopics(int partitions) throws Exception {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     Topics topics =
         new Topics(
@@ -70,11 +79,11 @@ class ScorerKafkaIntegrationTest {
       admin
           .createTopics(
               List.of(
-                  new NewTopic(topics.inbound(), 3, (short) 1),
-                  new NewTopic(topics.decisions(), 3, (short) 1),
+                  new NewTopic(topics.inbound(), partitions, (short) 1),
+                  new NewTopic(topics.decisions(), partitions, (short) 1),
                   new NewTopic(topics.dlq(), 1, (short) 1),
-                  new NewTopic(topics.hop1(), 3, (short) 1),
-                  new NewTopic(topics.hop2(), 3, (short) 1)))
+                  new NewTopic(topics.hop1(), partitions, (short) 1),
+                  new NewTopic(topics.hop2(), partitions, (short) 1)))
           .all()
           .get();
     }
@@ -215,6 +224,67 @@ class ScorerKafkaIntegrationTest {
       } finally {
         after.stop();
       }
+    }
+  }
+
+  /**
+   * Review Focus 3: features stay exact after a restart partway through (days 1 to 20, then the
+   * rest), from local state and from changelogs alone. One partition, so parity must be exact.
+   */
+  @ParameterizedTest(name = "keep local state: {0}")
+  @ValueSource(booleans = {true, false})
+  void featuresStayExactAcrossARestart(boolean keepLocalState) throws Exception {
+    Topics topics = createTopics(1);
+    String appId = "it-features-" + UUID.randomUUID();
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    long day = 86_400_000L;
+    long cut = cases.get(0).eventMs() / day * day + 20 * day;
+    int split = (int) cases.stream().filter(c -> c.eventMs() < cut).count();
+    Path state = tmp.resolve("state");
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions())) {
+      ScorerStreams before = streams(topics, appId, state);
+      before.start();
+      send(producer, topics.inbound(), cases.subList(0, split));
+      await().atMost(Duration.ofMinutes(3)).until(() -> decisions.poll() >= split);
+      before.stop();
+      if (!keepLocalState) {
+        try (var files = Files.walk(state)) {
+          files.sorted(java.util.Comparator.reverseOrder()).forEach(f -> f.toFile().delete());
+        }
+      }
+      ScorerStreams after = streams(topics, appId, state);
+      after.start();
+      try {
+        send(producer, topics.inbound(), cases.subList(split, cases.size()));
+        await().atMost(Duration.ofMinutes(3)).until(() -> decisions.poll() >= cases.size());
+      } finally {
+        after.stop();
+      }
+      Map<String, double[]> byUetr = new HashMap<>();
+      for (ConsumerRecord<String, byte[]> r : decisions.records) {
+        byUetr.put(r.key(), OnlineReferenceParityTest.features(MAPPER.readTree(r.value())));
+      }
+      List<ParityFixture.Case> rest = cases.subList(split, cases.size());
+      List<double[]> actual = rest.stream().map(c -> byUetr.get(c.uetr())).toList();
+      ParityFixture.Report report =
+          ParityFixture.compare(FeatureSpec.load(), rest, actual, OnlineReferenceParityTest.ALL);
+      assertThat(split).isGreaterThan(1_000);
+      assertThat(rest).hasSizeGreaterThan(500);
+      assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
+    }
+  }
+
+  private static void send(
+      KafkaProducer<String, byte[]> producer, String topic, List<ParityFixture.Case> cases)
+      throws Exception {
+    List<java.util.concurrent.Future<?>> sent = new ArrayList<>();
+    for (ParityFixture.Case c : cases) {
+      sent.add(
+          producer.send(new ProducerRecord<>(topic, null, c.eventMs(), c.key(), c.xmlBytes())));
+    }
+    for (java.util.concurrent.Future<?> f : sent) {
+      f.get();
     }
   }
 }

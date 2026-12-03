@@ -5,7 +5,7 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -72,3 +72,10 @@ fixture:
 	uv run rg-sim generate --config sim/configs/dev.yaml --out data/runs/fixture-dev
 	uv run rg-features export-fixture --run data/runs/fixture-dev --accounts 40 --seed 7 --edges \
 		--gzip --out java/scorer/src/test/resources/fixtures/parity-small
+
+# The 50,000-payment dev-world slice from sim-day 15 against the reference (spec 8.3, M4 plan D3).
+parity:
+	uv run rg-sim generate --config sim/configs/dev.yaml --out data/runs/fixture-dev
+	uv run rg-features export-fixture --run data/runs/fixture-dev --from-day 15 --count 50000 \
+		--out java/scorer/build/fixtures/slice-50k
+	cd java && $(GRADLE) --console=plain :scorer:parityTest

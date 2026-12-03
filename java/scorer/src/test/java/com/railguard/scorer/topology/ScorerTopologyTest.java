@@ -131,12 +131,17 @@ class ScorerTopologyTest {
   }
 
   @Test
-  void validPaymentProducesOneAllowDecisionWithHeadersCopied() throws IOException {
+  void firstPaymentOfANewAccountIsHeldAsYoungWithFeaturesAndHeaders() throws IOException {
+    // A cold scorer sees a brand-new account: R003 holds its $1,250 (gap G1's warm-up).
     send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
     TestRecord<String, byte[]> out = decisions.readRecord();
     JsonNode d = MAPPER.readTree(out.value());
     assertThat(out.key()).isEqualTo("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f");
-    assertThat(d.get("decision").asString()).isEqualTo("ALLOW");
+    assertThat(d.get("decision").asString()).isEqualTo("HOLD");
+    assertThat(d.get("rules_fired").get(0).asString()).isEqualTo("R003");
+    assertThat(d.get("reasons").get(0).asString()).isEqualTo("YOUNG_ACCOUNT");
+    assertThat(d.get("features").size()).isEqualTo(25);
+    assertThat(d.get("feature_spec_version").asString()).isEqualTo("v1");
     assertThat(d.get("mode").asString()).isEqualTo("RULES_ONLY");
     assertThat(d.get("amount_cents").asLong()).isEqualTo(125_000L);
     assertThat(d.get("decided_at_wall").asLong()).isEqualTo(WALL_CLOCK);
@@ -148,17 +153,31 @@ class ScorerTopologyTest {
   }
 
   @Test
-  void largePaymentIsHeldByTheFailSafeRuleWithNoModel() throws IOException {
+  void largePaymentFromANewAccountFiresEveryRuleThatApplies() throws IOException {
     send("CA-903-000000000303", "valid-03.xml", eventMs("2027-01-04T19:45:10.001Z"));
     JsonNode d = MAPPER.readTree(decisions.readValue());
     assertThat(d.get("decision").asString()).isEqualTo("HOLD");
-    assertThat(d.get("rules_fired").size()).isEqualTo(1);
-    assertThat(d.get("rules_fired").get(0).asString()).isEqualTo("R005");
-    assertThat(d.get("reasons").get(0).asString()).isEqualTo("FAIL_SAFE_REVIEW");
+    assertThat(d.get("rules_fired").valueStream().map(JsonNode::asString))
+        .containsExactly("R001", "R003", "R005"); // new payee and $12,500; new account; fail-safe
+    assertThat(d.get("reasons").valueStream().map(JsonNode::asString))
+        .containsExactly("NEW_PAYEE_HIGH_AMOUNT", "YOUNG_ACCOUNT", "FAIL_SAFE_REVIEW");
   }
 
   @Test
   void rulesOnlyModeHoldsFromThreeThousandDollars() throws IOException {
+    // Warm the account first (a $10 payment 3 days earlier), so only R005 is left to fire.
+    String warm =
+        new String(sample("valid-01.xml"), StandardCharsets.UTF_8)
+            .replace("2027-01-04T08:15:02.120Z", "2027-01-01T08:15:02.120Z")
+            .replace(">1250.00<", ">10.00<")
+            .replace(
+                "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e71");
+    send(
+        "CA-905-000000012345",
+        warm.getBytes(StandardCharsets.UTF_8),
+        eventMs("2027-01-01T08:15:02.120Z"));
+    assertThat(MAPPER.readTree(decisions.readValue()).get("decision").asString())
+        .isEqualTo("ALLOW");
     long t = eventMs("2027-01-04T08:15:02.120Z");
     send("CA-905-000000012345", "valid-01.xml", t); // $1,250.00
     JsonNode allowed = MAPPER.readTree(decisions.readValue());

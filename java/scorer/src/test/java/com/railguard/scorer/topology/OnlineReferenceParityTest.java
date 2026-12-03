@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.features.ParityFixture;
+import com.railguard.scorer.features.StateSizes;
 import com.railguard.scorer.ingest.IngestService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
@@ -21,8 +22,10 @@ import org.apache.kafka.streams.TestInputTopic;
 import org.apache.kafka.streams.TestOutputTopic;
 import org.apache.kafka.streams.TopologyTestDriver;
 import org.apache.kafka.streams.test.TestRecord;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -88,6 +91,73 @@ class OnlineReferenceParityTest {
     }
     ParityFixture.Report report =
         ParityFixture.compare(SPEC, cases, actual, new int[] {18, 19, 20, 21, 22});
+    assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
+  }
+
+  /** Pipes cases through the whole topology and returns each decision's 25 features, in order. */
+  static List<double[]> throughTopology(List<ParityFixture.Case> cases, Path stateDir)
+      throws IOException {
+    Properties config = new Properties();
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "railguard-scorer-parity");
+    config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
+    config.put(StreamsConfig.STATE_DIR_CONFIG, stateDir.toString());
+    try (TopologyTestDriver driver =
+        new TopologyTestDriver(
+            ScorerTopology.build(
+                ScorerTopologyTest.properties(),
+                IngestService.fromClasspath(),
+                ScorerTopologyTest.rules(),
+                () -> 0L,
+                new SimpleMeterRegistry()),
+            config)) {
+      TestInputTopic<String, byte[]> inbound =
+          driver.createInputTopic(
+              "payments.inbound.v1", new StringSerializer(), new ByteArraySerializer());
+      TestOutputTopic<String, byte[]> decisions =
+          driver.createOutputTopic(
+              "payments.decisions.v1", new StringDeserializer(), new ByteArrayDeserializer());
+      List<double[]> out = new ArrayList<>();
+      for (ParityFixture.Case c : cases) {
+        inbound.pipeInput(new TestRecord<>(c.key(), c.xmlBytes(), null, c.eventMs()));
+        for (byte[] value : decisions.readValuesToList()) {
+          out.add(features(JSON.readTree(value)));
+        }
+      }
+      System.out.println("state sizes: " + StateSizes.measure(driver));
+      return out;
+    }
+  }
+
+  static double[] features(JsonNode decision) {
+    double[] row = new double[FeatureSpec.SIZE];
+    for (int f = 0; f < FeatureSpec.SIZE; f++) {
+      row[f] = decision.get("features").get(f).asDouble();
+    }
+    return row;
+  }
+
+  static final int[] ALL = java.util.stream.IntStream.range(0, FeatureSpec.SIZE).toArray();
+
+  @Test
+  void smallFixtureAll25FeaturesMatchTheReference() throws IOException {
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    List<double[]> actual = throughTopology(cases, stateDir);
+    assertThat(actual).hasSize(cases.size());
+    ParityFixture.Report report = ParityFixture.compare(SPEC, cases, actual, ALL);
+    assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
+  }
+
+  /** The 50,000-payment dev-world slice (make parity); not in the default test run. */
+  @Test
+  @Tag("parity-50k")
+  void slice50kMatchesTheReference() throws IOException {
+    Path dir = Path.of(System.getProperty("parity.fixture", "build/fixtures/slice-50k"));
+    List<ParityFixture.Case> cases = ParityFixture.load(dir);
+    long started = System.nanoTime();
+    List<double[]> actual = throughTopology(cases, stateDir);
+    System.out.printf(
+        "parity-50k: %d payments in %.1f s%n", cases.size(), (System.nanoTime() - started) / 1e9);
+    ParityFixture.Report report = ParityFixture.compare(SPEC, cases, actual, ALL);
     assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
   }
 }

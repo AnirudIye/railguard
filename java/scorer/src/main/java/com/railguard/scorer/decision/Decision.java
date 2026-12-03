@@ -41,8 +41,18 @@ public record Decision(
     RULES_ONLY
   }
 
-  /** A decision made by rules alone, with no model loaded. */
+  /** A decision made by rules alone, with no model loaded and no features. */
   public static Decision rulesOnly(PaymentEvent event, List<Rule> fired, long decidedAtWall) {
+    return rulesOnly(event, fired, decidedAtWall, List.of(), null);
+  }
+
+  /** A decision made by rules alone (no model loaded), carrying the features the rules saw. */
+  public static Decision rulesOnly(
+      PaymentEvent event,
+      List<Rule> fired,
+      long decidedAtWall,
+      List<Double> features,
+      String featureSpecVersion) {
     Outcome outcome =
         fired.stream().map(Rule::outcome).max(Comparator.naturalOrder()).orElse(Outcome.ALLOW);
     return new Decision(
@@ -54,8 +64,8 @@ public record Decision(
         null,
         fired.stream().map(Rule::id).toList(),
         fired.stream().map(Rule::code).distinct().toList(),
-        List.of(),
-        null,
+        features,
+        featureSpecVersion,
         event.debtorAccount(),
         event.creditorAccount(),
         event.amountCents(),
