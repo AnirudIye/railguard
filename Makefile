@@ -5,7 +5,7 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -27,6 +27,7 @@ java-test:
 test: py-test java-test
 
 up:
+	mkdir -p artifacts # the scorer mounts it read-only for model folders
 	cd java && $(GRADLE) :scorer:bootJar
 	$(COMPOSE) up -d --build --wait
 
@@ -65,6 +66,9 @@ train:
 
 demo-m3:
 	scripts/demo-m3.sh
+
+demo-m4:
+	scripts/demo-m4.sh
 
 # The committed parity fixture the Java tests hold the topology to (M4 plan D3).
 # Regenerates its dev world each time, so a stale data/runs/dev can't leak in.
