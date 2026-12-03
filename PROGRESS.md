@@ -28,7 +28,7 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Stubs in place
 
-- The scorer runs placeholder rule R000 (hold at $10,000 or more), retired in M4. R001 to R004 need the streaming features that arrive in M4, so today only R000 and the R005 fail-safe can fire.
+- The scorer loads its model, and optionally a shadow model, from local folders (`FileModelSource`, `scorer.model.dir` and `scorer.model.shadow-dir`, mounted from `artifacts/`). Replaced by the registry client and its hash gate in M6.
 - registry-api is a health-only FastAPI stub. Replaced in M6.
 
 ## Open
@@ -36,11 +36,13 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
 2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
-4. The structuring drift is weak. In the full world (seed 20270104, commit 054014e) it adds 114 payments over sim-days 100 to 120, about 5 a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band. Before the M2 review fixes it looked like 1,343, but most of that money didn't exist (see the 2 Dec entry). Score and feature distribution checks (PSI, CSI) are unlikely to breach, and its 54 labels make "recall on the structuring pattern" noisy. M8 must decide whether to make the drift stronger, for example by sending more proceeds to the structuring rings (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
-5. R004 at exactly 80% of the hour's inflow: Python's and Java's `expm1` can differ by one ulp, so the two sides can disagree on that exact boundary. M4 must pin it (compare in cents, or add a shared case at the boundary) before the scorer computes features.
-6. DATA-001 needs null and sentinel rate ranges in `features.v1.yaml` before the M4 freeze. The M3 dataset (`data/datasets/full-85.parquet`, or `rg-train build-dataset`) gives the observed rates to set them from.
-7. Two ONNX exports of the same model have different `onnx_sha256` values (artifacts v1 and v2 of the M3 run). The M3 review found the cause: skl2onnx gives each graph a random UUID as `graph.name`. Passing `name="fraud_gbm"` to `convert_sklearn` makes the bytes identical. Fix it before M5, whose registry and M6's hash gate treat the hash as the model's identity.
-8. Reason codes for flags and capped features can never fire under spec §9.5's rule (unusual means strictly above p99 or below p01 of legitimate payments). In the M3 model's reason reference, `dbt_new_payee` and `is_night` have p99 1.0, their maximum, `pair_count_90d` has p01 0, its minimum, and `dbt_in_out_ratio_24h` has p99 10.0, its cap. So NEW_PAYEE and NIGHT_TIME are unreachable. The p99 and p01 values are also set by busy merchants (`cdt_distinct_senders_24h` p99 is 17,597; `dbt_secs_since_last_in` p01 is 27 s), so PAYEE_FAN_IN and FAST_FORWARDING will rarely fire on mule hops. The M4 plan must settle a rule for flags and capped features with Anirud before the freeze, because it changes a spec-defined behaviour.
+4. The structuring drift is weak. In the full world (seed 20270104, commit b552308) it adds 114 payments over sim-days 100 to 120, about 5 a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band. Before the M2 review fixes it looked like 1,343, but most of that money didn't exist (see the 2 Dec entry). Score and feature distribution checks (PSI, CSI) are unlikely to breach, and its 54 labels make "recall on the structuring pattern" noisy. M8 must decide whether to make the drift stronger, for example by sending more proceeds to the structuring rings (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
+5. Closed in M4: rules compare shares with a 1e-9 tolerance in Python and Java, and a shared case pins R004 at exactly 80% ($1,000.20 in, $800.16 out).
+6. Closed in M4: `features.v1.yaml` sets `null_rate_max` 0.0 for all 25 features and sentinel rate ranges for the four features that have sentinels, from the rates measured on both worlds.
+7. Closed in M4: the export names the graph `fraud_gbm`, so exports of the same model have the same `onnx_sha256`.
+8. Closed in M4: Anirud chose option B. A feature is unusual at or beyond its p99 or p01 and on the far side of its median, and a sentinel never is. Spec §9.5 now says so, and `reason_reference` stores p50.
+9. End-to-end latency misses spec §9.7 (p99 at most 100 ms at 1,000 payments a second): M4 measured p99 between 795 and 1,371 ms with the defaults across runs, and 594 ms with no reorder buffer at all (ADR-010). M7's load test must measure it properly and decide what to change: fewer exactly-once sub-topologies, at-least-once hops, or a revised target.
+10. At max-speed replay the scorer decided 3,445 payments a second end to end with the reorder buffer and 10 ms commits. Replaying the full world's 23 million payments to warm a scorer (gap G1) would take about 1.9 hours at that rate. M7 measures the sustained rate, and M8 decides how the full-world demo warms up.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -53,7 +55,7 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
   - The onnxruntime 1.32.0 jar ships osx-aarch64 and linux-aarch64 native libraries.
   - MinIO has published no community images since October 2025, so the object store is SeaweedFS.
   - Kafka 4.4.0 defaults `log.message.timestamp.after.max.ms` to 3600000. It's overridden, and the demo checks it.
-- MVP demo: `CI=1 make bootstrap up demo-m0 GRADLE=<eclipse-temurin:21-jdk wrapper>` ran from a clean clone of commit 5250f64 (under `$HOME`), after `make reset`. `CI=1` only skips opening the browser. Exit 0. Output:
+- MVP demo: `CI=1 make bootstrap up demo-m0 GRADLE=<eclipse-temurin:21-jdk wrapper>` ran from a clean clone of commit 3a6bb7e (under `$HOME`), after `make reset`. `CI=1` only skips opening the browser. Exit 0. Output:
 
 ```text
 uv sync --all-packages --locked
@@ -86,13 +88,13 @@ M0 demo passed.
 - Stubs in place: the scorer stub (removed in M1) and the registry-api stub (removed in M6).
 - Open: see "Open" above (host-JDK re-run, ADR-002 retention note, Colima mounts).
 - Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download (file name, URL, size).
-- Commit: 5250f64 (the demo ran on this commit)
+- Commit: 3a6bb7e (the demo ran on this commit)
 
 ## 2026-11-30 · M0 verification (PR #1)
 
 - Done: Anirud installed Temurin 21.0.13.1, which resolves the host-JDK item that was under Open. M0 was then tested end to end before moving on to M1.
-- Host JDK, fresh clone: `gh repo clone` of `m0-bootstrap` at b36698d, then `CI=1 make bootstrap check test up demo-m0` with the default `./gradlew`. Exit 0. Gradle 9.9.3 on Temurin 21.0.13.1; ruff and mypy clean; pytest "2 passed"; JUnit tests="1" failures="0"; "M0 demo passed."
-- CI on PR #1 (b36698d), all passed:
+- Host JDK, fresh clone: `gh repo clone` of `m0-bootstrap` at 40f4905, then `CI=1 make bootstrap check test up demo-m0` with the default `./gradlew`. Exit 0. Gradle 9.9.3 on Temurin 21.0.13.1; ruff and mypy clean; pytest "2 passed"; JUnit tests="1" failures="0"; "M0 demo passed."
+- CI on PR #1 (40f4905), all passed:
   - python: ruff, mypy, "2 passed", 100% line coverage
   - java: `check jacocoTestReport`, BUILD SUCCESSFUL
   - secrets: "11 commits scanned", "no leaks found"
@@ -116,7 +118,7 @@ M0 demo passed.
   - the demo still passes after all of the above
 - Stubs in place: unchanged (the scorer and registry-api stubs).
 - Next: M1 walking skeleton. First, ask Anirud to approve the pacs.008 XSD download.
-- Commit: b36698d (the tests ran on this commit)
+- Commit: 40f4905 (the tests ran on this commit)
 
 ## 2026-11-30 · M1 Walking skeleton
 
@@ -134,7 +136,7 @@ M0 demo passed.
   - Exactly-once commit interval at a steady 200/s, one dev sim-day, single sub-topology, 3 stream threads, one run each, on Apple M5 Pro with the Colima VM at 8 CPUs and 10 GiB: commit.interval.ms=100 gave p50 14, p95 16, p99 17, max 70 ms; commit.interval.ms=10 gave p50 8, p95 11, p99 12, max 268 ms. An early signal for gap G4, not a claim (ADR-008).
   - Dev world: 9,000 accounts and about 25,300 payments over 2 sim-days, generated in about 0.6 s.
   - Secret scan: 24 commits scanned, no leaks found.
-- MVP demo: `make bootstrap up demo-m1` ran from a clean clone of commit ebe1ab2 under `$HOME`, after `make reset`, on the host JDK (Temurin 21.0.13.1). Exit 0. Output:
+- MVP demo: `make bootstrap up demo-m1` ran from a clean clone of commit bbf3303 under `$HOME`, after `make reset`, on the host JDK (Temurin 21.0.13.1). Exit 0. Output:
 
 ```text
 uv sync --all-packages --locked
@@ -164,7 +166,7 @@ M1 demo passed.
 - Stubs in place: R000 (removed in M4), the minimal simulator (M2), the registry-api stub (M6), RULES_ONLY without R005 (M6).
 - Open: see "Open" above (Colima mounts, dedupe eviction cost, XSD redistribution). The `e2e.yml` workflow hasn't run on GitHub yet.
 - Next: M2 realistic world (behaviours, fraud injectors, labels, drift config, reference features). Its detailed plan comes first.
-- Commit: ebe1ab2 (the demo ran on this commit)
+- Commit: bbf3303 (the demo ran on this commit)
 
 ## 2026-12-01 · M2 Realistic synthetic world
 
@@ -179,19 +181,19 @@ M1 demo passed.
 - Decisions: R005 goes live in M2 rather than M6 (Anirud, 1 Dec). Two rulings made while building change what the demos show:
   - `demo-m2` replays sim-days 14 and 15. Fraud reports lag, so the dev world has no labels before day 3.
   - `demo-m1` replays only the first 2 days of the 30-day dev world.
-- Tests (`make check test` on 5cf4435): ruff and mypy clean. Python: 193 passed, including 200 hypothesis streams of reference features against the oracle and the determinism tests. Java: 104 passed, 0 failures, including the 20 shared rule cases and `rulesOnlyModeHoldsFromThreeThousandDollars`.
+- Tests (`make check test` on 2e5e659): ruff and mypy clean. Python: 193 passed, including 200 hypothesis streams of reference features against the oracle and the determinism tests. Java: 104 passed, 0 failures, including the 20 shared rule cases and `rulesOnlyModeHoldsFromThreeThousandDollars`.
 - Results (Apple M5 Pro, 24 GB; Colima VM 8 CPUs, 10 GiB):
-  - Full world (`full.yaml`, seed 20270104, commit 5cf4435): 104,800 accounts, 23,090,843 payments, 8,905 labels. Generation 32.6 s (33.6 s wall), 5.5 GB peak RSS, 1.1 GB on disk. Its file hashes equal those of the full world generated at d6bedb9.
+  - Full world (`full.yaml`, seed 20270104, commit 2e5e659): 104,800 accounts, 23,090,843 payments, 8,905 labels. Generation 32.6 s (33.6 s wall), 5.5 GB peak RSS, 1.1 GB on disk. Its file hashes equal those of the full world generated at ae5a582.
   - Fraud in the full world (ground truth): ATO 707 payments from 213 incidents, APP_SCAM 304 from 145, MULE 14,513, STRUCTURING 1,343; 62 rings, 2 of them structuring.
   - `rg-sim report --run data/runs/full --strict`: exit 0, 11 of 11 checks within 20%. ATO incidents 213 against 202.2 configured; APP_SCAM 145 against 146.0; mule rings 60 against 60; reported share ATO 0.897, APP_SCAM 0.697, MULE 0.510, STRUCTURING 0.490 (configured 0.9, 0.7, 0.5, 0.5); median label delay days ATO 3.06, APP_SCAM 9.72, MULE 19.95, STRUCTURING 11.95 (configured 3, 10, 20, 12).
-  - Reference features: 571,766 dev payments in 17.0 s, about 33,700 a second (commit 092b600).
+  - Reference features: 571,766 dev payments in 17.0 s, about 33,700 a second (commit e89fb30).
   - Rules-only baseline, dev world (seed 1796169326), as of sim-day 60, so every payment is matured: hold rate 4.20%, precision 0.99%, recall 13.6%, value detection 19.2%, on 571,947 matured payments with 1,751 known frauds. R003 fired 14,316 times, R002 8,632, R004 2,206, R001 2,057. Most R003 holds are a warm-up artifact: every account counts as young at its first payment in the run. Spec §8.4 drops days 1 to 14 from training and evaluation from M3 on.
   - Against ground truth on the same payments (information a real bank wouldn't have): 3,756 fraud payments, 53.4% not reported by day 60, recall 13.1%, value detection 14.8%. Recall by type: APP_SCAM 3.0%, ATO 11.6%, MULE 13.3%.
   - The dev world's 20% checks can miss by chance: six seeds gave 39 to 66 ATO incidents against 49.8 expected. The full world is the acceptance run.
   - `make demo-m1` (seed 1796168913): 38,090 payments over days 1 and 2 gave 38,090 decisions (31,744 ALLOW, 6,346 HOLD, with R005 holds), 0 lost; 100 re-sent gave 0 new decisions; 10 malformed gave 10 DLQ records.
   - `make e2e` (seed 1796169239): 56,760 payments, 567 duplicates and 56 malformed; all 8 checks ok; 47,214 ALLOW and 9,546 HOLD.
   - Secret scan: 38 commits scanned, no leaks found.
-- MVP demo: `make bootstrap up demo-m2` ran from a clean clone of commit 5cf4435 under `$HOME`, after `make reset`. Exit 0 in 65 s. Output (Kafka client retry warnings left out):
+- MVP demo: `make bootstrap up demo-m2` ran from a clean clone of commit 2e5e659 under `$HOME`, after `make reset`. Exit 0 in 65 s. Output (Kafka client retry warnings left out):
 
 ```text
 uv sync --all-packages --locked
@@ -256,7 +258,7 @@ M2 demo passed.
 - Stubs in place: R000 (removed in M4), the registry-api stub (M6).
 - Open: see "Open" above. New in M2: item 4, the structuring drift may be too weak for PSI and CSI to catch (M8 decides).
 - Next: M3 offline features in polars with the parity test against the reference, the training dataset and splits, and model v1 with both baselines. Its detailed plan comes first.
-- Commit: 5cf4435 (the demo ran on this commit)
+- Commit: 2e5e659 (the demo ran on this commit)
 
 ## 2026-12-02 · M2 review fixes
 
@@ -270,16 +272,16 @@ A fresh reviewer tested M2 end to end before M3 and found five problems worth fi
   - I5: CLI tests for `rg-sim generate`, `rg-sim report --strict` (exit 0 and exit 1) and `rg-train baseline`. Coverage is logged below.
   - `generate` now clears day files an interrupted run left in `parts/`. Before, the next run into the same folder merged them in.
 - Decisions: the $50,000 drain cap (Anirud, 2 Dec). Ruling: structuring doesn't forward amounts under 90% of the R001 amount. A first version forwarded them as one small payment, which left 79% of the full world's STRUCTURING payments outside the band.
-- Tests (`make check` and `uv run pytest` on 054014e): ruff and mypy clean, Python 213 passed. Java unchanged (104 passed on 5cf4435).
+- Tests (`make check` and `uv run pytest` on b552308): ruff and mypy clean, Python 213 passed. Java unchanged (104 passed on 2e5e659).
 - Line coverage (`pytest --cov`, spec §13.1 target 85%): rg_sim 88.5% (904 of 1,021 lines), rg_features 100%, rg_train 100%, rg_common 97.8%. The uncovered rg_sim lines are the Kafka paths (`replay`, `collect`, `inject`, `tail`), which `make e2e` and the demos exercise.
-- Results (commit 054014e):
+- Results (commit b552308):
   - Full world: 104,800 accounts, 23,089,767 payments, 8,310 labels. Generation 37.2 s (38.4 s wall), 4.5 GB peak RSS (was 5.5 GB). Not generated twice at this commit; the determinism tests pass on small worlds.
   - Fraud (ground truth): ATO 714 payments from 208 incidents (largest drain $50,000; 4 of 190 drains hit the cap), APP_SCAM 299 from 147, MULE 14,513, STRUCTURING 114, all between $4,500.00 and $4,943.59. None of the 7 structuring senders sent more than it received.
   - `rg-sim report --run data/runs/full --strict`: exit 0, 12 of 12 checks within 20%, including the new drift check (114 STRUCTURING payments). Reported share STRUCTURING 0.474, median delay 10.7 days (configured 0.5, 12).
   - `make demo-m2` (seed 1796228605): exit 0. Baseline as of day 60: hold rate 4.20%, precision 1.06%, recall 13.9%, value detection 20.9% on 573,209 matured payments with 1,833 known frauds. Replay of days 14–15: 33,649 decisions for 33,649 payments, 0 lost, 54 labels. The dev world's ATO and APP_SCAM checks missed 20% by chance (39 against 49.8, 45 against 35.8), as noted in the M2 entry.
 - Deferred minors from the review: `config_sha256` hashes compact JSON, not the `config.json` file; no Java record for `label.v1` yet (M4); PyYAML (YAML 1.1) and Jackson (1.2) read some scalars differently, so rule values stay plain numbers; `make replay` of the full world takes about 216 minutes because it also sends labels; `rg-train baseline` gives a traceback on pre-M2 runs and nulls for `--as-of-day` under 31; `unreported_share` means not reported by day T (M3 adds the never-reported share); businesses make about 6.3 payments a day against 6.0 configured; small report and doc wording nits.
 - Open: items 4 (updated) and 5 (new) above.
-- Commits: 33db1c5, a06b525, c5e3087, 054014e on `m2-review-fixes`.
+- Commits: 8d303de, bc213c2, 3b48c53, b552308 on `m2-review-fixes`.
 
 ## 2026-12-02 · M3 Model v1, offline
 
@@ -298,9 +300,9 @@ A fresh reviewer tested M2 end to end before M3 and found five problems worth fi
   - The DATA-005 check is `ground_truth_columns`, so `dataset.py` stays inside the `gt_` scan. `rules_only` runs the rule engine row by row instead of a vectorised copy of the rules.
   - `rg-train run` defaults to seed 20270104 and records `onnx_parity_max_abs_diff` in `model_meta.json`.
   - After the final review: the champion is calibrated, thresholded and evaluated on its exported ONNX graph's scores, the scores the scorer will compute. Fitted on scikit-learn's float64 scores, the isotonic table's steep steps had moved one test decision and one golden calibrated value by more than 1e-5.
-- Tests (`make check test` on 02c16ee): ruff and mypy clean. Python: 262 passed. Java: 104 passed, rerun after the `features.v1.yaml` change.
+- Tests (`make check test` on 0d52bdf): ruff and mypy clean. Python: 262 passed. Java: 104 passed, rerun after the `features.v1.yaml` change.
 - Line coverage (`pytest --cov`, spec §13.1 target 85%): rg_features 99.0% (190 of 192 lines), rg_train 98.3% (624 of 635), rg_sim 88.5% (unchanged), rg_common 97.8%.
-- Results (Apple M5 Pro, 24 GB; full world seed 20270104 from commit 054014e; as-of day 85, seed 20270104; `artifacts/v3`, commit 02c16ee). All numbers are out-of-time test-split results on synthetic data:
+- Results (Apple M5 Pro, 24 GB; full world seed 20270104 from commit b552308; as-of day 85, seed 20270104; `artifacts/v3`, commit 0d52bdf). All numbers are out-of-time test-split results on synthetic data:
   - Offline features to the end of day 55: 10,500,656 payments in 27.1 s, 7.9 GB peak RSS.
   - Dataset: 7,871,190 rows. Train 5,104,378 (1,954 labelled fraud), validation 1,377,725 (512), test 1,389,087 (421). `dataset_sha256` 4a21b2f57dd84c585eb5be2af5824e006b7d939ea31d947843286a5c896fc127, the same on every build.
   - Search: 30 trials, 223.8 s of fitting, `search_sample` 0.25. Best is trial 29, validation average precision 0.4719: learning rate 0.0245, 94 leaves, `min_samples_leaf` 65, L2 0.0430, `max_iter` 200, class weight 1:10. The refit used all 200 iterations, so early stopping never triggered.
@@ -312,9 +314,9 @@ A fresh reviewer tested M2 end to end before M3 and found five problems worth fi
   - Against ground truth (information a real bank wouldn't have), test split: 948 true fraud payments, 46.5% never reported, 55.6% not reported by day 85. Recall against ground truth: champion 95.78%, logistic regression 78.90%, rules 7.38%. 893 of the 948 are mule-ring hops, which in this world forward money minutes after receiving it. The model has learned this simulator, not fraud in general (ADR-006).
   - PAR-001: maximum difference 6.06e-07.
   - `make demo-m3`: 406.4 s, 8.09 GB peak RSS, under the 12 GB budget.
-  - Determinism: every run gives the same `dataset_sha256` and search trials: v1 and v2 (before the review fix), v3, a clean clone at d061d23 that regenerated the world, and that clone again at 02c16ee. v3 and the clone at 02c16ee also have identical calibration tables and golden vectors.
-  - On 0921b64 (the review fixes change only rg_train): `make demo-m2` (seed 1796232918): 33,727 decisions for 33,727 payments, 0 lost. `make e2e` (seed 1796232965): all 8 checks ok. Its latency summary shows a negative p50 (−14 ms) at max speed, which looks like host and container clocks disagreeing. M7's latency metric must use one clock.
-- MVP demo: `make reset`, then `make bootstrap demo-m3` in a fresh clone of commit d061d23 under `$HOME`, with `DEMO_NO_OPEN=1` so no browser window opened: exit 0 in 433 s including generating the full world, 7.6 GB peak RSS. After the review fixes, the same clone was updated to 02c16ee and `make bootstrap demo-m3` ran again: exit 0 in 399 s, reusing the world, 7.6 GB peak RSS, with the same summary table as below. Output of the first run (package install lines left out):
+  - Determinism: every run gives the same `dataset_sha256` and search trials: v1 and v2 (before the review fix), v3, a clean clone at 8390afd that regenerated the world, and that clone again at 0d52bdf. v3 and the clone at 0d52bdf also have identical calibration tables and golden vectors.
+  - On 50ed0a4 (the review fixes change only rg_train): `make demo-m2` (seed 1796232918): 33,727 decisions for 33,727 payments, 0 lost. `make e2e` (seed 1796232965): all 8 checks ok. Its latency summary shows a negative p50 (−14 ms) at max speed, which looks like host and container clocks disagreeing. M7's latency metric must use one clock.
+- MVP demo: `make reset`, then `make bootstrap demo-m3` in a fresh clone of commit 8390afd under `$HOME`, with `DEMO_NO_OPEN=1` so no browser window opened: exit 0 in 433 s including generating the full world, 7.6 GB peak RSS. After the review fixes, the same clone was updated to 0d52bdf and `make bootstrap demo-m3` ran again: exit 0 in 399 s, reusing the world, 7.6 GB peak RSS, with the same summary table as below. Output of the first run (package install lines left out):
 
 ```text
 All data in this demo is synthetic. Railguard never sees real bank data.
@@ -341,4 +343,63 @@ M3 demo passed.
 - Stubs in place: R000 (removed in M4), the registry-api stub (M6). `rg-train submit` waits for M5.
 - Open: items 6, 7 and 8 above are new in M3.
 - Next: M4 online features in the scorer, ONNX scoring in Java with the calibration table, thresholds, rules and reason codes. Its detailed plan comes first.
-- Commit: 02c16ee (the final run and the clean-clone rerun used this commit)
+- Commit: 0d52bdf (the final run and the clean-clone rerun used this commit)
+
+## 2026-12-02 · M4 Online scoring
+
+- Done:
+  - Online features in two hops (ADR-010). After ingest and dedupe, `HopFanOut` writes each payment to `scorer.hop1.v1` keyed by creditor, then an OUTFLOW record keyed by debtor. Hop 1 (`CreditorFeatureProcessor`) computes features 18 to 22 and writes the payment to `scorer.hop2.v1` keyed by debtor, then an INFLOW record keyed by creditor. Hop 2 (`DebtorFeatureProcessor`) computes the rest, and `DecisionProcessor` decides. `WindowedRole` keeps 1-hour and 24-hour sliding totals per account role, with one small key per event.
+  - A reorder buffer in front of each hop (`ReorderBuffer`, Anirud's option 2). Records wait in a state store keyed by event time and leave in that order once the earliest has waited `scorer.reorder.grace-ms` (default 100 ms). A record that arrives after later ones have left is still processed and counted in `railguard_feature_late_events_total`.
+  - Scoring in Java: onnxruntime 1.32.0 with a single-threaded session; `Calibration`, which interpolates exactly as numpy does; `DecisionPolicy` (block at `t_block`, hold at `t_hold`, the more severe of model and rules wins); rules R001 to R004 on the online features; and `ReasonCodes` (option B, at most 3, rules' codes first, on holds and blocks only). `LoadedModel` refuses a model whose files, metadata, feature names or golden vectors don't check out, and the scorer then stays rules-only (`railguard_rules_only` 1).
+  - `FileModelSource` loads the champion and an optional shadow from `artifacts/` folders. A shadow writes `shadow_score.v1` to `payments.shadow.v1` and never changes a decision.
+  - `scorer.jar parity` (PAR-002) and `scorer.jar bench` (OPS-001).
+  - Python: `rg-features export-fixture`, `rg-train score-fixture`, `make fixture`, `make parity` and a committed 3,394-payment parity fixture. R000 retired. The `shadow_score.v1` contract. Open items 5 to 8 closed.
+  - `make demo-m4`, ADR-010, the M4 latency sweep in ADR-008, spec §9.5's new wording, and `make parity` in the nightly e2e workflow.
+- Decisions and rulings (each in the plan ledger):
+  - The hop topics are explicit, created by `create-topics.sh`, because the Processor API creates no repartition topics.
+  - Pairs are never deleted. Deleting a quiet pair would turn its next `pair_secs_since_last` from the 90-day cap into -1. Each pair's list of times is pruned to 90 days when the pair is touched.
+  - All ONNX scoring, in Python and Java, is single-threaded. With threads, onnxruntime scored a row differently (by one float32 step) depending on the batch size. Model v4 is v3 retrained with this and with p50 in `reason_reference`: same dataset, hyperparameters and thresholds, PAR-001 1.55e-6.
+  - Rules-only decisions carry the 25 features, so R001 to R004 fire without a model. A cold scorer holds an account's first payment of $1,000 or more under R003 (gap G1).
+  - With no buffer, 15% to 47% of payments on 6 partitions had a feature different from the reference, far over the 0.1% target. I stopped and asked, and Anirud chose to reorder before computing features. While measuring, first-seen and last-payment times turned out to depend on arrival order. They are now a minimum and maxima.
+  - Defaults: `commit.interval.ms` 10 and a 100 ms reorder grace. Of the two measured settings under 0.1% at 1,000 payments a second, it has a third of the other's p50 (245 against 726 ms). Its p99 was higher in the last run, but p99 varies widely between runs.
+  - Re-running the earlier demos found a drain bug: each drain started at the store's first key, and RocksDB keeps a tombstone for every released record, so every 10 ms tick walked all of them. An idle scorer used 2.4 cores, and `make demo-m2` and `make e2e` lost payments on volumes kept from earlier runs. Drains now seek from the earliest key still waiting (`drainsSeekPastReleasedRecordsInsteadOfStartingAtTheFirstKey`). Every buffered measurement here was taken after the fix.
+- Tests (`make check test`): ruff and mypy clean. Python: 277 passed. Java: 156 passed.
+- Scorer line coverage (JaCoCo, spec §13.1 target 85%): 94.0% (1,264 of 1,345 lines), branches 82.2% (416 of 506).
+- Results (Apple M5 Pro, 24 GB; synthetic data; model v4, `artifacts/v4`, unless noted):
+  - One partition (TopologyTestDriver): parity-small (3,394 payments) and `make parity` (50,000 payments from dev sim-day 15) give all 25 features exactly as the reference does, the slice in 20.2 s. Restarts on real Kafka (Testcontainers), keeping local state and rebuilding it from changelogs: 0 mismatches.
+  - Six partitions, the 50,000-payment slice at 1,000 a second, with the defaults: 10 payments (0.02%) with a feature off, 2 scores changed, 0 decisions changed, late events 7 (hop 1) and 2 (hop 2). The sweep over commit intervals and graces is in ADR-010.
+  - End-to-end latency at a steady 1,000 a second for one dev sim-day (19,086 payments), on the host clock: p50 245 ms, p95 686 ms, p99 1,317 ms, max 1,503 ms. Every setting measured misses the 100 ms p99 target (Open 9).
+  - Throughput: `make demo-m4` replayed 127,483 payments at full speed and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. At 3,445 a second, warming a scorer on the full world would take about 1.9 hours (Open 10).
+  - State: 1,911 bytes an account after the 50,000-payment slice (9,989 accounts, largest value 425 bytes). Live, after dev sim-days 1 to 7: 50.0 MB on disk for 10,120 accounts, 4.9 KB an account with RocksDB's overhead, mostly the two hops' event stores. In the busiest-creditor test (40,000 payments to one account in two days) every value stays under 64 KB.
+  - PAR-002 on v4: golden vectors max difference 0.0, raw and calibrated; the 50,000-payment slice 0.0 raw and 1.11e-16 calibrated. OPS-001 (100,000 calls after 10,000 warm-up): p50 0.0071 ms, p99 0.0137 ms, max 8.90 ms. `scorer.jar` is 179 MB with onnxruntime's native libraries.
+  - `make demo-m4` (seed 20270202, fresh stack, model v5): 127,483 decisions for 127,483 payments, all from model v5, 0 lost, 60.0 s for the make target. Day 7: ALLOW 90.41%, HOLD 9.59%; days 1 to 7: ALLOW 72.63%, HOLD 27.36%, BLOCK 6. The hold rate is high because the world is a week old, so every account and payee looks young (G1); day 7's top reasons are YOUNG_PAYEE (1,377) and YOUNG_ACCOUNT (1,161). Rules on day 7: R004 13, R002 11, R001 9, R003 1. A few decisions differ between runs (BLOCK 12 in a run before the drain fix), because which features are off on 6 partitions depends on timing.
+  - Earlier demos, after the drain fix and on volumes kept from earlier runs: `make demo-m2` (seed 1796274430): 33,582 decisions for 33,582 payments, 0 lost, 52 s. `make e2e` (seed 1796274481): all 8 checks ok, 27 s. `make demo-m3` (reusing the full world; it doesn't use the scorer, and ran before the fix): passed in 377 s at 7.4 GB peak RSS, writing `artifacts/v5` with the same test metrics as v3 and v4 and PAR-001 1.55e-6.
+- MVP demo: not run for M4. Anirud asked to wrap up, so the clean-clone `make bootstrap demo-m4` and the final reviewer pass were skipped. Output of `make demo-m4` above (package install and build lines left out):
+
+```text
+All data in this demo is synthetic. Railguard never sees real bank data.
+
+== 1. The model: the newest artifacts/v<N>
+serving artifacts/v5
+
+== 2. Start the stack with the model mounted (rules only if it fails its checks)
+
+== 3. Generate the dev world (seed 20270202) and replay sim-days 1 to 7 at max speed
+
+== 4. Count what the scorer decided
+decisions: 127483 for 127483 payments, lost 0, 3445 payments a second end to end
+
+== 5. Day 7: 20 decisions and the decision mix
+(20 decision lines)
+day 7 (2027-01-10): 14388 decisions, {'ALLOW': '13008 (90.41%)', 'HOLD': '1380 (9.59%)'}
+days 1-7: 127483 decisions, {'ALLOW': '92597 (72.63%)', 'BLOCK': '6 (0.00%)', 'HOLD': '34880 (27.36%)'}
+rules fired on day 7: {'R001': 9, 'R004': 13, 'R003': 1, 'R002': 11}
+mode and model version: {('MODEL', 5): 127483}
+M4 demo passed.
+```
+
+- History: on 3 Dec 2026, at Anirud's request, every commit was rewritten to author and committer `AnirudIye <iyengar.anirud@gmail.com>` (trees, messages and dates unchanged), and `main`, `m0-bootstrap` and `m1-walking-skeleton` were force-pushed. Commit IDs in this file and the ADRs now name the rewritten commits. The `git_commit` field in `artifacts/v1` to `v5` still names the old ones.
+- Stubs in place: the file model source (M6), the registry-api stub (M6). R000 is gone.
+- Open: items 9 and 10 are new in M4, and items 5 to 8 are closed.
+- Next: M5, the validation workbench. Its detailed plan comes first.
+- Commit: bcd1880 (the drain fix; every measurement after the fix ran on it)

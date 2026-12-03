@@ -778,8 +778,8 @@ Notes:
 
 Exact SHAP values aren't available from an ONNX tree ensemble inside the service, so the scorer uses a documented approximation:
 
-1. At training time, `rg-train` stores in `reason_reference` each feature's 1st and 99th percentile on legitimate training payments, its global importance (mean absolute SHAP on validation), and a reason code name and direction.
-2. At scoring time, a feature is "unusual" if it's beyond its 99th percentile (direction `up`) or below its 1st (direction `down`).
+1. At training time, `rg-train` stores in `reason_reference` each feature's 1st, 50th and 99th percentile on legitimate training payments (sentinel values left out), its global importance (mean absolute SHAP on validation), and a reason code name and direction.
+2. At scoring time, a feature is "unusual" if it's at or above its 99th percentile and above its median (direction `up`), or at or below its 1st percentile and below its median (direction `down`). A sentinel value is never unusual. Ties count, so a flag at its maximum can fire; the median check stops a feature whose percentiles are all equal from firing on every payment. (Changed in M4, 2 Dec 2026: the earlier strict "beyond" rule meant NEW_PAYEE, NIGHT_TIME and capped features could never fire.)
 3. Reasons are the unusual features' codes, ordered by global importance, at most 3. Rules that fired add their own codes first.
 
 The workbench measures how often these codes agree with exact SHAP top-3 features on held test payments (test EXPL-002). That agreement rate goes in the report and is never overstated.

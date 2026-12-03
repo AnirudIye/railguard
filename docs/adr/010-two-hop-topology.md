@@ -25,7 +25,33 @@ A payment's 25 features need both sides of it: the debtor's recent payments out 
 
 Synthetic data. 50,000 dev-world payments from sim-day 15 on 6 partitions, a fresh stack each run, model v4. The first table counts payments with any of the 25 features different from the reference's. The latency table is from the host clock (receipt minus `rg-sent-at`) at a steady 1,000 payments a second for one dev sim-day.
 
-MEASUREMENTS
+| Commit interval | Reorder grace | Pace | Payments with a feature off | Hold decisions changed |
+| --- | --- | --- | --- | --- |
+| 100 ms | none | 200/s | 15–25% | 0.04% |
+| 100 ms | none | 1,000/s | 46–47% | 0.33% |
+| 100 ms | none (after the order fix below) | 1,000/s | 29.1% | 0.29% |
+| 100 ms | 100 ms | 200/s | 0.04% | 2 payments |
+| 100 ms | 100 ms | 1,000/s | 1.41% | 3 payments |
+| 100 ms | 300 ms | 1,000/s | 0 | 0 |
+| 10 ms | 50 ms | 1,000/s | 0.23% | 14 payments |
+| **10 ms** | **100 ms** (the defaults) | **1,000/s** | **0.02%** (10 of 50,000) | **0** |
+
+| Commit interval | Reorder grace | p50 | p95 | p99 | max |
+| --- | --- | --- | --- | --- | --- |
+| 100 ms | none | 216 ms | 321 ms | 594 ms | 791 ms |
+| 100 ms | 100 ms | 469 ms | 573 ms | 696 ms | 882 ms |
+| 100 ms | 300 ms | 726 ms | 849 ms | 1,119 ms | 1,327 ms |
+| 20 ms | 100 ms | 266 ms | 577 ms | 1,251 ms | 1,471 ms |
+| 10 ms | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
+| **10 ms** | **100 ms** (the defaults) | **245 ms** | **686 ms** | **1,317 ms** | **1,503 ms** |
+
+**The defaults are a 10 ms commit interval and a 100 ms grace.** Two measured settings stay under the 0.1% target at §9.7's 1,000 payments a second: a 300 ms grace at a 100 ms commit, and a 100 ms grace at a 10 ms commit. The second has a third of the first's p50 (245 against 726 ms) and a lower p95. Its p99 was higher in this run (1,317 against 1,119 ms), but each latency row is one run, and p99 at one setting varies widely between runs: the defaults measured 795 ms and 1,371 ms in two earlier runs. The §9.7 latency target (p99 at most 100 ms) is missed with or without the buffer: three exactly-once sub-topologies, plus the decisions commit the reader waits for, cost about 600 ms at p99 with no buffer at all.
+
+Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed, and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. M7's 10-minute load test settles whether the scorer sustains 1,000 a second (PROGRESS Open).
+
+**An order fix found while measuring.** Accounts' first-seen times took whichever record arrived first, and their last-payment times the latest arrival. One reordering of an account's first records then put its age off for every later payment, without counting as late (25.9% of payments at one setting, with only 116 late events). First seen is now a minimum, and the last times maxima, so they don't depend on arrival order.
+
+**A drain fix found while re-running the earlier demos.** Each drain looked for the earliest waiting record from the store's first key. RocksDB keeps a tombstone for every released record until compaction, so every 10 ms tick walked all of them. An idle scorer whose state had seen a few hundred thousand payments used 2.4 cores, and `make demo-m2` and `make e2e` lost payments to their collectors' timeouts. A drain now seeks from the earliest key still waiting, and an idle scorer uses under a tenth of a core. Both tables were measured after this fix, except the rows without a buffer, which never drain.
 
 ## Alternatives considered
 
