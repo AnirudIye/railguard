@@ -66,7 +66,7 @@ def run_id(message: Any) -> str | None:
     return None
 
 
-def partitions(fixture: Path, bootstrap: str, timeout: float) -> dict[str, Any]:
+def partitions(fixture: Path, bootstrap: str, timeout: float, rate: float) -> dict[str, Any]:
     events, expected = lines(fixture / "events.jsonl"), lines(fixture / "expected.jsonl")
     names = load_feature_spec().names
     want = {row["uetr"]: row["features"] for row in expected}
@@ -75,7 +75,12 @@ def partitions(fixture: Path, bootstrap: str, timeout: float) -> dict[str, Any]:
     producer = Producer(
         {"bootstrap.servers": bootstrap, "enable.idempotence": True, "linger.ms": 5}
     )
-    for e in events:
+    started = time.monotonic()
+    for i, e in enumerate(events):
+        if rate > 0:  # pace the payments; 0 sends them as one burst
+            ahead = i / rate - (time.monotonic() - started)
+            if ahead > 0:
+                time.sleep(ahead)
         headers: list[tuple[str, str | bytes | None]] = [
             ("rg-run-id", tag),
             ("rg-sent-at", str(time.time_ns() // 1_000_000)),
@@ -90,12 +95,14 @@ def partitions(fixture: Path, bootstrap: str, timeout: float) -> dict[str, Any]:
         producer.poll(0)
     producer.flush()
     got: dict[str, list[float]] = {}
+    scores: dict[str, float | None] = {}
     deadline = time.monotonic() + timeout
     while len(got) < len(want) and time.monotonic() < deadline:
         message = consumer.poll(1.0)
         if message is not None and not message.error() and run_id(message) == tag:
             decision = json.loads(message.value() or b"{}")
             got[decision["uetr"]] = decision["features"]
+            scores[decision["uetr"]] = decision.get("score")
     consumer.close()
     by_feature: dict[str, int] = {}
     mismatched = 0
@@ -111,12 +118,34 @@ def partitions(fixture: Path, bootstrap: str, timeout: float) -> dict[str, Any]:
         mismatched += bool(bad)
         for name in bad:
             by_feature[name] = by_feature.get(name, 0) + 1
-    return {
+    impact = score_impact(fixture, scores)
+    return impact | {
         "payments": len(want),
         "decisions": len(got),
         "mismatched_payments": mismatched,
         "mismatch_rate": mismatched / len(got) if got else None,
+        "rate": rate or "burst",
         "by_feature": dict(sorted(by_feature.items(), key=lambda kv: -kv[1])),
+    }
+
+
+def score_impact(fixture: Path, scores: dict[str, float | None]) -> dict[str, Any]:
+    """With scored.jsonl (rg-train score-fixture) and model_meta.json beside it: how many live
+    scores differ from the score of the exact features, and how many cross the hold threshold."""
+    scored, meta_path = fixture / "scored.jsonl", fixture / "model_meta.json"
+    if not scored.exists() or not meta_path.exists():
+        return {}
+    t_hold = json.loads(meta_path.read_text())["t_hold"]
+    exact = {row["uetr"]: row["calibrated"] for row in lines(scored)}
+    pairs = [(scores[u], exact[u]) for u in exact if scores.get(u) is not None]
+    changed = sum(abs(a - b) > 1e-12 for a, b in pairs)
+    flipped = sum((a >= t_hold) != (b >= t_hold) for a, b in pairs)
+    return {
+        "scored": len(pairs),
+        "scores_changed": changed,
+        "hold_decisions_flipped": flipped,
+        "hold_flip_rate": flipped / len(pairs) if pairs else None,
+        "exact_hold_rate": sum(b >= t_hold for _, b in pairs) / len(pairs) if pairs else None,
     }
 
 
@@ -180,7 +209,7 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=900.0)
     args = parser.parse_args()
     if args.what == "partitions":
-        out = partitions(args.fixture, args.bootstrap, args.timeout)
+        out = partitions(args.fixture, args.bootstrap, args.timeout, args.rate)
     else:
         out = latency(args.run, args.from_day, args.to_day, args.rate, args.bootstrap)
     print(json.dumps(out, indent=2))
