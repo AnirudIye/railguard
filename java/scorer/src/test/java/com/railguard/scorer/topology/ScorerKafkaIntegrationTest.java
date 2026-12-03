@@ -55,18 +55,26 @@ class ScorerKafkaIntegrationTest {
 
   @TempDir Path tmp;
 
-  private record Topics(String inbound, String decisions, String dlq) {}
+  private record Topics(String inbound, String decisions, String dlq, String hop1, String hop2) {}
 
   private static Topics createTopics() throws Exception {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
-    Topics topics = new Topics("inbound-" + suffix, "decisions-" + suffix, "dlq-" + suffix);
+    Topics topics =
+        new Topics(
+            "inbound-" + suffix,
+            "decisions-" + suffix,
+            "dlq-" + suffix,
+            "hop1-" + suffix,
+            "hop2-" + suffix);
     try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
       admin
           .createTopics(
               List.of(
                   new NewTopic(topics.inbound(), 3, (short) 1),
                   new NewTopic(topics.decisions(), 3, (short) 1),
-                  new NewTopic(topics.dlq(), 1, (short) 1)))
+                  new NewTopic(topics.dlq(), 1, (short) 1),
+                  new NewTopic(topics.hop1(), 3, (short) 1),
+                  new NewTopic(topics.hop2(), 3, (short) 1)))
           .all()
           .get();
     }
@@ -78,7 +86,8 @@ class ScorerKafkaIntegrationTest {
     ScorerProperties props =
         new ScorerProperties(
             new ScorerProperties.Kafka(KAFKA.getBootstrapServers()),
-            new ScorerProperties.Topics(topics.inbound(), topics.decisions(), topics.dlq()),
+            new ScorerProperties.Topics(
+                topics.inbound(), topics.decisions(), topics.dlq(), topics.hop1(), topics.hop2()),
             Duration.ofDays(7),
             new ScorerProperties.Streams(true, appId, 1, 100, stateDir.toString()));
     return new ScorerStreams(

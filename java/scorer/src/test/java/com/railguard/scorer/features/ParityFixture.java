@@ -21,10 +21,10 @@ import tools.jackson.databind.json.JsonMapper;
  * A parity fixture from rg-features export-fixture (M4 plan D3): payments as the scorer receives
  * them, and the reference features for exactly those payments, both from a cold start.
  */
-final class ParityFixture {
+public final class ParityFixture {
 
   /** The 15 count, flag and hour features, which must match exactly. */
-  static final Set<String> INTEGER_FEATURES =
+  public static final Set<String> INTEGER_FEATURES =
       Set.of(
           "is_round_amount",
           "hour_local",
@@ -42,28 +42,28 @@ final class ParityFixture {
           "cdt_out_count_1h",
           "pair_count_90d");
 
-  static final Path SMALL = Path.of("src/test/resources/fixtures/parity-small");
+  public static final Path SMALL = Path.of("src/test/resources/fixtures/parity-small");
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   /** One payment: its Kafka key, event time, raw XML, parsed event and expected features. */
-  record Case(
+  public record Case(
       String key,
       long eventMs,
       String uetr,
       String xml,
       PaymentEvent event,
       List<Double> expected) {
-    byte[] xmlBytes() {
+    public byte[] xmlBytes() {
       return xml.getBytes(StandardCharsets.UTF_8);
     }
   }
 
   /** Mismatching payments, by feature, under the M3 tolerances. */
-  record Report(int payments, int mismatchedPayments, List<String> examples) {}
+  public record Report(int payments, int mismatchedPayments, List<String> examples) {}
 
   private ParityFixture() {}
 
-  static List<Case> load(Path dir) throws IOException {
+  public static List<Case> load(Path dir) throws IOException {
     List<JsonNode> events = lines(dir, "events.jsonl");
     List<JsonNode> expected = lines(dir, "expected.jsonl");
     IngestService ingest = IngestService.fromClasspath();
@@ -90,7 +90,8 @@ final class ParityFixture {
   }
 
   /** Compares actual[i] with cases[i].expected on the given feature indexes. */
-  static Report compare(FeatureSpec spec, List<Case> cases, List<double[]> actual, int[] indexes) {
+  public static Report compare(
+      FeatureSpec spec, List<Case> cases, List<double[]> actual, int[] indexes) {
     int mismatched = 0;
     List<String> examples = new ArrayList<>();
     for (int i = 0; i < cases.size(); i++) {

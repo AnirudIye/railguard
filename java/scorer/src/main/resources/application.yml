@@ -19,6 +19,8 @@ scorer:
     inbound: payments.inbound.v1
     decisions: payments.decisions.v1
     dlq: payments.dlq.v1
+    hop1: scorer.hop1.v1 # between the scorer's own hops (M4 plan D1)
+    hop2: scorer.hop2.v1
   dedupe-retention: 7d
   streams:
     enabled: true

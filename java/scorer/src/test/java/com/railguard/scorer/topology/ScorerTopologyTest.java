@@ -54,7 +54,11 @@ class ScorerTopologyTest {
     return new ScorerProperties(
         new ScorerProperties.Kafka("unused:9092"),
         new ScorerProperties.Topics(
-            "payments.inbound.v1", "payments.decisions.v1", "payments.dlq.v1"),
+            "payments.inbound.v1",
+            "payments.decisions.v1",
+            "payments.dlq.v1",
+            "scorer.hop1.v1",
+            "scorer.hop2.v1"),
         Duration.ofDays(7),
         new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"));
   }
