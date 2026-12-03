@@ -6,7 +6,8 @@ import java.util.List;
 
 /**
  * One account at hop 2 (M4 plan D2): first appearance in any payment, the times of its last payment
- * out and in (Long.MIN_VALUE for none), and its last 50 amounts out, oldest first.
+ * out and in (Long.MIN_VALUE for none), and its last 50 amounts out in arrival order. First seen is
+ * a minimum and the last times are maxima, so they don't depend on arrival order (ADR-010).
  */
 record AccountState(long firstSeen, long lastOut, long lastIn, List<Long> last50) {
 
@@ -16,17 +17,22 @@ record AccountState(long firstSeen, long lastOut, long lastIn, List<Long> last50
     return new AccountState(t, NONE, NONE, List.of());
   }
 
+  /** This account seen at t: first seen is the earliest time seen so far, in any order. */
+  AccountState touch(long t) {
+    return t < firstSeen ? new AccountState(t, lastOut, lastIn, last50) : this;
+  }
+
   AccountState sent(long t, long cents) {
     List<Long> next = new ArrayList<>(last50);
     next.add(cents);
     if (next.size() > 50) {
       next.remove(0);
     }
-    return new AccountState(firstSeen, t, lastIn, next);
+    return new AccountState(firstSeen, Math.max(lastOut, t), lastIn, next);
   }
 
   AccountState received(long t) {
-    return new AccountState(firstSeen, lastOut, t, last50);
+    return new AccountState(firstSeen, lastOut, Math.max(lastIn, t), last50);
   }
 
   /** The median of the last 50 amounts out, as statistics.median computes it, or NaN under 3. */

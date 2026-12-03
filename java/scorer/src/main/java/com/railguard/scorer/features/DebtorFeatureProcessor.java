@@ -183,7 +183,7 @@ public final class DebtorFeatureProcessor
 
   private AccountState account(String id, long t) {
     byte[] stored = accounts.get(Bytes.wrap(id.getBytes(StandardCharsets.UTF_8)));
-    return stored == null ? AccountState.first(t) : AccountState.fromBytes(stored);
+    return stored == null ? AccountState.first(t) : AccountState.fromBytes(stored).touch(t);
   }
 
   private void putAccount(String id, AccountState state) {

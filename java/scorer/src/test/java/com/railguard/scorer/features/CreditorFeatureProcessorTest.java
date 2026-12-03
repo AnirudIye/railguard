@@ -133,4 +133,56 @@ class CreditorFeatureProcessorTest {
     }
     return lo;
   }
+
+  /** Hop 1 alone with no reorder buffer, so tests can feed it out of order. */
+  private static TopologyTestDriver hop1(Path stateDir) {
+    Properties config = new Properties();
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "hop1-order");
+    config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
+    config.put(StreamsConfig.STATE_DIR_CONFIG, stateDir.toString());
+    Topology topology = new Topology();
+    topology.addSource(
+        "in", Serdes.String().deserializer(), HopMessage.SERDE.deserializer(), "hop1");
+    CreditorFeatureProcessor.addTo(
+        topology,
+        FeatureSpec.load(),
+        new SimpleMeterRegistry(),
+        new ScorerProperties.Reorder(0, 10),
+        "in");
+    topology.addSink(
+        "out",
+        "hop2",
+        Serdes.String().serializer(),
+        HopMessage.SERDE.serializer(),
+        CreditorFeatureProcessor.NAME);
+    return new TopologyTestDriver(topology, config);
+  }
+
+  @Test
+  void anEarlierFirstAppearanceThatArrivesLateStillSetsTheAge() {
+    String c = "CA-911-000000000777";
+    try (TopologyTestDriver driver = hop1(stateDir)) {
+      TestInputTopic<String, HopMessage> in =
+          driver.createInputTopic(
+              "hop1", Serdes.String().serializer(), HopMessage.SERDE.serializer());
+      TestOutputTopic<String, HopMessage> out =
+          driver.createOutputTopic(
+              "hop2", Serdes.String().deserializer(), HopMessage.SERDE.deserializer());
+      in.pipeInput(
+          c,
+          HopMessage.payment(payment(1, T0 + 10 * H, "CA-905-000000000001", c, 100)),
+          T0 + 10 * H);
+      // c paid someone at T0 + 5h; that OUTFLOW reaches hop 1 after the payment above
+      in.pipeInput(
+          c, HopMessage.outflow(payment(2, T0 + 5 * H, c, "CA-905-000000000002", 100)), T0 + 5 * H);
+      in.pipeInput(
+          c,
+          HopMessage.payment(payment(3, T0 + 20 * H, "CA-905-000000000003", c, 100)),
+          T0 + 20 * H);
+      List<HopMessage> payments =
+          out.readValuesToList().stream().filter(m -> m.kind() == HopMessage.Kind.PAYMENT).toList();
+      assertThat(payments.get(1).creditorFeatures().get(3))
+          .isEqualTo((20 - 5) / 24.0); // first seen 5h
+    }
+  }
 }

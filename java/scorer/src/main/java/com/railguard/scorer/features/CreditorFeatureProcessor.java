@@ -141,14 +141,17 @@ public final class CreditorFeatureProcessor
     }
   }
 
-  /** The account's first appearance in any payment, recording t if this is it. */
+  /**
+   * The account's first appearance in any payment so far, counting t: the minimum, so a record that
+   * arrives after a later one still sets it (ADR-010).
+   */
   private long firstSeen(String account, long t) {
     Bytes key = Bytes.wrap(account.getBytes(StandardCharsets.UTF_8));
     byte[] stored = accounts.get(key);
-    if (stored != null) {
-      return ByteBuffer.wrap(stored).getLong();
+    long first = stored == null ? t : Math.min(ByteBuffer.wrap(stored).getLong(), t);
+    if (stored == null || first != ByteBuffer.wrap(stored).getLong()) {
+      accounts.put(key, ByteBuffer.allocate(8).putLong(first).array());
     }
-    accounts.put(key, ByteBuffer.allocate(8).putLong(t).array());
-    return t;
+    return first;
   }
 }

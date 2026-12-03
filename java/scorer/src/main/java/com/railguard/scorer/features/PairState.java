@@ -15,7 +15,7 @@ record PairState(long last, List<Long> times) {
   PairState paid(long t) {
     List<Long> next = new ArrayList<>(times);
     next.add(t);
-    return new PairState(t, next);
+    return new PairState(Math.max(last, t), next);
   }
 
   byte[] toBytes() {
