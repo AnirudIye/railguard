@@ -54,7 +54,7 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | ruff | 0.17.6 | M0 |
 | polars | 2.2.0 | M1 |
 | pydantic | 2.14.4 | M1 |
-| pydantic-settings | 2.16.3 | M1 |
+| pydantic-settings | 2.16.4 | M1 |
 | typer | 0.29.3 | M1 |
 | confluent-kafka | 2.16.2 | M1 |
 | lxml | 6.2.1 | M1 |
@@ -71,7 +71,8 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | alembic | 1.20.1 | M5 |
 | weasyprint (optional, PDF only) | 70.0 | M5 |
 | testcontainers | 4.15.0 | M5 |
-| boto3 | 1.44.15 | M5 |
+| boto3 | 1.44.18 | M5 |
+| moto (dev only, S3 mock) | 5.2.6 | M5 |
 | prometheus-client | 0.26.0 | M7 |
 | hdrhistogram | 0.10.8 | M7 |
 

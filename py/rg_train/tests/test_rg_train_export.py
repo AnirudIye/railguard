@@ -8,14 +8,11 @@ import numpy as np
 import onnxruntime as ort
 import polars as pl
 import pytest
-import yaml
 from sklearn.ensemble import HistGradientBoostingClassifier
 from typer.testing import CliRunner
 
 from rg_common.contracts import CONTRACTS_DIR
 from rg_common.features import load_feature_spec
-from rg_sim.config import SimConfig
-from rg_sim.world import build
 from rg_train import run as run_module
 from rg_train.calibration import CalibrationTable, calibrate, fit_calibration, hold_threshold
 from rg_train.cli import app
@@ -124,17 +121,6 @@ def test_reason_reference_excludes_sentinels() -> None:
 def test_missing_meta_fields() -> None:
     assert "golden_vectors" in missing_meta_fields({})
     assert missing_meta_fields({"model_name": "fraud_gbm"})[0] != "model_name"
-
-
-@pytest.fixture(scope="module")
-def small_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    raw = yaml.safe_load((CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml").read_text())
-    raw.update({"seed": 11, "days": 40})
-    raw["accounts"].update({"retail": 1_350, "business": 150, "new_accounts_per_day": 3})
-    raw["fraud"].update({"ato_monthly_prob": 0.05, "app_scam_monthly_prob": 0.05})
-    out = tmp_path_factory.mktemp("runs") / "small"
-    build(SimConfig.model_validate(raw), out)
-    return out
 
 
 FILES = {"model.onnx", "model_meta.json", "eval.json", "eval.html", "search.json"}
