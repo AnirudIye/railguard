@@ -1441,14 +1441,26 @@ version = "0.1.0"
 source = { editable = "py/rg_wb" }
 dependencies = [
     { name = "alembic" },
+    { name = "joblib" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "polars" },
     { name = "rg-common" },
+    { name = "rg-train" },
+    { name = "scikit-learn" },
     { name = "typer" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = "==1.20.1" },
+    { name = "joblib", specifier = "==1.6.0" },
+    { name = "numpy", specifier = "==2.5.5" },
+    { name = "onnxruntime", specifier = "==1.32.0" },
+    { name = "polars", specifier = "==2.2.0" },
     { name = "rg-common", editable = "py/rg_common" },
+    { name = "rg-train", editable = "py/rg_train" },
+    { name = "scikit-learn", specifier = "==1.9.1" },
     { name = "typer", specifier = "==0.29.3" },
 ]
 

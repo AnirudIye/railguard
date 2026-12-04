@@ -1,14 +1,20 @@
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import boto3
 import pytest
+from moto import mock_aws
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner, Result
 
 from rg_common.inventory import Level, Model, ModelVersion, Status
-from rg_train.submit import submit
+from rg_common.objectstore import put_bytes, s3_uri
+from rg_common.settings import Settings
+from rg_train.submit import SUBMITTED_FILES, submit
 from rg_wb.cli import app
+from rg_wb.evidence import Evidence, gather
 
 
 @pytest.fixture
@@ -48,6 +54,38 @@ def submitted(registered: Model, session: Session, s3: Any, small_artifacts: Pat
     version = submit(small_artifacts, session, s3, "railguard")
     session.commit()  # the CLI opens its own connection
     return version
+
+
+@pytest.fixture(scope="session")
+def small_evidence(small_artifacts: Path, small_run: Path) -> Evidence:
+    """gather() on the small model, once per session (Ruling R2). The version is never persisted
+    and the object store lives only while gather() reads it, so no function fixture is needed."""
+    meta = json.loads((small_artifacts / "model_meta.json").read_text())
+    prefix = f"models/{meta['model_name']}/{meta['version']}"
+    version = ModelVersion(
+        version=meta["version"],
+        artifact_uri=s3_uri("railguard", f"{prefix}/model.onnx"),
+        artifact_sha256=meta["onnx_sha256"],
+        meta=meta,
+        dataset_sha256=meta["dataset_sha256"],
+    )
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        postgres_user="test",
+        postgres_password="test",
+        postgres_db="test",
+        s3_access_key="test",
+        s3_secret_key="test",
+        rg_runs_dir=small_run.parent,
+    )
+    with mock_aws():
+        client = boto3.client("s3", region_name="us-east-1")
+        client.create_bucket(Bucket="railguard")
+        for name in SUBMITTED_FILES:
+            put_bytes(
+                client, "railguard", f"{prefix}/{name}", (small_artifacts / name).read_bytes()
+            )
+        return gather(version, client, settings)
 
 
 @pytest.fixture
