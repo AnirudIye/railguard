@@ -20,6 +20,7 @@ from rg_common.contracts import CONTRACTS_DIR
 from rg_common.settings import Settings
 from rg_sim.config import SimConfig, load_config
 from rg_sim.world import build
+from rg_wb.db import upgrade
 
 POSTGRES_IMAGE = (
     "postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
@@ -58,6 +59,8 @@ def pg_template() -> Iterator[str]:
         url = pg.get_connection_url()
         with create_engine(url, isolation_level="AUTOCOMMIT").connect() as c:
             c.execute(text("CREATE DATABASE rg_template"))
+        # upgrade() disposes its engine on exit; CREATE DATABASE ... TEMPLATE needs no connections.
+        upgrade(make_url(url).set(database="rg_template").render_as_string(hide_password=False))
         yield url
 
 

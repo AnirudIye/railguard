@@ -2,7 +2,17 @@
 name = "rg-wb"
 version = "0.1.0"
 requires-python = "==3.12.*"
-dependencies = []
+dependencies = [
+    "rg-common",
+    "alembic==1.20.1",
+    "typer==0.29.3",
+]
+
+[project.scripts]
+rg-wb = "rg_wb.cli:app"
+
+[tool.uv.sources]
+rg-common = { workspace = true }
 
 [build-system]
 requires = ["uv_build==0.13.10"]
