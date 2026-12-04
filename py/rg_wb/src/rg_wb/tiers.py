@@ -30,11 +30,12 @@ class TierRules:
     monitoring: str
 
 
+# Every family in the spec 10.6 catalogue; Tier 2 is "all except ROB and OPS".
+_FAMILIES = frozenset({"CAL", "DATA", "DOC", "EXPL", "FAIR", "OPS", "PAR", "PERF", "ROB", "STAB"})
+
 TIER_RULES: dict[int, TierRules] = {
     1: TierRules(None, frozenset(), 3, 90, "daily"),
-    2: TierRules(
-        frozenset({"DATA", "PERF", "CAL", "STAB", "EXPL", "PAR"}), frozenset(), 1, 180, "weekly"
-    ),
+    2: TierRules(_FAMILIES - {"ROB", "OPS"}, frozenset(), 1, 180, "weekly"),
     3: TierRules(
         frozenset({"DATA"}), frozenset({"PERF-001", "CAL-001", "PAR-001"}), 0, 365, "monthly"
     ),

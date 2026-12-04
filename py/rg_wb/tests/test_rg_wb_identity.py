@@ -4,7 +4,7 @@ from rg_common.settings import Settings
 from rg_wb.identity import IdentityError, refuse_developer, resolve
 
 
-@pytest.mark.parametrize("given", ["Anirud.Dev", " anirud.dev", "anirud.dev ", "someone", None])
+@pytest.mark.parametrize("given", ["Anirud.Dev", " anirud.dev", "anirud.dev ", "someone", "", None])
 def test_identity_must_match_exactly(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, given: str | None
 ) -> None:
@@ -24,7 +24,7 @@ def test_rg_identity_is_the_fallback_and_as_wins(settings: Settings) -> None:
     assert resolve("anirud.dev", s) == "anirud.dev"
 
 
-def test_developer_is_refused(settings: Settings) -> None:
+def test_developer_is_refused() -> None:
     with pytest.raises(IdentityError, match="approve.*anirud.dev.*spec 10.1"):
         refuse_developer("anirud.dev", "anirud.dev", "approve")
 

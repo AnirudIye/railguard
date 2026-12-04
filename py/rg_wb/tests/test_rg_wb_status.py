@@ -89,6 +89,7 @@ def test_tier_test_selection() -> None:
     assert required("ROB-001", 1) and not required("ROB-001", 2) and not required("OPS-001", 2)
     assert required("PERF-001", 3) and required("PAR-001", 3) and not required("PERF-002", 3)
     assert required("DATA-004", 3) and required("CAL-001", 3) and not required("CAL-002", 3)
+    assert required("FAIR-001", 2) and required("DOC-001", 2)
     assert required("PERF-002", 2) and required("PAR-002", 1)
     assert TIER_RULES[1].revalidate_days == 90 and TIER_RULES[1].shadow_days == 3
     assert [TIER_RULES[t].revalidate_days for t in (2, 3)] == [180, 365]
