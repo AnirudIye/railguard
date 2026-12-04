@@ -39,6 +39,7 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | uv_build (build backend) | 0.13.10 | M0 |
 | numpy | 2.5.5 | M0 |
 | scikit-learn | 1.9.1 | M0 |
+| joblib | 1.6.0 | M5 |
 | skl2onnx | 1.20.0 | M0 |
 | onnx | 1.23.2 | M0 |
 | onnxruntime | 1.32.0 | M0 |

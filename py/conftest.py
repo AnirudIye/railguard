@@ -13,13 +13,16 @@ import yaml
 from moto import mock_aws
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.config import testcontainers_config
 
 from rg_common.contracts import CONTRACTS_DIR
+from rg_common.inventory import Level, Model, make_engine
 from rg_common.settings import Settings
 from rg_sim.config import SimConfig, load_config
 from rg_sim.world import build
+from rg_train.run import run
 from rg_wb.db import upgrade
 
 POSTGRES_IMAGE = (
@@ -96,4 +99,40 @@ def settings(db_url: str, small_run: Path, tmp_path: Path) -> Settings:
         s3_secret_key="test",
         rg_runs_dir=small_run.parent,
         rg_reports_dir=tmp_path,
+    )
+
+
+@pytest.fixture
+def session(db_url: str) -> Iterator[Session]:
+    engine = make_engine(db_url)
+    with Session(engine) as s:
+        yield s
+    engine.dispose()
+
+
+@pytest.fixture
+def registered(session: Session) -> Model:
+    model = Model(
+        name="fraud_gbm",
+        purpose="test",
+        owner="anirud.dev",
+        materiality=Level.HIGH,
+        complexity=Level.HIGH,
+        risk_tier=1,
+    )
+    session.add(model)
+    session.flush()
+    return model
+
+
+@pytest.fixture(scope="session")
+def small_artifacts(small_run: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """artifacts/v1 from one small training run; read-only for tests, copy it to change it."""
+    return run(
+        small_run,
+        70,
+        seed=5,
+        trials=2,
+        artifacts_dir=tmp_path_factory.mktemp("artifacts"),
+        developer="anirud.dev",
     )

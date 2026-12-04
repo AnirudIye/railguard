@@ -21,7 +21,8 @@ META_FIELDS = (
     "model_name", "version", "feature_spec_version", "feature_names", "train_days", "valid_days",
     "test_days", "label_as_of_day", "maturity_days", "hyperparameters", "calibration", "t_hold",
     "t_block", "reason_reference", "onnx_opset", "library_versions", "onnx_sha256",
-    "dataset_sha256", "git_commit", "developer", "created_at_wall", "golden_vectors", "run_id",
+    "sklearn_sha256", "dataset_sha256", "git_commit", "developer", "created_at_wall",
+    "golden_vectors", "run_id",
 )  # fmt: skip
 
 

@@ -1402,6 +1402,7 @@ version = "0.1.0"
 source = { editable = "py/rg_train" }
 dependencies = [
     { name = "jinja2" },
+    { name = "joblib" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "onnx" },
@@ -1419,6 +1420,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "jinja2", specifier = "==3.1.6" },
+    { name = "joblib", specifier = "==1.6.0" },
     { name = "matplotlib", specifier = "==3.11.2" },
     { name = "numpy", specifier = "==2.5.5" },
     { name = "onnx", specifier = "==1.23.2" },

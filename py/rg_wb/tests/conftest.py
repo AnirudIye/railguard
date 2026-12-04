@@ -1,17 +1,9 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import pytest
 from sqlalchemy.orm import Session
 
-from rg_common.inventory import Level, Model, ModelVersion, Status, make_engine
-
-
-@pytest.fixture
-def session(db_url: str) -> Iterator[Session]:
-    engine = make_engine(db_url)
-    with Session(engine) as s:
-        yield s
-    engine.dispose()
+from rg_common.inventory import Level, Model, ModelVersion, Status
 
 
 @pytest.fixture

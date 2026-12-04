@@ -6,6 +6,7 @@ dependencies = [
     "rg-common",
     "rg-features",
     "jinja2==3.1.6",
+    "joblib==1.6.0",
     "matplotlib==3.11.2",
     "numpy==2.5.5",
     "onnx==1.23.2",
