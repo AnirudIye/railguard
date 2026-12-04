@@ -10,7 +10,7 @@ from rg_common.inventory import ModelVersion
 from rg_common.objectstore import IntegrityError, parse_s3_uri
 from rg_common.settings import Settings
 from rg_wb.evidence import Evidence, gather, load_artifacts
-from rg_wb.metrics import compare
+from rg_wb.metrics import COMPARED, compare
 
 
 def tamper_eval(s3: Any, version: ModelVersion, path: list[str], fn: Callable[[Any], Any]) -> None:
@@ -55,6 +55,28 @@ def test_compare_handles_none() -> None:  # Review Focus 4
         "rules_only.brier: None vs 0.2"
     ]
     assert compare({"m": {"brier": 0.2}}, {"m": {"brier": None}}, 1e-6) == ["m.brier: 0.2 vs None"]
+    assert compare({"m": {"brier": 0.2}}, {"m": {}}, 1e-6) == ["m.brier: 0.2 vs None"]
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[]", b'{"models": []}'])
+def test_a_malformed_eval_json_is_mismatches_not_a_crash(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion, body: bytes
+) -> None:
+    s3.put_object(Bucket="railguard", Key="models/fraud_gbm/1/eval.json", Body=body)
+    ev = gather(submitted, s3, settings)
+    every_number = [
+        f"{name}.{path}" for name, ours in ev.recomputed.items() for path in COMPARED
+        if ours[path] is not None
+    ]  # fmt: skip
+    assert [m.split(":")[0] for m in ev.mismatches] == every_number
+
+
+def test_a_model_entry_that_is_not_an_object_is_mismatches(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion
+) -> None:
+    tamper_eval(s3, submitted, ["models", "champion"], lambda _: 3)
+    mismatches = gather(submitted, s3, settings).mismatches
+    assert [m.split(":")[0] for m in mismatches] == [f"champion.{p}" for p in COMPARED]
 
 
 # Review Focus 3

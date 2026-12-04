@@ -60,9 +60,14 @@ def load_artifacts(version: ModelVersion, client: Any, bucket: str) -> Artifacts
     prefix = onnx_key.rsplit("/", 1)[0]
     onnx = get_verified(client, bucket, onnx_key, version.artifact_sha256)
     pickled = get_verified(client, bucket, f"{prefix}/model.joblib", version.meta["sklearn_sha256"])
-    evaluation = json.loads(
-        client.get_object(Bucket=bucket, Key=f"{prefix}/eval.json")["Body"].read()
-    )
+    body = client.get_object(Bucket=bucket, Key=f"{prefix}/eval.json")["Body"].read()
+    try:
+        evaluation = json.loads(body)
+    except ValueError:  # not JSON, or not UTF-8
+        evaluation = None
+    # A malformed eval.json reads as empty, so every compared number becomes a mismatch.
+    if not isinstance(evaluation, dict):
+        evaluation = {}
     return Artifacts(onnx, joblib.load(io.BytesIO(pickled)), version.meta, evaluation)
 
 
@@ -117,7 +122,7 @@ def gather(version: ModelVersion, client: Any, settings: Settings) -> Evidence:
             "rules_only": binary_model("rules_only", rules_held),
         },
         recomputed=recomputed,
-        mismatches=compare(artifacts.eval.get("models", {}), recomputed, TOLERANCE),
+        mismatches=compare(artifacts.eval.get("models"), recomputed, TOLERANCE),
         dataset_sha256=dataset.sha256,
         dataset_matches=dataset.sha256 == meta["dataset_sha256"] == version.dataset_sha256,
     )
