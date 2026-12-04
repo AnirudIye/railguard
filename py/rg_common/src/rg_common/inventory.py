@@ -4,6 +4,7 @@ Callers own the transaction; `audit` only adds its row to the session.
 """
 
 import enum
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -203,4 +204,43 @@ def audit(
 ) -> None:
     session.add(
         AuditLog(actor=actor, action=action, entity=entity, entity_id=entity_id, payload=payload)
+    )
+
+
+ALLOWED: Mapping[Status, frozenset[Status]] = {
+    Status.SUBMITTED: frozenset({Status.IN_VALIDATION}),
+    Status.IN_VALIDATION: frozenset({Status.VALIDATED_PASS, Status.VALIDATED_FAIL}),
+    Status.VALIDATED_PASS: frozenset({Status.APPROVED, Status.REJECTED}),
+    Status.VALIDATED_FAIL: frozenset({Status.REJECTED}),
+    Status.APPROVED: frozenset({Status.DEPLOYED, Status.RETIRED}),
+    Status.REJECTED: frozenset(),
+    Status.DEPLOYED: frozenset({Status.RETIRED}),
+    Status.RETIRED: frozenset(),
+}
+
+
+class TransitionError(Exception):
+    pass
+
+
+def transition(
+    session: Session,
+    version: ModelVersion,
+    to: Status,
+    *,
+    actor: str,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    """Move `version` to `to` (spec 10.4) and audit it. Does not commit."""
+    start = version.status
+    if to not in ALLOWED[start]:
+        raise TransitionError(f"{start.value} -> {to.value} is not an allowed transition")
+    version.status = to
+    audit(
+        session,
+        actor=actor,
+        action="version.transition",
+        entity="model_version",
+        entity_id=version.id,
+        payload={"from": start.value, "to": to.value, **(payload or {})},
     )
