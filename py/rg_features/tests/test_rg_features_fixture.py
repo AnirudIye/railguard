@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+import pytest
 
 from rg_common.models import PaymentEvent
 from rg_common.pacs008 import xsd_validate
@@ -67,8 +68,16 @@ def test_edge_stream_covers_the_edges() -> None:
 
 
 def test_committed_parity_small_fixture_is_current(dev_run: Path, tmp_path: Path) -> None:
-    """make fixture's export from the dev world, byte for byte once unzipped."""
+    """make fixture's export from the dev world: events byte for byte, features to rounding.
+
+    The committed features come from macOS, whose log1p agrees with Java's to the bit. Linux's
+    glibc log1p can differ in the last bit, so there the features only match to 1e-12.
+    """
     export_fixture(dev_run, tmp_path, accounts=40, seed=7, edges=True)
-    for name in ("events.jsonl", "expected.jsonl"):
-        committed = gzip.decompress((SMALL / f"{name}.gz").read_bytes())
-        assert committed == (tmp_path / name).read_bytes(), name
+    events = gzip.decompress((SMALL / "events.jsonl.gz").read_bytes())
+    assert events == (tmp_path / "events.jsonl").read_bytes()
+    committed = lines(SMALL / "expected.jsonl.gz")
+    fresh = lines(tmp_path / "expected.jsonl")
+    assert [r["uetr"] for r in committed] == [r["uetr"] for r in fresh]
+    for old, new in zip(committed, fresh, strict=True):
+        assert old["features"] == pytest.approx(new["features"], rel=1e-12, abs=0), old["uetr"]
