@@ -2,12 +2,20 @@ package com.railguard.scorer.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.railguard.scorer.features.FeatureSpec;
+import com.railguard.scorer.features.FeatureVector;
+import com.railguard.scorer.model.ModelMeta;
+import com.railguard.scorer.model.ReasonCodes;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
@@ -40,6 +48,46 @@ class CliTest {
                 && first.has("calibrated")
                 && first.has("model_outcome"))
         .isTrue();
+  }
+
+  @Test
+  void parityLinesCarryModelReasons() throws Exception {
+    Path out = tmp.resolve("scores.jsonl");
+    assertThat(
+            Cli.run(
+                new String[] {
+                  "parity", "--model", MODEL, "--meta", META, "--golden", "--out", out.toString()
+                }))
+        .isZero();
+    FeatureSpec spec = FeatureSpec.load();
+    ModelMeta meta = JSON.readValue(Files.readString(Path.of(META)), ModelMeta.class);
+    Set<String> enumCodes = new HashSet<>();
+    try (InputStream in =
+        CliTest.class.getResourceAsStream("/contracts/schemas/decision.v1.schema.json")) {
+      JSON.readTree(in)
+          .at("/properties/reasons/items/enum")
+          .values()
+          .forEach(c -> enumCodes.add(c.asString()));
+    }
+    assertThat(enumCodes).contains("AMOUNT_HIGH");
+    List<String> lines = Files.readAllLines(out);
+    int withReasons = 0;
+    for (int i = 0; i < lines.size(); i++) {
+      JsonNode line = JSON.readTree(lines.get(i));
+      ModelMeta.Golden golden = meta.goldenVectors().get(i);
+      assertThat(line.get("uetr").asString()).isEqualTo(golden.uetr());
+      List<String> reasons = new ArrayList<>();
+      line.get("reasons").values().forEach(r -> reasons.add(r.asString()));
+      FeatureVector v =
+          new FeatureVector(
+              spec, golden.features().stream().mapToDouble(Double::doubleValue).toArray());
+      assertThat(reasons)
+          .hasSizeLessThanOrEqualTo(3)
+          .isSubsetOf(enumCodes)
+          .isEqualTo(ReasonCodes.from(List.of(), v, meta.reasonReference(), spec));
+      withReasons += reasons.isEmpty() ? 0 : 1;
+    }
+    assertThat(withReasons).isPositive(); // the top-scored golden vectors are unusual somewhere
   }
 
   @Test

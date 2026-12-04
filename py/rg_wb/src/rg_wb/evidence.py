@@ -50,6 +50,7 @@ class Evidence:
     mismatches: list[str]
     dataset_sha256: str  # the rebuilt dataset's
     dataset_matches: bool
+    scorer_cmd: str  # settings.rg_scorer_cmd: how PAR-002, OPS-001 and EXPL-002 run scorer.jar
 
 
 def load_artifacts(version: ModelVersion, client: Any, bucket: str) -> Artifacts:
@@ -125,4 +126,5 @@ def gather(version: ModelVersion, client: Any, settings: Settings) -> Evidence:
         mismatches=compare(artifacts.eval.get("models"), recomputed, TOLERANCE),
         dataset_sha256=dataset.sha256,
         dataset_matches=dataset.sha256 == meta["dataset_sha256"] == version.dataset_sha256,
+        scorer_cmd=settings.rg_scorer_cmd,
     )

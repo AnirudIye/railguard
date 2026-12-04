@@ -14,7 +14,6 @@ from rg_wb.suite import (
     CATALOGUE,
     CATALOGUE_ORDER,
     TESTS,
-    SuiteTestMissing,
     load_thresholds,
     run_suite,
 )
@@ -35,7 +34,7 @@ def fake_evidence(
         "logistic_regression": logistic or {},
     }
     none: Any = None
-    return Evidence(none, none, none, none, none, none, none, recomputed, [], "", True)
+    return Evidence(none, none, none, none, none, none, none, recomputed, [], "", True, "")
 
 
 def run_one(test_id: str, ev: Evidence) -> Outcome:
@@ -175,7 +174,6 @@ def test_evidence_scores_are_row_aligned_with_the_dataset(small_evidence: Eviden
     assert small_evidence.held.size == small_evidence.calibrated.size == n_test
 
 
-@pytest.mark.xfail(strict=True, raises=SuiteTestMissing, reason="PAR-001 lands in Task 8")
 def test_tier_3_marks_rob_na(small_evidence: Evidence) -> None:
     out = run_suite(small_evidence, 3, load_thresholds())
     assert list(out) == CATALOGUE_ORDER and out["ROB-001"].status is TestStatus.NA

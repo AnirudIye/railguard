@@ -2,9 +2,11 @@ package com.railguard.scorer.cli;
 
 import com.railguard.scorer.decision.DecisionPolicy;
 import com.railguard.scorer.features.FeatureSpec;
+import com.railguard.scorer.features.FeatureVector;
 import com.railguard.scorer.model.LoadedModel;
 import com.railguard.scorer.model.ModelLoadException;
 import com.railguard.scorer.model.ModelMeta;
+import com.railguard.scorer.model.ReasonCodes;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -24,8 +26,9 @@ import tools.jackson.databind.json.JsonMapper;
  * The jar's command-line modes, run without Spring (spec 9.8):
  *
  * <p>{@code parity --model <onnx> --meta <json> (--golden | --fixture <jsonl> [--expected <jsonl>])
- * [--out <jsonl>]} scores every vector and writes {uetr, raw, calibrated, model_outcome}. Where an
- * expected raw score is known it must be within 1e-5 (PAR-002), or the exit code is 1.
+ * [--out <jsonl>]} scores every vector and writes {uetr, raw, calibrated, model_outcome, reasons}.
+ * The reasons are the model's own (spec 9.5, no rule codes), which EXPL-002 compares with SHAP.
+ * Where an expected raw score is known it must be within 1e-5 (PAR-002), or the exit code is 1.
  *
  * <p>{@code bench --model <onnx> --meta <json> --vectors N [--seed S]} times N in-process scorings
  * (raw score and calibration) after 10,000 warm-up calls and prints p50, p99 and max (OPS-001).
@@ -47,13 +50,12 @@ public final class Cli {
         throw new IllegalArgumentException("usage: parity|bench --model <onnx> --meta <json> ...");
       }
       Map<String, String> options = options(Arrays.copyOfRange(args, 1, args.length));
+      FeatureSpec spec = FeatureSpec.load();
       LoadedModel model =
           LoadedModel.load(
-              Path.of(required(options, "--model")),
-              Path.of(required(options, "--meta")),
-              FeatureSpec.load());
+              Path.of(required(options, "--model")), Path.of(required(options, "--meta")), spec);
       try (model) {
-        return args[0].equals("parity") ? parity(model, options) : bench(model, options);
+        return args[0].equals("parity") ? parity(model, spec, options) : bench(model, options);
       }
     } catch (IllegalArgumentException e) {
       System.err.println(e.getMessage());
@@ -86,7 +88,8 @@ public final class Cli {
 
   private record Row(String uetr, List<Double> features, Double raw, Double calibrated) {}
 
-  private static int parity(LoadedModel model, Map<String, String> options) throws IOException {
+  private static int parity(LoadedModel model, FeatureSpec spec, Map<String, String> options)
+      throws IOException {
     List<Row> rows = new ArrayList<>();
     if (options.containsKey("--golden")) {
       for (ModelMeta.Golden g : model.meta().goldenVectors()) {
@@ -136,6 +139,11 @@ public final class Cli {
           "model_outcome",
           DecisionPolicy.modelOutcome(calibrated, model.meta().tHold(), model.meta().tBlock())
               .name());
+      FeatureVector vector =
+          new FeatureVector(
+              spec, row.features().stream().mapToDouble(Double::doubleValue).toArray());
+      line.put(
+          "reasons", ReasonCodes.from(List.of(), vector, model.meta().reasonReference(), spec));
       lines.add(JSON.writeValueAsString(line));
     }
     String out = options.get("--out");

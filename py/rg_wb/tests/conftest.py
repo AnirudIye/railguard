@@ -1,4 +1,6 @@
 import json
+import shlex
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,6 +80,9 @@ def small_evidence(small_artifacts: Path, small_run: Path) -> Evidence:
         s3_access_key="test",
         s3_secret_key="test",
         rg_runs_dir=small_run.parent,
+        # The Python fake of scorer.jar, so the Python tests never need the jar (Ruling R11).
+        rg_scorer_cmd=f"{shlex.quote(sys.executable)} "
+        f"{shlex.quote(str(Path(__file__).with_name('fake_scorer.py')))}",
     )
     with mock_aws():
         client = boto3.client("s3", region_name="us-east-1")
