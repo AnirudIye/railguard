@@ -1,12 +1,23 @@
+import re
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+import polars as pl
 import pytest
 
 from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
 from rg_wb.evidence import Evidence
-from rg_wb.suite import CATALOGUE_ORDER, TESTS, SuiteTestMissing, load_thresholds, run_suite
+from rg_wb.suite import (
+    CATALOGUE,
+    CATALOGUE_ORDER,
+    TESTS,
+    SuiteTestMissing,
+    load_thresholds,
+    run_suite,
+)
 from rg_wb.suite.perf import perf_004
 from rg_wb.suite.registry import Outcome
 from rg_wb.suite.stab import bin_edges, psi
@@ -118,6 +129,50 @@ def test_stab_outcomes_on_the_small_model(small_evidence: Evidence) -> None:
     out = run_one("STAB-002", small_evidence)
     assert set(out.details["csi"]) == set(load_feature_spec().names)
     assert out.value == max(out.details["csi"].values())
+
+
+def test_a_nan_psi_or_csi_never_passes(small_evidence: Evidence) -> None:
+    empty = small_evidence.dataset.frame.filter(pl.col("split") == "nothing")
+    ev = replace(
+        small_evidence,
+        raw={"train": small_evidence.raw["train"], "test": small_evidence.raw["test"][:0]},
+        dataset=replace(
+            small_evidence.dataset,
+            frame=pl.concat(
+                [small_evidence.dataset.frame.filter(pl.col("split") == "train"), empty]
+            ),
+        ),
+    )
+    assert run_one("STAB-001", ev).status is TestStatus.FAIL
+    out = run_one("STAB-002", ev)
+    assert out.status is TestStatus.WARN and set(out.details["over"]) == set(
+        load_feature_spec().names
+    )
+
+
+def test_catalogue_titles_are_the_spec_rows() -> None:
+    spec = (Path(__file__).parents[3] / "RAILGUARD_SPEC.md").read_text()
+    rows = dict(
+        re.findall(
+            r"^\| ((?:DATA|PERF|CAL|STAB|ROB|EXPL|PAR|OPS|FAIR|DOC)-\d+) \| (.+?) \|", spec, re.M
+        )
+    )
+    assert list(rows) == CATALOGUE_ORDER
+    assert {k: v for k, v in CATALOGUE.items() if k != "PERF-004"} == {
+        k: v for k, v in rows.items() if k != "PERF-004"
+    }
+    assert CATALOGUE["PERF-004"] == "Daily recall across the test window"  # D8
+
+
+def test_evidence_scores_are_row_aligned_with_the_dataset(small_evidence: Evidence) -> None:
+    frame = small_evidence.dataset.frame
+    for split, scores in (
+        ("train", small_evidence.raw["train"]),
+        ("test", small_evidence.raw["test"]),
+    ):
+        assert scores.size == frame.filter(pl.col("split") == split).height
+    n_test = small_evidence.raw["test"].size
+    assert small_evidence.held.size == small_evidence.calibrated.size == n_test
 
 
 @pytest.mark.xfail(strict=True, raises=SuiteTestMissing, reason="PAR-001 lands in Task 8")

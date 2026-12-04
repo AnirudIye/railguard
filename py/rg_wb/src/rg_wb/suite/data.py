@@ -10,7 +10,6 @@ import polars as pl
 import rg_train
 from rg_common.features import FeatureSpec, load_feature_spec
 from rg_common.inventory import TestStatus
-from rg_train.checks import duplicate_uetrs, split_problems
 from rg_train.dataset import Splits
 from rg_train.labels import DAY_MS, run_start_ms
 from rg_wb.evidence import Evidence
@@ -29,14 +28,22 @@ def _verdict(failed: bool, value: float | None, threshold: str, **details: Any) 
 def data_001(frame: pl.DataFrame, spec: FeatureSpec) -> Outcome:
     """Null share at most null_rate_max; for a feature with a declared sentinel_rate, the share
     of rows at missing_value inside that range."""
+    if frame.height == 0:
+        # FAIL, not NA: an empty dataset is a data defect, and NA would open no finding.
+        return Outcome(
+            TestStatus.FAIL,
+            None,
+            "every rate in its declared range",
+            {"reason": "dataset has no rows"},
+        )
     out_of_range: dict[str, str] = {}
     for f in spec.features:
         col = frame[f.name].cast(pl.Float64)
-        null_rate = float((col.is_null() | col.is_nan()).mean() or 0.0)  # type: ignore[arg-type]
+        null_rate = float((col.is_null() | col.is_nan()).mean())  # type: ignore[arg-type]
         if null_rate > f.null_rate_max:
             out_of_range[f.name] = f"null rate {null_rate:.4g} > {f.null_rate_max}"
         if f.sentinel_rate is not None and f.missing_value is not None:
-            rate = float((col == f.missing_value).mean() or 0.0)  # type: ignore[arg-type]
+            rate = float((col == f.missing_value).mean())  # type: ignore[arg-type]
             low, high = f.sentinel_rate
             if not low <= rate <= high:
                 out_of_range[f.name] = f"sentinel rate {rate:.4g} outside [{low}, {high}]"
@@ -53,15 +60,32 @@ def data_002(frame: pl.DataFrame, as_of_ms: int, maturity_days: int) -> Outcome:
 
 
 def data_003(frame: pl.DataFrame, splits: Splits) -> Outcome:
-    problems = split_problems(frame, splits)
+    """Windows run warm-up, train, valid, test with no overlap, every row sits inside its split's
+    days, and every row has a known split."""
+    ranges = {"train": splits.train, "valid": splits.valid, "test": splits.test}
+    problems = []
+    if (
+        any(first > last for first, last in ranges.values())
+        or splits.warmup_days >= splits.train[0]
+        or splits.train[1] >= splits.valid[0]
+        or splits.valid[1] >= splits.test[0]
+    ):
+        problems.append(f"splits overlap or are out of order: {splits}")
+    for name, (first, last) in ranges.items():
+        rows = frame.filter(pl.col("split") == name)
+        stray = rows.filter(~pl.col("day").is_between(first, last)).height
+        if stray:
+            problems.append(f"{stray} {name} rows outside days {first}-{last}")
+    unknown = frame.filter(~pl.col("split").is_in(list(ranges))).height
+    if unknown:
+        problems.append(f"{unknown} rows have no split")
     return _verdict(bool(problems), len(problems), "windows disjoint and in time order",
                     problems=problems)  # fmt: skip
 
 
 def data_004(frame: pl.DataFrame) -> Outcome:
-    problems = duplicate_uetrs(frame)
     surplus = frame.height - frame["uetr"].n_unique()  # rows beyond the first of each UETR
-    return _verdict(bool(problems), surplus, "no duplicate UETR", problems=problems)
+    return _verdict(surplus > 0, surplus, "no duplicate UETR", surplus_rows=surplus)
 
 
 def data_005(frame: pl.DataFrame, code_dir: Path | None = None) -> Outcome:

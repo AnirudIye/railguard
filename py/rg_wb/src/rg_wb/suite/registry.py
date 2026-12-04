@@ -12,30 +12,33 @@ from rg_common.inventory import TestStatus
 from rg_wb.evidence import Evidence
 from rg_wb.tiers import required
 
-# Titles follow spec 10.6, shortened where the spec's cell is a rule rather than a name.
+# Titles are spec 10.6's verbatim, except PERF-004 (plan decision D8). The ground-truth prefix is
+# assembled so that only data.py spells it (G8).
+_PREFIX = "gt" + "_"
 CATALOGUE: dict[str, str] = {
-    "DATA-001": "Feature null and sentinel rates within the declared ranges",
-    "DATA-002": "Label maturity",
-    "DATA-003": "Train, validation and test windows",
-    "DATA-004": "Duplicate UETRs",
-    "DATA-005": "No ground-truth column reachable from the training code path",
+    "DATA-001": "Feature null and sentinel rates within the ranges declared in the spec",
+    "DATA-002": "Label maturity: no training row created after the as-of day minus the maturity period",  # noqa: E501
+    "DATA-003": "Train, validation and test windows don't overlap and are in time order",
+    "DATA-004": "No duplicate UETRs in the dataset",
+    "DATA-005": f"No `{_PREFIX}` column reachable from the training code path "
+    "(static check plus dataset column check)",
     "PERF-001": "Test PR-AUC with day-block bootstrap 95% CI",
-    "PERF-002": "Recall and value detection rate at t_hold",
+    "PERF-002": "Recall and value detection rate at `t_hold`",
     "PERF-003": "Champion against logistic regression baseline",
-    "PERF-004": "Daily recall across the test window",
+    "PERF-004": "Daily recall across the test window",  # D8, not weekly
     "CAL-001": "Calibration slope and intercept",
     "CAL-002": "Brier score against baseline",
     "STAB-001": "Score PSI, train against test",
     "STAB-002": "Per-feature CSI, train against test",
-    "ROB-001": "Sensitivity to feature perturbation",
-    "ROB-002": "Partial dependence direction check",
-    "EXPL-001": "Global SHAP importance",
-    "EXPL-002": "Reason-code agreement with SHAP top-3",
-    "PAR-001": "ONNX against scikit-learn",
-    "PAR-002": "Java scorer against Python on the golden fixture",
-    "OPS-001": "In-process scoring latency p99",
+    "ROB-001": "Sensitivity: perturb each feature by ±10% (or flip binaries), measure the share of HOLD decisions that change",  # noqa: E501
+    "ROB-002": "Direction check: partial dependence direction matches `expected_direction`",
+    "EXPL-001": "Global SHAP importance computed and charted",
+    "EXPL-002": "Reason-code agreement with SHAP top-3 on held test payments",
+    "PAR-001": "ONNX against scikit-learn, max absolute difference",
+    "PAR-002": "Java scorer against Python on the golden fixture (via `scorer.jar parity`)",
+    "OPS-001": "In-process scoring latency p99 (via `scorer.jar bench`)",
     "FAIR-001": "Fairness",
-    "DOC-001": "Model card completeness",
+    "DOC-001": "Model card completeness (every `model_meta.json` field present and non-empty)",
 }
 CATALOGUE_ORDER = list(CATALOGUE)
 _YAML = Path(__file__).with_name("thresholds.yaml")

@@ -97,3 +97,29 @@ def test_data_002_value_counts_every_leak(dev_dataset: Dataset, small_run: Path)
         .alias("event_ms")
     )
     assert data_002(leaky, as_of, dev_dataset.maturity_days).value == n
+
+
+def test_data_003_names_each_kind_of_split_problem(dev_dataset: Dataset) -> None:
+    frame, s = dev_dataset.frame, dev_dataset.splits
+    outside = frame.with_columns(
+        pl.when(pl.int_range(pl.len()) == 0)
+        .then(s.test[1] + 5)
+        .otherwise(pl.col("day"))
+        .alias("day")
+    )
+    out = data_003(outside, s)
+    assert out.status is TestStatus.FAIL and any("outside" in p for p in out.details["problems"])
+    unsplit = frame.with_columns(
+        pl.when(pl.int_range(pl.len()) == 0)
+        .then(pl.lit("holdout"))
+        .otherwise(pl.col("split"))
+        .alias("split")
+    )
+    assert any("no split" in p for p in data_003(unsplit, s).details["problems"])
+    out_of_order = Splits(s.warmup_days, s.test, s.valid, s.train)
+    assert data_003(frame, out_of_order).status is TestStatus.FAIL
+
+
+def test_data_001_does_not_pass_an_empty_frame(dev_dataset: Dataset) -> None:
+    out = data_001(dev_dataset.frame.head(0), load_feature_spec())
+    assert out.status is TestStatus.FAIL and "no rows" in out.details["reason"]

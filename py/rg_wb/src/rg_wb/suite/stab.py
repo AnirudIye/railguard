@@ -28,6 +28,8 @@ def psi(expected: Floats, actual: Floats, bins: int, floor: float) -> float:
     edges = bin_edges(expected, bins)
 
     def shares(x: Floats) -> Floats:
+        if x.size == 0:  # no sample, no shares: the PSI is NaN, and no test passes on it
+            return np.full(edges.size + 1, np.nan)
         n = np.bincount(np.searchsorted(edges, x, side="left"), minlength=edges.size + 1)
         return np.maximum(n / x.size, floor)
 
@@ -39,6 +41,8 @@ def psi(expected: Floats, actual: Floats, bins: int, floor: float) -> float:
 def stab_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     cfg = thresholds["STAB-001"]
     value = psi(ev.raw["train"], ev.raw["test"], cfg["bins"], cfg["floor"])
+    if np.isnan(value):  # an empty split: no number is never a pass
+        return Outcome(TestStatus.FAIL, None, "PSI undefined", {"reason": "empty sample"})
     status = (
         TestStatus.PASS if value < cfg["warn"]
         else TestStatus.WARN if value <= cfg["fail"]
@@ -61,7 +65,7 @@ def stab_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
         )
         for name in load_feature_spec().names
     }
-    worst = max(csi.values())
-    status = TestStatus.WARN if worst > cfg["warn"] else TestStatus.PASS
-    over = sorted(n for n, v in csi.items() if v > cfg["warn"])
+    over = sorted(n for n, v in csi.items() if not v <= cfg["warn"])  # a NaN CSI counts as over
+    worst = float(np.nanmax(list(csi.values()))) if not np.isnan(list(csi.values())).all() else None
+    status = TestStatus.WARN if over else TestStatus.PASS
     return Outcome(status, worst, f"WARN on any CSI > {cfg['warn']}", {"csi": csi, "over": over})
