@@ -399,6 +399,7 @@ M4 demo passed.
 ```
 
 - History: on 3 Dec 2026, at Anirud's request, every commit was rewritten to author and committer `AnirudIye <iyengar.anirud@gmail.com>` (trees, messages and dates unchanged), and `main`, `m0-bootstrap` and `m1-walking-skeleton` were force-pushed. Commit IDs in this file and the ADRs now name the rewritten commits. The `git_commit` field in `artifacts/v1` to `v5` still names the old ones.
+- CI: M2 to M4 were first pushed on 3 Dec 2026, and the Python job had failed on every commit from the first M2 rule commit on. Two tests were tied to the laptop. The reference speed check took 14 to 19 s on CI's small runner with coverage on, against a 10 s limit (1.3 s on the laptop); its limit is now 60 s. The committed parity fixture was compared byte for byte, but Linux's glibc `log1p` differs from macOS's in the last bit for some payments; its features are now compared to 1e-12, and events still byte for byte. The committed fixture stays the macOS one, which matches Java's `Math.log1p` exactly.
 - Stubs in place: the file model source (M6), the registry-api stub (M6). R000 is gone.
 - Open: items 9 and 10 are new in M4, and items 5 to 8 are closed.
 - Next: M5, the validation workbench. Its detailed plan comes first.

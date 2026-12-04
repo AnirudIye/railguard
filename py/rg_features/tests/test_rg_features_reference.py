@@ -187,4 +187,5 @@ def test_reference_speed_on_10k_payments() -> None:
     stream = [payment(i, T0 + i * 1_000, i % 6, (i + 1) % 6) for i in range(10_000)]
     started = time.perf_counter()
     features(stream)
-    assert time.perf_counter() - started < 10
+    # 1.3 s on the laptop; CI's small runner with coverage on takes up to 19 s.
+    assert time.perf_counter() - started < 60
