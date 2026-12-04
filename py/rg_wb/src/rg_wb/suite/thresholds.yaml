@@ -1,0 +1,13 @@
+suite_version: "1"
+recompute_tolerance: 1.0e-6
+PERF-004: {warn_below_share_of_mean: 0.5}
+CAL-001: {slope: [0.8, 1.2], intercept_abs_max: 0.5}
+STAB-001: {warn: 0.10, fail: 0.25, bins: 10, floor: 1.0e-4}
+STAB-002: {warn: 0.25, bins: 10, floor: 1.0e-4}
+ROB-001: {perturbation: 0.10, warn_flip_share: 0.05}
+ROB-002: {rows: 2000, grid: 9, seed: 7}
+EXPL-001: {rows: 2000, seed: 7}
+EXPL-002: {warn_below: 0.60, max_payments: 2000, seed: 7}
+PAR-001: {fail_above: 1.0e-5}
+PAR-002: {fail_above: 1.0e-5}
+OPS-001: {warn_p99_ms: 2.0, vectors: 100000}

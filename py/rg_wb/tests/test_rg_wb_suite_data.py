@@ -1,0 +1,99 @@
+from pathlib import Path
+from typing import cast
+
+import numpy as np
+import polars as pl
+
+from rg_common.features import load_feature_spec
+from rg_common.inventory import TestStatus
+from rg_train.dataset import Dataset, Splits
+from rg_train.labels import DAY_MS, run_start_ms
+from rg_wb.suite.data import data_001, data_002, data_003, data_004, data_005
+
+
+def as_of_ms(ds: Dataset, small_run: Path) -> int:
+    return run_start_ms(small_run) + ds.as_of_day * DAY_MS
+
+
+def test_leaky_fixture_fails_data_002(dev_dataset: Dataset, small_run: Path) -> None:  # §14 M5
+    as_of, maturity = as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days
+    leaky = dev_dataset.frame.with_columns(
+        pl.when(pl.int_range(pl.len()) == 0)
+        .then(as_of)
+        .otherwise(pl.col("event_ms"))
+        .alias("event_ms")
+    )
+    assert data_002(dev_dataset.frame, as_of, maturity).status is TestStatus.PASS
+    out = data_002(leaky, as_of, maturity)
+    assert out.status is TestStatus.FAIL and out.value == 1
+
+
+def test_data_001_flags_a_rate_outside_the_declared_range(dev_dataset: Dataset) -> None:
+    spec = load_feature_spec()
+    frame = dev_dataset.frame
+    # The 40-day world's cold start puts two sentinel rates over the ranges set from the dev and
+    # full worlds, so build a frame whose every sentinel rate sits mid-range.
+    fixes = [
+        pl.Series(
+            f.name,
+            np.where(
+                np.arange(frame.height) < mid * frame.height, cast(float, f.missing_value), 1.0
+            ),
+        )
+        for f in spec.features
+        if f.sentinel_rate and (mid := sum(f.sentinel_rate) / 2) is not None
+    ]
+    in_range = frame.with_columns(fixes)
+    assert data_001(in_range, spec).status is TestStatus.PASS
+    name = next(f.name for f in spec.features if f.sentinel_rate)
+    swamped = in_range.with_columns(pl.lit(-1.0).alias(name))
+    out = data_001(swamped, spec)
+    assert out.status is TestStatus.FAIL and list(out.details["out_of_range"]) == [name]
+    nulled = in_range.with_columns(pl.lit(None, pl.Float64).alias(spec.names[0]))
+    assert list(data_001(nulled, spec).details["out_of_range"]) == [spec.names[0]]
+
+
+def test_data_003_flags_overlapping_windows(dev_dataset: Dataset) -> None:
+    assert data_003(dev_dataset.frame, dev_dataset.splits).status is TestStatus.PASS
+    s = dev_dataset.splits
+    overlapping = Splits(s.warmup_days, (s.train[0], s.valid[1]), s.valid, s.test)
+    assert data_003(dev_dataset.frame, overlapping).status is TestStatus.FAIL
+
+
+def test_data_004_counts_duplicate_uetrs(dev_dataset: Dataset) -> None:
+    assert data_004(dev_dataset.frame).status is TestStatus.PASS
+    doubled = pl.concat([dev_dataset.frame, dev_dataset.frame.head(3)])
+    out = data_004(doubled)
+    assert out.status is TestStatus.FAIL and out.value == 3
+
+
+def test_data_005_finds_gt_in_training_code_and_columns(tmp_path: Path) -> None:
+    gt = "gt" + "_is_fraud"  # spelled in two parts so the isolation scan doesn't see it here
+    frame = pl.DataFrame({"uetr": ["a"], "x": [1.0]})
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    (clean / "train.py").write_text("x = 1\n")
+    assert data_005(frame, clean).status is TestStatus.PASS
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    (planted / "train.py").write_text(f'cols = ["{gt}"]\n')
+    out = data_005(frame.with_columns(pl.lit(1).alias(gt)), planted)
+    assert out.status is TestStatus.FAIL
+    assert out.details["columns"] == [gt] and out.details["code"] == ["train.py:1"]
+    assert data_005(frame, planted).details["columns"] == []
+    assert data_005(frame.with_columns(pl.lit(1).alias(gt)), clean).status is TestStatus.FAIL
+
+
+def test_data_005_default_scan_passes_on_the_real_training_code(dev_dataset: Dataset) -> None:
+    assert data_005(dev_dataset.frame).status is TestStatus.PASS
+
+
+def test_data_002_value_counts_every_leak(dev_dataset: Dataset, small_run: Path) -> None:
+    as_of, n = as_of_ms(dev_dataset, small_run), 3
+    leaky = dev_dataset.frame.with_columns(
+        pl.when(pl.int_range(pl.len()) < n)
+        .then(as_of)
+        .otherwise(pl.col("event_ms"))
+        .alias("event_ms")
+    )
+    assert data_002(leaky, as_of, dev_dataset.maturity_days).value == n

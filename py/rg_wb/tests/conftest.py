@@ -12,6 +12,7 @@ from typer.testing import CliRunner, Result
 from rg_common.inventory import Level, Model, ModelVersion, Status
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
+from rg_train.dataset import Dataset, build_dataset
 from rg_train.submit import SUBMITTED_FILES, submit
 from rg_wb.cli import app
 from rg_wb.evidence import Evidence, gather
@@ -104,3 +105,9 @@ def cli(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callabl
     }
     runner = CliRunner()
     return lambda *args: runner.invoke(app, list(args), env=env)
+
+
+@pytest.fixture(scope="session")
+def dev_dataset(small_run: Path) -> Dataset:
+    """The dataset rebuilt from the small world as of day 70, once per session."""
+    return build_dataset(small_run, 70)

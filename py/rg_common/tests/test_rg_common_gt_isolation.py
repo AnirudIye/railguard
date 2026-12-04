@@ -8,6 +8,7 @@ ALLOWED = (
     "rg_sim/",
     "rg_train/src/rg_train/honesty.py",
     "rg_train/src/rg_train/checks.py",  # DATA-005 rejects gt_ columns by name; it reads none
+    "rg_wb/src/rg_wb/suite/data.py",  # DATA-005 searches the training code for the prefix
     "rg_train/tests/",
     "rg_features/tests/",
     "rg_common/tests/test_rg_common_gt_isolation.py",
