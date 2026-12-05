@@ -14,6 +14,7 @@ dependencies = [
     "scikit-learn==1.9.1",
     "shap==0.54.1",
     "typer==0.29.3",
+    "weasyprint==70.0",  # optional at run time: PDF only when its system libraries load
 ]
 
 [project.scripts]

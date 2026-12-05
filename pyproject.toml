@@ -35,7 +35,7 @@ python_version = "3.12"
 [[tool.mypy.overrides]]
 module = [
     "sklearn.*", "skl2onnx.*", "onnxruntime.*", "lxml.*", "shap.*",
-    "boto3.*", "botocore.*", "moto.*", "joblib.*", "testcontainers.*",
+    "boto3.*", "botocore.*", "moto.*", "joblib.*", "testcontainers.*", "weasyprint.*",
 ]
 ignore_missing_imports = true
 

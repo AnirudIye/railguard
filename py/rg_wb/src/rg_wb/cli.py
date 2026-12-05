@@ -1,5 +1,6 @@
 """rg-wb: the model-risk workbench. All data is synthetic."""
 
+import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
@@ -17,24 +18,30 @@ from rg_common.inventory import (
     Model,
     ModelVersion,
     Severity,
+    TestResult,
     ValidationRun,
     make_engine,
 )
+from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri, s3_client
 from rg_common.settings import Settings
+from rg_train.evaluate import BANNER
 from rg_wb import actions
 from rg_wb import db as wb_db
 from rg_wb.identity import IdentityError, resolve
+from rg_wb.validate import validate
 
 app = typer.Typer(help="Railguard model-risk workbench. All data is synthetic.")
 db_app = typer.Typer(help="Inventory database.")
 model_app = typer.Typer(help="Registered models.")
 version_app = typer.Typer(help="Model versions.")
 finding_app = typer.Typer(help="Validation and monitoring findings.")
+report_app = typer.Typer(help="Validation reports.")
 audit_app = typer.Typer(help="The audit log.")
 app.add_typer(db_app, name="db")
 app.add_typer(model_app, name="model")
 app.add_typer(version_app, name="version")
 app.add_typer(finding_app, name="finding")
+app.add_typer(report_app, name="report")
 app.add_typer(audit_app, name="audit")
 
 
@@ -59,7 +66,7 @@ def _work(ctx: typer.Context, *, write: bool = False) -> Iterator[tuple[Session,
             actor = resolve(ctx.obj, settings) if write else ""
             yield session, actor
             session.commit()
-    except (actions.ActionError, IdentityError) as e:
+    except (actions.ActionError, IdentityError, IntegrityError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
     finally:
@@ -158,6 +165,48 @@ def version_show(ctx: typer.Context, name: str, version: int) -> None:
         )
         if approval:
             typer.echo(f"approval:   {approval.decision.value} by {approval.approver}")
+
+
+@app.command("validate")
+def validate_cmd(ctx: typer.Context, name: str, version: int) -> None:
+    """Run the validation suite on a submitted version and write its report."""
+    typer.echo(BANNER)
+    settings = Settings()  # type: ignore[call-arg]
+    with _work(ctx, write=True) as (session, actor):
+        run = validate(
+            session, s3_client(settings), settings, name=name, version=version, actor=actor
+        )
+        for r in session.scalars(
+            select(TestResult).where(TestResult.run_id == run.id).order_by(TestResult.id)
+        ):
+            value = "" if r.value is None else f"{r.value:.4g}"
+            threshold = (r.details or {}).get("threshold") or ""
+            typer.echo(f"{r.test_id:<9} {r.status.value:<4}  {value:<10}  {threshold}")
+        assert run.result is not None  # validate always sets it
+        typer.echo(f"result: {run.result.value}")
+        typer.echo(f"report: {run.report_uri} (sha256 {run.report_sha256})")
+
+
+@report_app.command("open")
+def report_open(ctx: typer.Context, name: str, version: int) -> None:
+    """Download the latest validation report, check its sha256 and open it in a browser."""
+    settings = Settings()  # type: ignore[call-arg]
+    with _work(ctx) as (session, _):
+        v = _version(session, name, version)
+        run = session.scalar(
+            select(ValidationRun)
+            .where(ValidationRun.version_id == v.id)
+            .order_by(ValidationRun.id.desc())
+        )
+        if run is None or run.report_uri is None or run.report_sha256 is None:
+            raise actions.ActionError(f"{name} v{version} has no validation report")
+        bucket, key = parse_s3_uri(run.report_uri)
+        html = get_verified(s3_client(settings), bucket, key, run.report_sha256)
+        path = (settings.rg_reports_dir / key.removeprefix("reports/")).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(html)
+        webbrowser.open(path.as_uri())
+        typer.echo(f"opened {path}")
 
 
 @finding_app.command("list")

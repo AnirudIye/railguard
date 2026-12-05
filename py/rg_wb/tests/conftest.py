@@ -11,13 +11,27 @@ from moto import mock_aws
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner, Result
 
-from rg_common.inventory import Level, Model, ModelVersion, Status
+from rg_common.inventory import Level, Model, ModelVersion, Status, TestStatus
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
 from rg_train.dataset import Dataset, build_dataset
 from rg_train.submit import SUBMITTED_FILES, submit
+from rg_wb import validate as validate_module
 from rg_wb.cli import app
 from rg_wb.evidence import Evidence, gather
+from rg_wb.suite import CATALOGUE_ORDER, TESTS, Outcome
+from rg_wb.validate import validate
+
+# The Python fake of scorer.jar, so the Python tests never need the jar (Ruling R11).
+FAKE_SCORER_CMD = (
+    f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).with_name('fake_scorer.py')))}"
+)
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """The shared settings with scorer.jar replaced by its Python fake."""
+    return settings.model_copy(update={"rg_scorer_cmd": FAKE_SCORER_CMD})
 
 
 @pytest.fixture
@@ -80,9 +94,7 @@ def small_evidence(small_artifacts: Path, small_run: Path) -> Evidence:
         s3_access_key="test",
         s3_secret_key="test",
         rg_runs_dir=small_run.parent,
-        # The Python fake of scorer.jar, so the Python tests never need the jar (Ruling R11).
-        rg_scorer_cmd=f"{shlex.quote(sys.executable)} "
-        f"{shlex.quote(str(Path(__file__).with_name('fake_scorer.py')))}",
+        rg_scorer_cmd=FAKE_SCORER_CMD,
     )
     with mock_aws():
         client = boto3.client("s3", region_name="us-east-1")
@@ -116,3 +128,36 @@ def cli(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callabl
 def dev_dataset(small_run: Path) -> Dataset:
     """The dataset rebuilt from the small world as of day 70, once per session."""
     return build_dataset(small_run, 70)
+
+
+@pytest.fixture
+def stub_suite(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Replaces the suite validate runs (Ruling R9): the tests named run for real, with the
+    thresholds validate passes them; every other test PASSes."""
+
+    def install(*real: str) -> None:
+        def run_suite(ev: Evidence, tier: int, thresholds: Any) -> dict[str, Outcome]:
+            return {
+                t: TESTS[t].run(ev, thresholds)
+                if t in real
+                else Outcome(TestStatus.PASS, 0.0, "stub")
+                for t in CATALOGUE_ORDER
+            }
+
+        monkeypatch.setattr(validate_module, "run_suite", run_suite)
+
+    return install
+
+
+@pytest.fixture
+def validated(
+    settings: Settings,
+    session: Session,
+    s3: Any,
+    submitted: ModelVersion,
+    stub_suite: Callable[..., None],
+) -> ModelVersion:
+    """submitted, then validated with every test passing: VALIDATED_PASS, committed."""
+    stub_suite()
+    validate(session, s3, settings, name="fraud_gbm", version=1, actor="anirud.validator")
+    return submitted
