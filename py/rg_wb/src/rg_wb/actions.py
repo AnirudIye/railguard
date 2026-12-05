@@ -1,12 +1,16 @@
 """Workbench actions. They add and flush but never commit; the caller owns the transaction."""
 
+import json
 import re
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rg_common.inventory import (
+    Approval,
+    ApprovalDecision,
     Finding,
     FindingSource,
     FindingStatus,
@@ -14,10 +18,16 @@ from rg_common.inventory import (
     Model,
     ModelVersion,
     Severity,
+    Status,
+    ValidationRun,
     audit,
+    transition,
 )
+from rg_common.objectstore import get_verified, parse_s3_uri, put_bytes, s3_uri
+from rg_common.settings import Settings
 from rg_wb.identity import refuse_developer
-from rg_wb.tiers import tier_for
+from rg_wb.report.render import render_html
+from rg_wb.tiers import TIER_RULES, tier_for
 
 # Model names become object keys and folders under rg_reports_dir, so nothing that leaves them.
 MODEL_NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
@@ -126,3 +136,107 @@ def close_finding(session: Session, *, actor: str, finding_id: int, resolution: 
         payload={"resolution": resolution},
     )
     return finding
+
+
+def approve(
+    session: Session, client: Any, settings: Settings, *, name: str, version: int, actor: str,
+    conditions: str,
+) -> Approval:  # fmt: skip
+    return _decide(session, client, settings, ApprovalDecision.APPROVE, name, version, actor,
+                   conditions)  # fmt: skip
+
+
+def reject(
+    session: Session, client: Any, settings: Settings, *, name: str, version: int, actor: str,
+    reason: str,
+) -> Approval:  # fmt: skip
+    if not reason.strip():
+        raise ActionError("rejecting a version needs a non-empty reason")
+    return _decide(session, client, settings, ApprovalDecision.REJECT, name, version, actor, reason)
+
+
+def _decide(
+    session: Session, client: Any, settings: Settings, decision: ApprovalDecision, name: str,
+    number: int, actor: str, conditions: str,
+) -> Approval:  # fmt: skip
+    """The second-line decision (spec 4.3), in one transaction the caller commits. The signed
+    report goes to the object store first, so a failure later leaves only an unreferenced file."""
+    found = session.execute(
+        select(Model, ModelVersion)
+        .join(ModelVersion, ModelVersion.model_id == Model.id)
+        .where(Model.name == name, ModelVersion.version == number)
+    ).one_or_none()
+    if found is None:
+        raise ActionError(f"{name} has no version {number}")
+    model, mv = found
+    verb = decision.value.lower()
+    refuse_developer(actor, mv.developer, verb, what="approval")
+    allowed = (Status.VALIDATED_PASS,) if decision is ApprovalDecision.APPROVE else (
+        Status.VALIDATED_PASS, Status.VALIDATED_FAIL)  # fmt: skip
+    if mv.status not in allowed:
+        retire = mv.status is Status.APPROVED and decision is ApprovalDecision.REJECT
+        hint = " (an approved version is retired, not rejected: M6)" if retire else ""
+        raise ActionError(
+            f"cannot {verb} {name} v{number}: status is {mv.status.value}, not "
+            f"{' or '.join(s.value for s in allowed)}{hint}"
+        )
+    if decision is ApprovalDecision.APPROVE:
+        high = session.scalars(
+            select(Finding.id).where(
+                Finding.version_id == mv.id,
+                Finding.severity == Severity.HIGH,
+                Finding.status == FindingStatus.OPEN,
+            ).order_by(Finding.id)
+        ).all()  # fmt: skip
+        if high:
+            raise ActionError(
+                f"cannot approve {name} v{number}: open HIGH findings "
+                + ", ".join(f"#{i}" for i in high)
+                + "; close them first"
+            )
+    run = session.scalar(
+        select(ValidationRun)
+        .where(ValidationRun.version_id == mv.id)
+        .order_by(ValidationRun.id.desc())
+    )
+    assert run is not None and run.summary and run.report_uri and run.report_sha256  # VALIDATED_*
+    decided_at = datetime.now(UTC)
+    days = TIER_RULES[model.risk_tier].revalidate_days
+    approval = Approval(
+        version_id=mv.id,
+        approver=actor,
+        decision=decision,
+        conditions=conditions,
+        decided_at=decided_at,
+        revalidate_by_sim_day=mv.meta["label_as_of_day"] + days
+        if decision is ApprovalDecision.APPROVE
+        else None,
+    )  # fmt: skip
+    session.add(approval)
+    transition(
+        session, mv, Status.APPROVED if decision is ApprovalDecision.APPROVE else Status.REJECTED,
+        actor=actor, payload={"run_id": run.id},
+    )  # fmt: skip
+    bucket, key = parse_s3_uri(run.report_uri)
+    context = json.loads(get_verified(client, bucket, f"{key.rsplit('/', 1)[0]}/context.json",
+                                      run.summary["context_sha256"]))  # fmt: skip
+    html = render_html(context, {"decision": decision.value, "approver": actor,
+                                 "decided_at": f"{decided_at:%F %T} UTC",
+                                 "conditions": conditions}).encode()  # fmt: skip
+    folder = f"{model.name}/{mv.version}/run-{run.id}"
+    new_sha = put_bytes(client, bucket, f"reports/{folder}/report-signed.html", html)
+    local = settings.rg_reports_dir / folder / "report-signed.html"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_bytes(html)
+    old_sha = run.report_sha256
+    run.report_uri = s3_uri(bucket, f"reports/{folder}/report-signed.html")
+    run.report_sha256 = new_sha
+    session.flush()
+    audit(
+        session, actor=actor, action=f"approval.{decision.value}", entity="model_version",
+        entity_id=mv.id,
+        payload={"approval_id": approval.id, "conditions": conditions, "run_id": run.id,
+                 "old_report_sha256": old_sha, "new_report_sha256": new_sha,
+                 "revalidate_by_sim_day": approval.revalidate_by_sim_day},
+    )  # fmt: skip
+    return approval

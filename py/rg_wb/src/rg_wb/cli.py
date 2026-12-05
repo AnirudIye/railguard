@@ -186,6 +186,30 @@ def validate_cmd(ctx: typer.Context, name: str, version: int) -> None:
         typer.echo(f"report: {run.report_uri} (sha256 {run.report_sha256})")
 
 
+@app.command("approve")
+def approve_cmd(
+    ctx: typer.Context, name: str, version: int, conditions: Annotated[str, typer.Option()]
+) -> None:
+    """Approve a validated version, not as its developer; signs the report."""
+    settings = Settings()  # type: ignore[call-arg]
+    with _work(ctx, write=True) as (session, actor):
+        a = actions.approve(session, s3_client(settings), settings, name=name, version=version,
+                            actor=actor, conditions=conditions)  # fmt: skip
+        typer.echo(f"approved {name} v{version}; revalidate by sim-day {a.revalidate_by_sim_day}")
+
+
+@app.command("reject")
+def reject_cmd(
+    ctx: typer.Context, name: str, version: int, reason: Annotated[str, typer.Option()]
+) -> None:
+    """Reject a validated version, not as its developer; signs the report."""
+    settings = Settings()  # type: ignore[call-arg]
+    with _work(ctx, write=True) as (session, actor):
+        actions.reject(session, s3_client(settings), settings, name=name, version=version,
+                       actor=actor, reason=reason)  # fmt: skip
+        typer.echo(f"rejected {name} v{version}")
+
+
 @report_app.command("open")
 def report_open(ctx: typer.Context, name: str, version: int) -> None:
     """Download the latest validation report, check its sha256 and open it in a browser."""

@@ -15,9 +15,9 @@ def resolve(as_: str | None, settings: Settings) -> str:
     return actor
 
 
-def refuse_developer(actor: str, developer: str, action: str) -> None:
+def refuse_developer(actor: str, developer: str, action: str, *, what: str = "validation") -> None:
     if actor == developer:
         raise IdentityError(
             f"cannot {action}: {actor} developed this version; "
-            "validation must be independent (spec 10.1)"
+            f"{what} must be independent (spec 10.1)"
         )
