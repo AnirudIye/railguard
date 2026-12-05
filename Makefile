@@ -5,7 +5,8 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
+	validate approve demo-m5
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -70,6 +71,22 @@ demo-m3:
 
 demo-m4:
 	scripts/demo-m4.sh
+
+# The workbench as the validator (spec 10.1), whose identity Settings reads from the environment or
+# .env. For example: make validate VERSION=6, then make approve VERSION=6 CONDITIONS="...".
+MODEL ?= fraud_gbm
+VALIDATOR = uv run python -c "from rg_common.settings import Settings; print(Settings().rg_validator_identity)"
+
+validate:
+	$(if $(VERSION),,$(error set VERSION, for example make validate VERSION=6))
+	uv run rg-wb --as "$$($(VALIDATOR))" validate $(MODEL) $(VERSION)
+
+approve:
+	$(if $(VERSION),,$(error set VERSION, for example make approve VERSION=6 CONDITIONS="..."))
+	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$(CONDITIONS)"
+
+demo-m5:
+	scripts/demo-m5.sh
 
 # The committed parity fixture the Java tests hold the topology to (M4 plan D3).
 # Regenerates its dev world each time, so a stale data/runs/dev can't leak in.
