@@ -1,5 +1,8 @@
+import hashlib
 import json
+import sys
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, NoReturn
 
 import pytest
@@ -24,6 +27,7 @@ from rg_common.settings import Settings
 from rg_wb import validate as validate_module
 from rg_wb.actions import ActionError
 from rg_wb.identity import IdentityError
+from rg_wb.report.render import render_pdf
 from rg_wb.suite import load_thresholds
 from rg_wb.validate import validate
 
@@ -97,11 +101,9 @@ def test_validate_passes_the_small_model(
     # The context for the re-render at the decision (D11), and the local copy.
     key = parse_s3_uri(run.report_uri or "")[1]
     assert key == f"reports/fraud_gbm/1/run-{run.id}/report.html"
-    context = json.loads(
-        s3.get_object(Bucket="railguard", Key=key.replace("report.html", "context.json"))[
-            "Body"
-        ].read()
-    )
+    context_key = key.replace("report.html", "context.json")
+    context = json.loads(get_verified(s3, "railguard", context_key, run.summary["context_sha256"]))
+    assert "report_pdf_sha256" not in run.summary  # the rg_wb tests stub the PDF out
     assert context["run"]["id"] == run.id and len(context["charts"]) == 6
     assert (settings.rg_reports_dir / f"fraud_gbm/1/run-{run.id}/report.html").read_text() == html
     with pytest.raises(ActionError, match="VALIDATED_PASS"):
@@ -121,6 +123,11 @@ def test_a_fail_opens_a_high_finding_and_fails_the_version(
     assert [(f.severity, f.title[:7]) for f in found] == [(Severity.HIGH, "CAL-001")]
     assert found[0].source is FindingSource.VALIDATION and found[0].version_id == submitted.id
     assert "[5.0, 6.0]" in found[0].detail
+    stored = session.scalars(
+        select(TestResult).where(TestResult.run_id == run.id, TestResult.test_id == "CAL-001")
+    ).one()
+    assert stored.threshold == "slope in [5.0, 6.0] and |intercept| <= 0.5"
+    assert stored.details is not None and "threshold" not in stored.details
     assert run.summary is not None and run.summary["counts"] == {"PASS": 21, "FAIL": 1}
 
 
@@ -240,3 +247,24 @@ def test_the_real_suite_fails_the_small_model(  # Ruling R9: the suite's own ver
     assert html.count('<img alt="') == 6
     agreement = results["EXPL-002"].value
     assert agreement is not None and f"{agreement:.1%}" in html
+
+
+def test_the_pdf_is_stored_when_weasyprint_renders(
+    settings: Settings,
+    session: Session,
+    s3: Any,
+    submitted: ModelVersion,
+    stub_suite: StubSuite,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_suite()
+    monkeypatch.setattr(validate_module, "render_pdf", render_pdf)  # undo the conftest stub
+    pdf = b"%PDF-1.7 fake"
+    fake = SimpleNamespace(HTML=lambda string: SimpleNamespace(write_pdf=lambda: pdf))
+    monkeypatch.setitem(sys.modules, "weasyprint", fake)
+    run = validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    assert run.summary is not None
+    assert run.summary["report_pdf_sha256"] == hashlib.sha256(pdf).hexdigest()
+    key = f"reports/fraud_gbm/1/run-{run.id}/report.pdf"
+    assert get_verified(s3, "railguard", key, run.summary["report_pdf_sha256"]) == pdf
+    assert (settings.rg_reports_dir / f"fraud_gbm/1/run-{run.id}/report.pdf").read_bytes() == pdf

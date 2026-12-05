@@ -1,5 +1,6 @@
 """Workbench actions. They add and flush but never commit; the caller owns the transaction."""
 
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -18,6 +19,9 @@ from rg_common.inventory import (
 from rg_wb.identity import refuse_developer
 from rg_wb.tiers import tier_for
 
+# Model names become object keys and folders under rg_reports_dir, so nothing that leaves them.
+MODEL_NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
+
 
 class ActionError(Exception):
     pass
@@ -26,6 +30,11 @@ class ActionError(Exception):
 def register_model(
     session: Session, *, actor: str, name: str, purpose: str, materiality: Level, complexity: Level
 ) -> Model:
+    if not MODEL_NAME.fullmatch(name):
+        raise ActionError(
+            f"model name {name!r} must be a lowercase letter, then up to 62 lowercase letters, "
+            "digits or underscores"
+        )
     if session.scalar(select(Model).where(Model.name == name)):
         raise ActionError(f"model {name!r} is already registered")
     model = Model(

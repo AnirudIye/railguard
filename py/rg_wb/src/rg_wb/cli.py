@@ -180,8 +180,7 @@ def validate_cmd(ctx: typer.Context, name: str, version: int) -> None:
             select(TestResult).where(TestResult.run_id == run.id).order_by(TestResult.id)
         ):
             value = "" if r.value is None else f"{r.value:.4g}"
-            threshold = (r.details or {}).get("threshold") or ""
-            typer.echo(f"{r.test_id:<9} {r.status.value:<4}  {value:<10}  {threshold}")
+            typer.echo(f"{r.test_id:<9} {r.status.value:<4}  {value:<10}  {r.threshold or ''}")
         assert run.result is not None  # validate always sets it
         typer.echo(f"result: {run.result.value}")
         typer.echo(f"report: {run.report_uri} (sha256 {run.report_sha256})")

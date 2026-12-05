@@ -144,7 +144,7 @@ class TestResult(Base):
     test_id: Mapped[str] = mapped_column(String)
     status: Mapped[TestStatus] = mapped_column(_enum(TestStatus))
     value: Mapped[float | None] = mapped_column(Float)
-    threshold: Mapped[float | None] = mapped_column(Float)
+    threshold: Mapped[str | None] = mapped_column(Text)  # a rule in words (spec 10.6)
     details: Mapped[dict[str, Any] | None] = mapped_column(_JSONB)
 
 

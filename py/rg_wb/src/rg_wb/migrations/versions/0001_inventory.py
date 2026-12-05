@@ -94,7 +94,7 @@ def upgrade() -> None:
         sa.Column("test_id", sa.String, nullable=False),
         sa.Column("status", _enum("PASS", "WARN", "FAIL", "NA", name="teststatus"), nullable=False),
         sa.Column("value", sa.Float),
-        sa.Column("threshold", sa.Float),
+        sa.Column("threshold", sa.Text),  # a rule in words (spec 10.6)
         sa.Column("details", JSONB),
     )
     op.create_table(

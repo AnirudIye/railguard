@@ -108,13 +108,8 @@ def _record(
     """Step 4, uncommitted: results, findings, report, then the transition, audited last."""
     clock = time.perf_counter()
     for test_id, o in outcomes.items():
-        # The threshold is a rule in words, so it goes in details; the column takes a number.
-        details = jsonable(o.details | {"threshold": o.threshold})
-        session.add(
-            TestResult(
-                run_id=run.id, test_id=test_id, status=o.status, value=o.value, details=details
-            )
-        )
+        session.add(TestResult(run_id=run.id, test_id=test_id, status=o.status, value=o.value,
+                               threshold=o.threshold, details=jsonable(o.details)))  # fmt: skip
 
     def finding(severity: Severity, title: str, detail: str) -> None:
         open_finding(session, actor=actor, model=model, version=mv.version, severity=severity,
@@ -175,6 +170,7 @@ def _record(
             "dataset_sha256": ev.dataset_sha256,
             "dataset_matches": ev.dataset_matches,
             "seconds": seconds,
+            "context_sha256": hashes["context.json"],  # D11: the decision re-render checks it
         }
         | ({"report_pdf_sha256": hashes["report.pdf"]} if pdf is not None else {})
     )

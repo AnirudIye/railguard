@@ -5,6 +5,7 @@ and again with it. Jinja's autoescape is on, so text people typed is never marku
 import contextlib
 import io
 import json
+import logging
 import platform
 from collections.abc import Mapping, Sequence
 from importlib.metadata import version as package_version
@@ -100,12 +101,16 @@ def render_html(context: dict[str, Any], decision: dict[str, Any] | None = None)
 
 
 def render_pdf(html: str) -> bytes | None:
-    """The report as PDF, or None when WeasyPrint or its system libraries (Pango) won't load;
-    the report is then HTML only (spec 16.1)."""
+    """The report as PDF, or None when WeasyPrint or its system libraries (Pango) won't load or
+    the render fails; the report is then HTML only (spec 16.1)."""
     try:
         with contextlib.redirect_stdout(io.StringIO()):  # it prints install help when they don't
             import weasyprint
     except (ImportError, OSError):
         return None
-    pdf: bytes = weasyprint.HTML(string=html).write_pdf()
+    try:
+        pdf: bytes = weasyprint.HTML(string=html).write_pdf()
+    except Exception:  # a PDF is optional; never let it stop a validation
+        logging.getLogger(__name__).warning("PDF render failed; HTML only", exc_info=True)
+        return None
     return pdf

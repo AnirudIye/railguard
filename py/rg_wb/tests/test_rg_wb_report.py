@@ -5,7 +5,8 @@ import webbrowser
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, NoReturn
 
 import pytest
 from sqlalchemy import select
@@ -117,6 +118,18 @@ def test_sign_off_shows_the_decision_or_that_there_is_none(minimal_context: Cont
 def test_pdf_is_skipped_without_system_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "weasyprint", None)  # import raises ImportError
     assert render_pdf("<html></html>") is None
+
+
+def test_a_failing_pdf_render_leaves_the_report_html_only(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:  # spec 16.1
+    def broken() -> NoReturn:
+        raise RuntimeError("no fonts")
+
+    fake = SimpleNamespace(HTML=lambda string: SimpleNamespace(write_pdf=broken))
+    monkeypatch.setitem(sys.modules, "weasyprint", fake)
+    assert render_pdf("<html></html>") is None
+    assert "no fonts" in caplog.text
 
 
 def test_validate_and_report_open_from_the_cli(

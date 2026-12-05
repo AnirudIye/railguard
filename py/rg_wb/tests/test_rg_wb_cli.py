@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable
 
+import pytest
 from typer.testing import Result
 
 from rg_common.inventory import ModelVersion
@@ -49,6 +50,12 @@ def test_version_list_and_show(cli: Cli, submitted: ModelVersion) -> None:
     open_finding_via_cli(cli, severity="HIGH")
     shown = cli("version", "show", "fraud_gbm", "1").stdout
     assert submitted.artifact_sha256[:12] in shown and "HIGH" in shown
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", "Fraud_GBM", "1model", ""])
+def test_register_refuses_a_name_unfit_for_paths(cli: Cli, name: str) -> None:
+    r = cli("--as", "anirud.dev", *REGISTER[:3], name, *REGISTER[4:])
+    assert r.exit_code == 1 and "model name" in r.stderr
 
 
 def test_unknown_identity_exits_1(cli: Cli) -> None:

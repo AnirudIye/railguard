@@ -130,6 +130,13 @@ def dev_dataset(small_run: Path) -> Dataset:
     return build_dataset(small_run, 70)
 
 
+@pytest.fixture(autouse=True)
+def no_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    """validate writes no PDF in these tests, so a host where WeasyPrint loads gets the same
+    results as one where it doesn't. test_the_pdf_is_stored_when_weasyprint_renders undoes it."""
+    monkeypatch.setattr(validate_module, "render_pdf", lambda _: None)
+
+
 @pytest.fixture
 def stub_suite(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Replaces the suite validate runs (Ruling R9): the tests named run for real, with the
