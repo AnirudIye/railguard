@@ -23,12 +23,22 @@ public final class GoldenSmokeTest {
       if (Math.abs(raw - g.raw()) > 1e-5) {
         failures.add("golden " + g.uetr() + " raw " + raw + " against " + g.raw());
       }
-      double calibrated = model.calibrated(g.raw());
-      if (Math.abs(calibrated - g.calibrated()) > 1e-12) {
+      if (calibrationDisagrees(model, g.raw(), g.calibrated())) {
         failures.add(
-            "golden " + g.uetr() + " calibrated " + calibrated + " against " + g.calibrated());
+            "golden "
+                + g.uetr()
+                + " calibrated "
+                + model.calibrated(g.raw())
+                + " against "
+                + g.calibrated());
       }
     }
     return failures;
+  }
+
+  /** The model's calibration of a golden raw score is more than 1e-12 from its golden value. */
+  public static boolean calibrationDisagrees(
+      LoadedModel model, double goldenRaw, double goldenCalibrated) {
+    return Math.abs(model.calibrated(goldenRaw) - goldenCalibrated) > 1e-12;
   }
 }

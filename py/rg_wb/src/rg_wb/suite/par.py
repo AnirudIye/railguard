@@ -27,11 +27,14 @@ def par_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
 
 @suite_test("PAR-002")
 def par_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
+    """FAIL when the scorer reports a failing golden row (its raw score, or the calibration check
+    its load-time smoke test makes, Ruling R15) or max_raw_diff is above the limit."""
     limit = thresholds["PAR-002"]["fail_above"]
     with scorer_jar.model_files(ev.artifacts.onnx, ev.artifacts.meta) as (onnx, meta):
         _, summary = scorer_jar.parity(ev.scorer_cmd, onnx, meta, golden=True)
     value = float(summary["max_raw_diff"])
-    passed = summary["rows"] > 0 and value <= limit  # no golden vector is no evidence
+    # No golden vector is no evidence; a scorer failure is a model a normal load would refuse.
+    passed = summary["rows"] > 0 and summary["failures"] == 0 and value <= limit
     return Outcome(
         TestStatus.PASS if passed else TestStatus.FAIL, value, f"FAIL above {limit}", summary
     )

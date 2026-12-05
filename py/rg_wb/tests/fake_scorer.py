@@ -3,8 +3,9 @@ never need the jar. Same arguments, stdout lines, stderr summary and exit codes:
 parity failure or a model that can't load, 2 bad arguments. It scores with onnxruntime on one
 thread, like the jar, and gives the model's reason codes with a Python copy of ReasonCodes.
 
-Like the jar (M5 Ruling R13), bench loads only a model whose golden vectors agree; parity skips
-that smoke test, because parity is the golden check and reports a mismatch as exit 1 with a summary.
+Like the jar (M5 Rulings R13, R15), bench loads only a model whose golden vectors agree; parity
+skips that smoke test at load but makes the same checks per golden row, so it reports a mismatch
+as exit 1 with a summary.
 
 shortcut: of the jar's other load checks it keeps only the files, feature names and onnx_sha256,
 and bench repeats golden vectors without the jar's jitter; extend it when a test needs either."""
@@ -92,12 +93,20 @@ def load(
         golden = meta["golden_vectors"]
         want = np.array([g["raw"] for g in golden])
         raw = score(session, np.array([g["features"] for g in golden], dtype=np.float32))
-        calibrated = calibrate(want, CalibrationTable(**meta["calibration"]))
-        if (np.abs(raw - want) > PAR_002).any() or (
-            np.abs(calibrated - [g["calibrated"] for g in golden]) > 1e-12
+        if (np.abs(raw - want) > PAR_002).any() or calibration_disagrees(
+            meta, want, [g["calibrated"] for g in golden]
         ).any():
             raise LoadError("golden vectors disagree")
     return session, meta
+
+
+def calibration_disagrees(
+    meta: dict[str, Any], golden_raw: list[float] | npt.NDArray[np.float64], golden_cal: list[float]
+) -> npt.NDArray[np.bool_]:
+    """GoldenSmokeTest.calibrationDisagrees, per golden vector: the table's calibration of the
+    golden raw score is more than 1e-12 from the golden calibrated score."""
+    table = CalibrationTable(**meta["calibration"])
+    return np.abs(calibrate(golden_raw, table) - np.asarray(golden_cal)) > 1e-12
 
 
 def score(session: ort.InferenceSession, x: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
@@ -105,7 +114,8 @@ def score(session: ort.InferenceSession, x: npt.NDArray[np.float32]) -> npt.NDAr
 
 
 def parity(session: ort.InferenceSession, meta: dict[str, Any], opts: dict[str, str]) -> int:
-    if "--golden" in opts:
+    golden = "--golden" in opts
+    if golden:
         rows = [
             (g["uetr"], g["features"], g["raw"], g["calibrated"]) for g in meta["golden_vectors"]
         ]
@@ -124,13 +134,22 @@ def parity(session: ort.InferenceSession, meta: dict[str, Any], opts: dict[str, 
     raw = score(session, x)
     calibrated = calibrate(raw, CalibrationTable(**meta["calibration"]))
     sentinels = {f.name: f.missing_value for f in SPEC.features if f.missing_value is not None}
+    # Like the jar (Ruling R15): with --golden, the smoke test's calibration check fails a row too.
+    bad_calibration = (
+        calibration_disagrees(meta, [row[2] for row in rows], [row[3] for row in rows])
+        if golden
+        else np.zeros(len(rows), dtype=bool)
+    )
     max_raw = max_calibrated = 0.0
     failures = 0
     lines = []
-    for (uetr, features, want_raw, want_cal), r, c in zip(rows, raw, calibrated, strict=True):
+    for (uetr, features, want_raw, want_cal), r, c, failed in zip(
+        rows, raw, calibrated, bad_calibration, strict=True
+    ):
         if want_raw is not None:
             max_raw = max(max_raw, abs(r - want_raw))
-            failures += int(abs(r - want_raw) > PAR_002)
+            failed = failed or abs(r - want_raw) > PAR_002
+        failures += int(failed)
         if want_cal is not None:
             max_calibrated = max(max_calibrated, abs(c - want_cal))
         t_block = meta.get("t_block")

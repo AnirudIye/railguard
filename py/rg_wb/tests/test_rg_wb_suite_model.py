@@ -235,13 +235,17 @@ def test_scorer_jar_returns_the_data_of_a_parity_failure(
     assert set(lines[0]) == {"uetr", "raw", "calibrated", "model_outcome", "reasons"}
 
 
-def test_par_002_fails_on_a_golden_mismatch(small_evidence: Evidence) -> None:  # Ruling R13
+@pytest.mark.parametrize(("field", "value"), [("raw", 0.01), ("calibrated", 0.0)])
+def test_par_002_fails_on_a_golden_mismatch(
+    small_evidence: Evidence, field: str, value: float
+) -> None:  # Rulings R13, R15: the verdict a normal load would reach, with the numbers
     meta = json.loads(json.dumps(small_evidence.artifacts.meta))
-    meta["golden_vectors"][0]["raw"] += 0.01
+    meta["golden_vectors"][0][field] += 0.01
     ev = replace(small_evidence, artifacts=replace(small_evidence.artifacts, meta=meta))
     out = TESTS["PAR-002"].run(ev, load_thresholds())
-    assert out.status is TestStatus.FAIL
-    assert out.value == pytest.approx(0.01, abs=1e-6) and out.details["failures"] == 1
+    assert out.status is TestStatus.FAIL and out.details["failures"] == 1
+    assert out.value == pytest.approx(value, abs=1e-6)  # max_raw_diff, whichever field is off
+    assert out.details[f"max_{field}_diff"] == pytest.approx(0.01, abs=1e-6)
     # bench keeps the golden smoke test, like the jar: the same model doesn't load there
     with (
         scorer_jar.model_files(ev.artifacts.onnx, meta) as (onnx, meta_file),
