@@ -55,7 +55,7 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | ruff | 0.17.6 | M0 |
 | polars | 2.2.0 | M1 |
 | pydantic | 2.14.4 | M1 |
-| pydantic-settings | 2.16.4 | M1 |
+| pydantic-settings | 2.16.4 | M5 |
 | typer | 0.29.3 | M1 |
 | confluent-kafka | 2.16.2 | M1 |
 | lxml | 6.2.1 | M1 |
@@ -76,6 +76,10 @@ Resolved from PyPI on 30 Nov 2026 with `uv pip compile --python-version 3.12`. T
 | moto (dev only, S3 mock) | 5.2.6 | M5 |
 | prometheus-client | 0.26.0 | M7 |
 | hdrhistogram | 0.10.8 | M7 |
+
+**M5's rows.** The M5 plan pins each new library at the release current when M5 started, on 4 Dec 2026. Two planned rows moved, pydantic-settings from 2.16.3 to 2.16.4 and boto3 from 1.44.15 to 1.44.18, and the moto row is new. No package had used pydantic-settings or boto3 before M5, so nothing earlier changed.
+
+**WeasyPrint without its system libraries.** WeasyPrint needs pango, which this laptop doesn't have, and Homebrew is outside the allowed download sources (spec §2.4). `import weasyprint` raises `OSError` here, so `rg-wb validate` writes HTML reports only, as spec §16.1 allows, and renders a PDF on any machine where pango loads. Installing pango waits for Anirud's OK.
 
 **The protobuf pin.** With protobuf 7.36.2, `skl2onnx.convert_sklearn` fails on `HistGradientBoostingClassifier` with `TypeError: Field onnx.AttributeProto.ints: Expected an int, got a boolean`. skl2onnx 1.20.0 writes Python `False` for leaf nodes in `nodes_missing_value_tracks_true`, and protobuf 7 rejects bools in int fields. protobuf 6.33.6, the newest 6.x that onnx 1.23.2 accepts, still converts them with a `DeprecationWarning`. pytest filters that one warning by its exact message. Lift the pin when a skl2onnx release fixes the converter.
 

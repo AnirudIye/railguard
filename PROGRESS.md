@@ -43,6 +43,9 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 8. Closed in M4: Anirud chose option B. A feature is unusual at or beyond its p99 or p01 and on the far side of its median, and a sentinel never is. Spec §9.5 now says so, and `reason_reference` stores p50.
 9. End-to-end latency misses spec §9.7 (p99 at most 100 ms at 1,000 payments a second): M4 measured p99 between 795 and 1,371 ms with the defaults across runs, and 594 ms with no reorder buffer at all (ADR-010). M7's load test must measure it properly and decide what to change: fewer exactly-once sub-topologies, at-least-once hops, or a revised target.
 10. At max-speed replay the scorer decided 3,445 payments a second end to end with the reorder buffer and 10 ms commits. Replaying the full world's 23 million payments to warm a scorer (gap G1) would take about 1.9 hours at that rate. M7 measures the sustained rate, and M8 decides how the full-world demo warms up.
+11. Validation reports are HTML only. WeasyPrint needs pango, which isn't on this laptop, and Homebrew is outside the allowed sources (spec §2.4), so installing it waits for Anirud's OK. Spec §16.1 allows HTML only; the PDF path renders wherever pango loads.
+12. `rg-wb promote`, `retire` and `compare-shadow` wait for M6 and M8, and `rg-wb due` for M8, because it needs the monitor's current sim-day (M5 plan D13).
+13. The full-world validation of v6 warns on STAB-002, ROB-001, ROB-002 and EXPL-002 (see the M5 entry). The warnings don't block approval, but two are large: the reason codes' agreement with each held payment's top 3 SHAP features (EXPL-002) is 12.8%, against the 60% the spec asks for, and flipping `is_round_amount` changes the held status of 65.9 times as many payments as were held. A later model version, or a decision about the reason codes, should address them; the thresholds stay as they are (spec §2.6).
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -404,3 +407,192 @@ M4 demo passed.
 - Open: items 9 and 10 are new in M4, and items 5 to 8 are closed.
 - Next: M5, the validation workbench. Its detailed plan comes first.
 - Commit: bcd1880 (the drain fix; every measurement after the fix ran on it)
+
+## 2026-12-04 · M5 Validation workbench
+
+- Done:
+  - The inventory: SQLAlchemy models for seven tables in `rg_common.inventory` and their Alembic migration in `rg_wb` (`rg-wb db upgrade`, which `make up` now runs). A Postgres trigger rejects UPDATE and DELETE on `audit_log`. Every status change goes through `transition()`, which checks the allowed-transition table and writes the audit row in the same transaction.
+  - `rg_common.settings` reads the compose names from `.env`, and `rg_common.objectstore` reaches SeaweedFS through boto3 and checks a file's sha256 on every read.
+  - Identities (`--as` or `RG_IDENTITY`, exact match, the developer refused) and the risk tiers of spec §10.5, with each tier's tests, shadow days, revalidation period and monitoring cadence.
+  - `rg-train` saves `model.joblib` and its `sklearn_sha256`. `rg-train submit artifacts/v<N>` checks both hashes, uploads the five files to `s3://railguard/models/<name>/<N>/` and inserts the version as `SUBMITTED`.
+  - `rg-wb`: `db upgrade`, `model register`, `version list` and `show`, `finding list`, `open` and `close`, `audit tail`, `validate`, `report open`, `approve` and `reject`.
+  - Recomputation (`rg_wb.evidence`, `rg_wb.metrics`): the dataset rebuilt and its hash checked, the three models rescored, every compared number checked against `eval.json` to 1e-6.
+  - The 22-test catalogue of spec §10.6 in ten families, with every threshold in `rg_wb/suite/thresholds.yaml`. In Java, `scorer.jar parity --golden` reports a golden mismatch as a failed row instead of refusing to load (PAR-002), and prints each payment's reason codes (EXPL-002).
+  - The validation report: Jinja2 HTML with the 11 sections of spec §10.7 and six matplotlib charts, stored with its context and hashes in the object store, and signed again at the decision as `report-signed.html`.
+  - `make validate VERSION=<n>`, `make approve VERSION=<n> CONDITIONS="..."` and `make demo-m5`.
+- Decisions from the plan (D1 to D13 in `docs/superpowers/plans/2026-12-04-railguard-m5.md`):
+  - D1. The inventory models live in `rg_common` and the migrations in `rg_wb`, a deliberate deviation from spec §5.2. `rg_wb` depends on `rg_train`, and `rg-train submit` and M6's registry-api both need the inventory, so models in `rg_wb` would form a cycle and make registry-api install the whole ML stack.
+  - D2. The migration creates only the seven tables M5 uses: `models`, `model_versions`, `validation_runs`, `test_results`, `findings`, `approvals` and `audit_log`. `deployments` comes with M6, and `monitoring_runs`, `retrain_requests` and `decision_log` with M8.
+  - D3. The status machine has 8 statuses and 9 allowed transitions. The other 55 of the 64 pairs raise `TransitionError`, staying put included. `validate` also takes up a version that a crashed run left `IN_VALIDATION`, without writing a transition. Shadow and champion are both `DEPLOYED`, so the mode will live in M6's `deployments`.
+  - D4. The actor comes from `--as`, else `RG_IDENTITY`, and must equal `RG_DEVELOPER_IDENTITY` or `RG_VALIDATOR_IDENTITY` exactly, with no case folding or trimming, so a typo is refused instead of becoming a new actor. `validate`, `approve`, `reject` and closing a finding all refuse the version's developer. The spec names only `approve`; the other three follow from the independence it asks for.
+  - D5. `rg-train` also saves the fitted scikit-learn model as `model.joblib`, with its sha256 in the new meta field `sklearn_sha256`, and `submit` uploads it. The workbench needs it to recompute PAR-001 and for the exact SHAP values EXPL-002 compares against, and it unpickles the file only after the bytes match the hash. `artifacts/v1` to `v5` have no `model.joblib`, so `submit` refuses them and the demo trains a new version.
+  - D6. The inventory version is the artifact's own number, the N in `artifacts/v<N>`, which the scorer stamps on every decision, so a decision traces back to its validation report. `submit` refuses a version that already exists.
+  - D7. `validate` reads no number from `eval.json` except to compare against it. It rebuilds the dataset from the world and checks its sha256, rescores the test and train splits with onnxruntime and the meta calibration table, rebuilds both baselines, and computes the point metrics with its own code on `sklearn.metrics`. The bootstrap intervals reuse `rg_train.evaluate.day_block_bootstrap`, because reimplementing 1,000 seeded resamples would only re-derive the draw order. Every compared number must match `eval.json` to 1e-6; any mismatch opens one HIGH finding listing them all, and a dataset hash mismatch opens its own. Neither fails the run, but approval stays blocked until the finding is closed.
+  - D8. PERF-004 uses daily recall. The test window is one week (sim-days 49 to 55), so weekly recall would have one value and could never warn. It warns if any day's recall at `t_hold` is below half the mean of the daily recalls, and a day with no fraud is NA, not 0.
+  - D9. The test definitions the spec leaves open, with every number in `rg_wb/suite/thresholds.yaml`: the tier filter (Tier 2 skips ROB and OPS; Tier 3 runs DATA, PERF-001, CAL-001 and PAR-001); "held" means calibrated score at or above `t_hold`, so blocks count; STAB-001 and STAB-002 use the train split's decile edges and floor each share at 1e-4; ROB-001 scales each continuous feature by 0.9 and 1.1 and flips each 0/1 feature; ROB-002 compares partial dependence over the p10 to p90 grid on 2,000 seeded test rows with `expected_direction`; EXPL-001 is mean absolute SHAP on 2,000 rows; EXPL-002 is the mean share of a held payment's model reason codes that are also among its top 3 SHAP features; PAR-002 and OPS-001 run `scorer.jar parity --golden` and `bench --vectors 100000`; DOC-001 needs every `META_FIELDS` name present and non-empty.
+  - D10. At the end of a run each FAIL opens a HIGH finding and each WARN a MEDIUM one, in the same transaction as the results, so a crashed run opens none. Closing a finding needs a written resolution, and the closer can't be the version's developer.
+  - D11. `validate` stores the report's context (every value and chart, as JSON) next to the report, and `approve` and `reject` render it again with the decision, conditions and date in the sign-off block, as `report-signed.html`. `validation_runs` then points at the signed report, and the audit row holds the old and new hashes. A report can't hold its own hash, so it says where the hash is recorded.
+  - D12. Migrations run from the host: `rg-wb db upgrade`, which `make up` and the demo call. A compose `migrate` service would need an image with `rg_wb`'s whole ML stack just to run Alembic. M6 revisits this if registry-api needs the schema first.
+  - D13. An approval's `revalidate_by_sim_day` is the label as-of day plus the tier's period (90, 180 or 365 sim-days). `make demo-m5` starts from an empty inventory: it stops Postgres and the object store and deletes only their two volumes, which held nothing but synthetic demo data before M5.
+- Rulings during the build (from the execution ledger, which isn't committed):
+  - Workbench actions add and flush but never commit, and the CLI commits, because `validate` and `approve` each have to land in one transaction (R1).
+  - The session-scoped evidence fixture builds from a transient model version and its own object store, not from the per-test database, so it can stay session-scoped and the suite tests stay fast (R2).
+  - `rg_train.run.run` takes `developer` as a keyword with no default, and the CLI passes `Settings().rg_developer_identity`, because a silent default would hide where the identity comes from (R3, R5). A consequence: `rg-train run`, and so `make demo-m3` and `make train`, now need `.env`, which `make bootstrap` creates.
+  - Fixtures that more than one package's tests use live in `py/conftest.py`, because pytest doesn't share conftest fixtures between sibling test folders and `rg_train`'s submit tests need them (R4).
+  - The bootstrap seed comes from `model_meta.json`'s `hyperparameters.random_state`, not `eval.json`'s `bootstrap.seed`. `run.py` passes the same seed to both, and this keeps the rule that nothing is read from `eval.json` except to compare (R6).
+  - The metrics take the raw score for PR-AUC, ROC-AUC and ranked recall and the calibrated score for the rest, because `eval.json` defines them that way and one score can't reproduce both (R7).
+  - The suite's registry carries all 22 catalogue IDs. A test the tier skips is NA, "not required at Tier N", and a required test with no registered function raises an error instead of passing (R8).
+  - The small test model fails DATA-001 and CAL-001 under the real thresholds, because its 40-day world is young. The validate orchestration tests therefore substitute suite outcomes, and one integration test checks the small model's real FAIL. `features.v1.yaml` stays frozen and DATA-001 has no override, so only the full-world run in `make demo-m5` exercises the PASS path with the real suite (R9).
+  - PERF-004's title is "Daily recall across the test window", so the report doesn't claim the spec's weekly recall (R10, D8).
+  - PAR-002, OPS-001 and EXPL-002 need the scorer command, so the evidence carries `scorer_cmd`. The Python tests point it at a fake scorer script and never need the jar (R11).
+  - EXPL-002's SHAP set is the top 3 of all 25 features by positive SHAP, with uncoded features then dropped. Taking the top 3 among coded features only would overstate the agreement, and spec §9.5 says the approximation must never be overstated (R12).
+  - `scorer.jar parity` loads the model without the load-time golden smoke test, so a golden mismatch ends in a summary and PAR-002 reports FAIL instead of aborting the run. The streaming scorer and `bench` keep the smoke test (R13).
+  - DOC-001 treats a field as empty unless null is its documented value, which is true only of `t_block` (null means never block) (R14).
+  - `parity --golden` fails a row if the raw check or the smoke test's calibrated check (over 1e-12) fails, and PAR-002 fails on any failed row or a raw difference over 1e-5, so PAR-002 can't pass a model the streaming scorer would refuse (R15).
+  - `test_results.threshold` is text, because thresholds such as "[0.8, 1.2]" aren't one number. Migration 0001 was edited in place because the branch wasn't merged, so a local database migrated before a27f042 needs `make reset` or `make demo-m5` (R16).
+  - The Postgres test fixture once took 300 to 1,025 s. `pmset` logs showed the laptop sleeping on battery during those runs, not a fixture problem, so long runs go under `caffeinate -i` (Task 1).
+- Tests (`make check test`, once, after the demos): ruff, ruff format and mypy clean (119 source files), Spotless and the Java compile clean. Python: 483 passed in 266 s. Java: 159 passed; Gradle reported the test task up to date, because no Java input has changed since those tests last ran and passed at 58feff1.
+- Line coverage (pytest-cov on that run, spec §13.1 target 85%): rg_wb 97.5% (1,047 of 1,074 lines), rg_common 98.8% (425 of 430), rg_train 97.9% (704 of 719), rg_features 94.3% (248 of 263), rg_sim 88.5% (904 of 1,021), registry_api 100% (5 of 5). Scorer (JaCoCo): 94.3% of lines (1,280 of 1,358) and 82.6% of branches (428 of 518).
+- Results (Apple M5 Pro, 24 GB; synthetic data; full world seed 20270104; model v6):
+  - Model v6 (`make demo-m3` reusing the full world, commit b3265f8): 477.5 s, 6.53 GB peak RSS. It is v5 retrained with `model.joblib` saved: dataset sha256 4a21b2f5..., the same test metrics as v3 to v5, PAR-001 1.55e-6. v1 to v5 have no `model.joblib`, so `submit` refuses them (D5).
+  - Full-world validation of `fraud_gbm` v6, validation run 1, Tier 1. The rebuilt dataset has the submitted sha256, and every compared number matched `eval.json` to 1e-6, so no recomputation finding opened. Result PASS: 17 PASS, 4 WARN, 0 FAIL, 1 NA.
+
+    | Test | Status | Value | Threshold |
+    | --- | --- | --- | --- |
+    | DATA-001 | PASS | 0 | every rate in its declared range |
+    | DATA-002 | PASS | 0 | no row created after as-of minus maturity |
+    | DATA-003 | PASS | 0 | windows disjoint and in time order |
+    | DATA-004 | PASS | 0 | no duplicate UETR |
+    | DATA-005 | PASS | 0 | no ground-truth reference |
+    | PERF-001 | PASS | 0.3191 (PR-AUC lower bound) | > rules-only PR-AUC 0.0004594 |
+    | PERF-002 | PASS | 0.9905 (recall at the rules' hold rate) | >= rules-only recall 0.0736 |
+    | PERF-003 | PASS | 0.4869 (PR-AUC upper bound) | >= logistic PR-AUC 0.0962 |
+    | PERF-004 | PASS | 0.5 (day 52's recall) | >= 0.5 x mean daily recall (0.4338) |
+    | CAL-001 | PASS | 0.9973 (slope; intercept −0.0730) | slope in [0.8, 1.2] and abs(intercept) <= 0.5 |
+    | CAL-002 | PASS | 0.0001968 | <= logistic Brier 0.000278 |
+    | STAB-001 | PASS | 0.0166 | PASS < 0.1, WARN to 0.25, FAIL above |
+    | STAB-002 | WARN | 8.179 (`cdt_age_days`) | WARN on any CSI > 0.25 |
+    | ROB-001 | WARN | 65.91 (`is_round_amount`) | WARN if any feature changes > 0.05 of HOLD decisions |
+    | ROB-002 | WARN | 6 features | WARN on any partial dependence against `expected_direction` |
+    | EXPL-001 | PASS | 0.2525 (top feature's share) | always produced |
+    | EXPL-002 | WARN | 0.128 | WARN below 0.6 |
+    | PAR-001 | PASS | 1.552e-6 | FAIL above 1e-5 |
+    | PAR-002 | PASS | 0 (100 golden vectors) | FAIL above 1e-5 |
+    | OPS-001 | PASS | 0.01425 ms (p99 of 100,000) | WARN above 2.0 ms |
+    | FAIR-001 | NA | | the synthetic data has no protected attributes |
+    | DOC-001 | PASS | 0 | every `model_meta.json` field present and non-empty |
+
+  - The four MEDIUM findings it opened. STAB-002: account age counts from the first time the run sees an account, and 100,000 of the 104,800 accounts exist from the first sim-day, so `cdt_age_days` (CSI 8.18) and `dbt_age_days` (6.14) are larger on the test days than on the training days; `pair_count_90d` is next at 0.13. ROB-001: flipping `is_round_amount` on every test payment changes the held status of 65.9 times as many payments as were held (2,944), flipping `is_night` 1.40 times, and 14 more features exceed 5%, `hour_local` the largest of them at 26%. ROB-002: `amount_log`, `dbt_out_count_1h`, `dbt_out_sum_log_24h`, `dbt_amount_ratio_median`, `cdt_distinct_senders_24h` and `cdt_out_count_1h` move the score against their `expected_direction`; 9 features were left out (7 with fewer than 2 grid points, 2 with direction `none`). EXPL-002: 835 of the 2,000 sampled held payments have no model reason code, and each scores 0. No threshold changed (spec §2.6).
+  - `rg-wb validate` took 176 s: 82.2 s to gather the evidence (rebuilding the dataset and rescoring), 91.5 s for the suite and 2.2 s to record the results and the report.
+  - `make demo-m5` with v6 already trained: 223.6 s, exit 0. Peak RSS 9.20 GB, from `/usr/bin/time -l` over the whole target, which reports the largest single process. A 2-second `ps` sampler put the `validate` process at 8.48 GB and every other process under 0.35 GB, so the peak is `validate`'s. The plan expected about 7.4 GB.
+  - Earlier demos, one at a time, after `make demo-m5`: `make demo-m2` (seed 1796443545): 33,265 decisions for 33,265 payments, 0 lost, 72 s, and `make up` ran `rg-wb db upgrade`. `make e2e` (seed 1796443610): all 8 checks ok, 32 s. `make demo-m4` (seed 1796443633) served v6: 126,232 decisions for 126,232 payments, all from model v6, 0 lost, 54 s; day 7 ALLOW 86.62%, HOLD 13.38%; days 1 to 7 HOLD 35.23%, BLOCK 4.
+- Notes:
+  - Validation reports are HTML only (Open 11). WeasyPrint 70.0 is installed, but it needs pango, so `validate` writes `report.html` and no PDF, as spec §16.1 allows.
+  - `rg-train run` now reads `Settings`, so it, `make train` and `make demo-m3` need `.env`, which `make bootstrap` creates. An `.env` copied before M5 has no `RG_*_IDENTITY` lines, and `Settings` then uses the same defaults, `anirud.dev` and `anirud.validator`.
+  - The spec's M5 demo submits v1. `make demo-m5` submits the newest version that has `model.joblib` (D5, D6): v6 on this laptop and v1 in a clean clone.
+  - Writing `demo-m5.sh` showed that `demo-m4.sh` ended at step 1 when `artifacts/` was empty, instead of training a model: under `pipefail`, `ls` finding nothing failed the assignment. Both scripts' `latest()` now end in `|| true`.
+  - The M4 CI fix (a1b9630, merged into `main` as a403c4b) and all of M5 are local only, so GitHub's CI hasn't run them.
+- MVP demo: `make down` here first, then `git clone /Users/anirud/railguard m5-clean` (commit 7316062) under the session's scratch folder, and `make bootstrap && make demo-m5` there under `caffeinate -i /usr/bin/time -l`: exit 0 in 719 s (12.0 min), 7.30 GB peak RSS. The clone had no world and no artifacts, so the demo generated the full world, trained `artifacts/v1` (the same `model.onnx` and `model.joblib` sha256 as v6 here) and validated it with the same 22 results; only OPS-001's p99 differed (0.01383 ms). The folder is outside `$HOME`, which works because the services `demo-m5` starts have no bind mounts (Open 1). The same validation peaked at 9.20 GB on this checkout and at no more than 7.30 GB in the clone. Afterwards the clone's Postgres and object store were stopped and their two volumes deleted; both folders use the compose project `railguard`, so these are the volumes this checkout uses too, and `make up` or `make demo-m5` recreates them. Output (package install, Gradle version and compose container lines left out):
+
+```text
+All data in this demo is synthetic. Railguard never sees real bank data.
+
+== 1. The model: the newest artifacts/v<N> with model.joblib
+None yet, so train one first (make demo-m3, without opening its report).
+All data in this demo is synthetic. Railguard never sees real bank data.
+
+== 1. Generate the full world: 120 sim-days, about 105,000 accounts and 23 million payments
+{"run_id": "full", "counts": {"accounts": 104800, "accounts_by_type": {"retail": 94800, "business": 10000}, "payments": 23089767, "labels": 8310}}
+
+== 2. Train and evaluate the fraud model as of sim-day 85 (train days 15-41, validation 42-48, test 49-55)
+A 30-trial seeded search, then both baselines and the evaluation. This takes a while.
+Synthetic data. Portfolio project. Not a real bank model.
+Out-of-time test split, days [49, 55]:
+model                PR-AUC [95% CI]              recall  precision  value det.
+champion             0.440 [0.319, 0.487]         95.72%     13.69%      95.19%
+logistic_regression  0.096 [0.018, 0.219]         80.76%      9.02%      86.06%
+rules_only           0.000 [0.000, 0.004]          7.36%      0.24%       8.74%
+PAR-001: max |onnx - sklearn| = 1.55e-06 (limit 1e-5)
+artifacts: artifacts/v1
+
+== 3. Check the newest model version: PAR-001 and the model_meta.json fields (DOC-001)
+artifacts/v1: PAR-001 max difference 1.55e-06, missing metadata fields: none
+M3 demo passed.
+submitting artifacts/v1
+
+== 2. Empty the inventory: stop Postgres and the object store, delete their volumes, migrate
+No stopped containers
+railguard_postgres-data
+railguard_objectstore-data
+Build scorer.jar: PAR-002, OPS-001 and EXPL-002 run it
+
+== 3. As anirud.dev: register the model and submit the version
+registered fraud_gbm: Tier 1
+fraud_gbm v1 SUBMITTED
+s3://railguard/models/fraud_gbm/1/
+
+== 4. As anirud.validator: validate v1 on the full world (the 22 tests). This takes a while.
+Synthetic data. Portfolio project. Not a real bank model.
+DATA-001  PASS  0           every rate in its declared range
+DATA-002  PASS  0           no row created after as-of minus maturity
+DATA-003  PASS  0           windows disjoint and in time order
+DATA-004  PASS  0           no duplicate UETR
+DATA-005  PASS  0           no ground-truth reference
+PERF-001  PASS  0.3191      > rules-only PR-AUC 0.0004594
+PERF-002  PASS  0.9905      >= rules-only recall 0.0736342 at the same hold rate
+PERF-003  PASS  0.4869      >= logistic PR-AUC 0.0961787
+PERF-004  PASS  0.5         >= 0.5 x mean daily recall (0.433819)
+CAL-001   PASS  0.9973      slope in [0.8, 1.2] and |intercept| <= 0.5
+CAL-002   PASS  0.0001968   <= logistic Brier 0.000278009
+STAB-001  PASS  0.01657     PASS < 0.1, WARN to 0.25, FAIL above
+STAB-002  WARN  8.179       WARN on any CSI > 0.25
+ROB-001   WARN  65.91       WARN if any feature changes > 0.05 of HOLD decisions
+ROB-002   WARN  6           WARN on any partial dependence against expected_direction
+EXPL-001  PASS  0.2525      always produced
+EXPL-002  WARN  0.128       WARN below 0.6
+PAR-001   PASS  1.552e-06   FAIL above 1e-05
+PAR-002   PASS  0           FAIL above 1e-05
+OPS-001   PASS  0.01383     WARN above 2.0 ms
+FAIR-001  NA
+DOC-001   PASS  0           every model_meta.json field present and non-empty
+result: PASS
+report: s3://railguard/reports/fraud_gbm/1/run-1/report.html (sha256 bef74a95f6545070778947a8eb20d64b12645a47be3f61a294eab65836cd17eb)
+Findings it opened (a WARN opens a MEDIUM one, which doesn't block approval):
+1  OPEN  MEDIUM  STAB-002 WARN: Per-feature CSI, train against test
+2  OPEN  MEDIUM  ROB-001 WARN: Sensitivity: perturb each feature by ±10% (or flip binaries), measure the share of HOLD decisions that change
+3  OPEN  MEDIUM  ROB-002 WARN: Direction check: partial dependence direction matches `expected_direction`
+4  OPEN  MEDIUM  EXPL-002 WARN: Reason-code agreement with SHAP top-3 on held test payments
+opened /private/tmp/claude-501/-Users-anirud-railguard/1b288129-f9e4-4b5b-ab51-b46c662b15f7/scratchpad/m5-clean/reports/fraud_gbm/1/run-1/report.html
+
+== 5. As anirud.dev: approve my own version. The workbench must refuse.
+cannot approve: anirud.dev developed this version; approval must be independent (spec 10.1)
+
+== 6. As anirud.validator: approve, with conditions
+approved fraud_gbm v1; revalidate by sim-day 175
+
+== 7. The version and the audit trail
+fraud_gbm v1  APPROVED
+developer:  anirud.dev
+artifact:   89bce92e356522251bbf49fa14bbcdf8aeee1de515617338a7ff280d650c79b1
+dataset:    4a21b2f57dd84c585eb5be2af5824e006b7d939ea31d947843286a5c896fc127
+git commit: 73160626d4092d37a7a97101fcd327b855a84c52
+latest run: PASS
+open findings: MEDIUM 4
+approval:   APPROVE by anirud.validator
+2026-12-05 04:23:21  anirud.dev  model.register  model 1  {'name': 'fraud_gbm', 'risk_tier': 1}
+2026-12-05 04:23:24  anirud.dev  version.submit  model_version 1  {'sha256': {'eval.html': '60d8c3abf5054a51ccd1b0efb36db930de19c2de552a51963f9f7fa70aa3854c', 'eval.json': '15d4384a4eb71c72a6103350579f813a922a9d597e8f997fc5a7558f21ea56b5', 'model.onnx': '89bce92e356522251bbf49fa14bbcdf8aeee1de515617338a7ff280d650c79b1', 'model.joblib': 'b9c93997d57434415ecfedbd2419db178a338e10ce21a0a2882d2d21ac8ab9d5', 'model_meta.json': '160fe060896cef37fcca2246c4f527269ed9278fc6e91ccef23a1c55450819dd'}, 'version': 1}
+2026-12-05 04:23:29  anirud.validator  version.transition  model_version 1  {'to': 'IN_VALIDATION', 'from': 'SUBMITTED'}
+2026-12-05 04:23:29  anirud.validator  validation.start  validation_run 1  {'model': 'fraud_gbm', 'version': 1}
+2026-12-05 04:23:29  anirud.validator  finding.open  finding 1  {'title': 'STAB-002 WARN: Per-feature CSI, train against test', 'version': 1, 'severity': 'MEDIUM'}
+2026-12-05 04:23:29  anirud.validator  finding.open  finding 2  {'title': 'ROB-001 WARN: Sensitivity: perturb each feature by ±10% (or flip binaries), measure the share of HOLD decisions that change', 'version': 1, 'severity': 'MEDIUM'}
+2026-12-05 04:23:29  anirud.validator  finding.open  finding 3  {'title': 'ROB-002 WARN: Direction check: partial dependence direction matches `expected_direction`', 'version': 1, 'severity': 'MEDIUM'}
+2026-12-05 04:23:29  anirud.validator  finding.open  finding 4  {'title': 'EXPL-002 WARN: Reason-code agreement with SHAP top-3 on held test payments', 'version': 1, 'severity': 'MEDIUM'}
+2026-12-05 04:23:29  anirud.validator  version.transition  model_version 1  {'to': 'VALIDATED_PASS', 'from': 'IN_VALIDATION', 'result': 'PASS', 'run_id': 1, 'report_sha256': 'bef74a95f6545070778947a8eb20d64b12645a47be3f61a294eab65836cd17eb'}
+2026-12-05 04:26:41  anirud.validator  version.transition  model_version 1  {'to': 'APPROVED', 'from': 'VALIDATED_PASS', 'run_id': 1}
+2026-12-05 04:26:41  anirud.validator  approval.APPROVE  model_version 1  {'run_id': 1, 'conditions': 'Daily monitoring (Tier 1); revalidate by sim-day 175.', 'approval_id': 1, 'new_report_sha256': 'd7158f726605235a487bf5c4a74db53dc961dd594a4c9a87d2880853d1f4515a', 'old_report_sha256': 'bef74a95f6545070778947a8eb20d64b12645a47be3f61a294eab65836cd17eb', 'revalidate_by_sim_day': 175}
+M5 demo passed.
+```
+- Stubs in place: the file model source and the registry-api stub, both replaced in M6. The scorer still loads whatever artifact folder it's given; refusing a version the inventory hasn't approved is M6's gate.
+- Open: items 11 to 13 are new in M5.
+- Next: M6, the approval gate and registry. Its detailed plan comes first.
+- Commit: 7316062 (`make demo-m5`; the clean clone ran on it). The runs on this checkout, `make check test` included, used b3265f8 with this task's Makefile and `demo-m5.sh` not yet committed; 7316062 adds only the `latest()` fix on top.
