@@ -1,6 +1,7 @@
 package com.railguard.scorer.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.FeatureVector;
@@ -88,6 +89,48 @@ class CliTest {
       withReasons += reasons.isEmpty() ? 0 : 1;
     }
     assertThat(withReasons).isPositive(); // the top-scored golden vectors are unusual somewhere
+  }
+
+  @Test
+  void parityReportsAGoldenMismatchThatOtherLoadsRefuse() throws Exception {
+    ObjectNode meta = (ObjectNode) JSON.readTree(Files.readString(Path.of(META)));
+    ObjectNode first = (ObjectNode) meta.get("golden_vectors").get(0);
+    first.put("raw", first.get("raw").asDouble() + 0.01);
+    Path perturbed = tmp.resolve("model_meta.json");
+    Files.writeString(perturbed, JSON.writeValueAsString(meta));
+    PrintStream original = System.err;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+    int code;
+    try {
+      code =
+          Cli.run(
+              new String[] {
+                "parity",
+                "--model",
+                MODEL,
+                "--meta",
+                perturbed.toString(),
+                "--golden",
+                "--out",
+                tmp.resolve("o.jsonl").toString()
+              });
+    } finally {
+      System.setErr(original);
+    }
+    assertThat(code).isEqualTo(1);
+    List<String> stderr = captured.toString(StandardCharsets.UTF_8).strip().lines().toList();
+    JsonNode summary = JSON.readTree(stderr.get(stderr.size() - 1));
+    assertThat(summary.get("rows").asInt()).isEqualTo(100);
+    assertThat(summary.get("failures").asInt()).isEqualTo(1);
+    assertThat(summary.get("max_raw_diff").asDouble()).isCloseTo(0.01, within(1e-6));
+    // parity is the golden check; every other load keeps the smoke test and refuses the model
+    assertThat(
+            Cli.run(
+                new String[] {
+                  "bench", "--model", MODEL, "--meta", perturbed.toString(), "--vectors", "10"
+                }))
+        .isEqualTo(1);
   }
 
   @Test

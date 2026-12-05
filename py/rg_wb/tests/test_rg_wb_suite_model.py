@@ -5,6 +5,7 @@ import json
 import runpy
 import shlex
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +20,9 @@ from rg_train.dataset import Dataset
 from rg_train.export import META_FIELDS, export_onnx, onnx_probability
 from rg_wb import scorer_jar
 from rg_wb.evidence import Artifacts, Evidence
-from rg_wb.suite import CATALOGUE_ORDER, TESTS, load_thresholds, run_suite
+from rg_wb.suite import CATALOGUE_ORDER, TESTS, load_thresholds, rob, run_suite
 from rg_wb.suite.doc import doc_001
-from rg_wb.suite.expl import agreement
+from rg_wb.suite.expl import agreement, shap_codes
 from rg_wb.suite.rob import rob_001, rob_002
 
 FAKE = Path(__file__).with_name("fake_scorer.py")
@@ -116,6 +117,13 @@ def test_rob_002_is_na_when_no_feature_can_be_checked() -> None:
     assert out.status is TestStatus.NA
 
 
+def test_rob_002_never_passes_a_nan_curve(monkeypatch: pytest.MonkeyPatch) -> None:
+    ev = toy_evidence(0, np.linspace(0.0, 2.0, 50).tolist())
+    monkeypatch.setattr(rob, "onnx_probability", lambda _, x: np.full(len(x), np.nan))
+    out = rob_002(ev, load_thresholds())
+    assert out.status is TestStatus.WARN and "amount_log" in out.details["mismatches"]
+
+
 def test_expl_002_agreement_formula() -> None:
     assert (
         agreement(
@@ -124,6 +132,17 @@ def test_expl_002_agreement_formula() -> None:
         == 0.25
     )
     assert agreement([["AMOUNT_HIGH"]], [["AMOUNT_HIGH", "NEW_PAYEE", "NIGHT_TIME"]]) == 1.0
+
+
+def test_expl_002_s_ranks_every_feature_then_drops_uncoded_ones() -> None:  # Ruling R12
+    codes = [f.reason_code for f in load_feature_spec().features]
+    row = np.zeros(25)
+    row[NAMES.index("hour_local")] = 3.0  # no code, but in the top 3
+    row[NAMES.index("amount_log")] = 2.0
+    row[NAMES.index("dbt_new_payee")] = 1.0
+    row[NAMES.index("is_night")] = 0.5  # 4th: never borrowed to refill the uncoded slot
+    row[NAMES.index("remit_keyword")] = -9.0  # negative: never in S
+    assert shap_codes(row, codes) == ["AMOUNT_HIGH", "NEW_PAYEE"]
 
 
 def test_catalogue_is_complete() -> None:
@@ -164,7 +183,7 @@ def full_meta() -> dict[str, Any]:
     return {name: "set" for name in META_FIELDS}
 
 
-@pytest.mark.parametrize("empty", [None, "", [], {}])
+@pytest.mark.parametrize("empty", [None, "", [], {}, float("nan")])
 def test_doc_001_counts_empty_values(empty: Any) -> None:
     out = doc_001({**full_meta(), "git_commit": empty})
     assert out.status is TestStatus.FAIL and out.details["missing"] == ["git_commit"]
@@ -177,6 +196,14 @@ def test_doc_001_passes_zero_and_false_and_fails_an_absent_field() -> None:
     assert doc_001(meta).details["missing"] == ["sklearn_sha256"]
 
 
+def test_doc_001_t_block_null_means_never_block() -> None:  # Ruling R14
+    assert doc_001({**full_meta(), "t_block": None}).status is TestStatus.PASS
+    assert doc_001({**full_meta(), "t_block": float("nan")}).details["missing"] == ["t_block"]
+    meta = full_meta()
+    del meta["t_block"]
+    assert doc_001(meta).details["missing"] == ["t_block"]
+
+
 def test_scorer_jar_error_is_raised_on_a_crash(tmp_path: Path) -> None:
     exits_2 = f"{shlex.quote(sys.executable)} -c 'import sys; sys.exit(2)'"
     model, meta = tmp_path / "model.onnx", tmp_path / "model_meta.json"
@@ -185,7 +212,7 @@ def test_scorer_jar_error_is_raised_on_a_crash(tmp_path: Path) -> None:
     with pytest.raises(scorer_jar.ScorerJarError):
         scorer_jar.bench(exits_2, model, meta, 10)
     # exit 1 without a summary is a model that can't load, not a parity failure
-    with pytest.raises(scorer_jar.ScorerJarError, match="model.onnx"):
+    with pytest.raises(scorer_jar.ScorerJarError, match="needs model.onnx and model_meta.json"):
         scorer_jar.parity(FAKE_CMD, model, meta, golden=True)
 
 
@@ -206,6 +233,21 @@ def test_scorer_jar_returns_the_data_of_a_parity_failure(
     assert summary["max_raw_diff"] == pytest.approx(0.01, abs=1e-5)
     assert [line["uetr"] for line in lines] == [golden[0]["uetr"], golden[1]["uetr"]]
     assert set(lines[0]) == {"uetr", "raw", "calibrated", "model_outcome", "reasons"}
+
+
+def test_par_002_fails_on_a_golden_mismatch(small_evidence: Evidence) -> None:  # Ruling R13
+    meta = json.loads(json.dumps(small_evidence.artifacts.meta))
+    meta["golden_vectors"][0]["raw"] += 0.01
+    ev = replace(small_evidence, artifacts=replace(small_evidence.artifacts, meta=meta))
+    out = TESTS["PAR-002"].run(ev, load_thresholds())
+    assert out.status is TestStatus.FAIL
+    assert out.value == pytest.approx(0.01, abs=1e-6) and out.details["failures"] == 1
+    # bench keeps the golden smoke test, like the jar: the same model doesn't load there
+    with (
+        scorer_jar.model_files(ev.artifacts.onnx, meta) as (onnx, meta_file),
+        pytest.raises(scorer_jar.ScorerJarError, match="golden vectors disagree"),
+    ):
+        scorer_jar.bench(ev.scorer_cmd, onnx, meta_file, 10)
 
 
 def test_scorer_jar_bench_reads_the_latency_summary(small_artifacts: Path) -> None:

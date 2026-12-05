@@ -51,11 +51,15 @@ public final class Cli {
       }
       Map<String, String> options = options(Arrays.copyOfRange(args, 1, args.length));
       FeatureSpec spec = FeatureSpec.load();
+      boolean parity = args[0].equals("parity");
       LoadedModel model =
           LoadedModel.load(
-              Path.of(required(options, "--model")), Path.of(required(options, "--meta")), spec);
+              Path.of(required(options, "--model")),
+              Path.of(required(options, "--meta")),
+              spec,
+              !parity); // parity is the golden check, so it reports a mismatch (exit 1, summary)
       try (model) {
-        return args[0].equals("parity") ? parity(model, spec, options) : bench(model, options);
+        return parity ? parity(model, spec, options) : bench(model, options);
       }
     } catch (IllegalArgumentException e) {
       System.err.println(e.getMessage());

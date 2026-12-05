@@ -3,9 +3,11 @@ never need the jar. Same arguments, stdout lines, stderr summary and exit codes:
 parity failure or a model that can't load, 2 bad arguments. It scores with onnxruntime on one
 thread, like the jar, and gives the model's reason codes with a Python copy of ReasonCodes.
 
-shortcut: of the jar's load checks it keeps only the files, feature names and onnx_sha256 (not the
-golden smoke test), and bench repeats golden vectors without the jar's jitter; extend it when a
-test needs either."""
+Like the jar (M5 Ruling R13), bench loads only a model whose golden vectors agree; parity skips
+that smoke test, because parity is the golden check and reports a mismatch as exit 1 with a summary.
+
+shortcut: of the jar's other load checks it keeps only the files, feature names and onnx_sha256,
+and bench repeats golden vectors without the jar's jitter; extend it when a test needs either."""
 
 import hashlib
 import json
@@ -74,7 +76,9 @@ def required(opts: dict[str, str], name: str) -> str:
     return opts[name]
 
 
-def load(onnx: Path, meta_file: Path) -> tuple[ort.InferenceSession, dict[str, Any]]:
+def load(
+    onnx: Path, meta_file: Path, golden_smoke_test: bool
+) -> tuple[ort.InferenceSession, dict[str, Any]]:
     if not onnx.is_file() or not meta_file.is_file():
         raise LoadError(f"{onnx.parent} needs model.onnx and model_meta.json")
     data = onnx.read_bytes()
@@ -83,7 +87,17 @@ def load(onnx: Path, meta_file: Path) -> tuple[ort.InferenceSession, dict[str, A
         raise LoadError(f"feature_names don't match features.{SPEC.version}.yaml")
     if hashlib.sha256(data).hexdigest() != meta.get("onnx_sha256"):
         raise LoadError("model.onnx doesn't match its onnx_sha256")
-    return onnx_session(data), meta
+    session = onnx_session(data)
+    if golden_smoke_test:  # GoldenSmokeTest: raw within 1e-5, calibration of raw within 1e-12
+        golden = meta["golden_vectors"]
+        want = np.array([g["raw"] for g in golden])
+        raw = score(session, np.array([g["features"] for g in golden], dtype=np.float32))
+        calibrated = calibrate(want, CalibrationTable(**meta["calibration"]))
+        if (np.abs(raw - want) > PAR_002).any() or (
+            np.abs(calibrated - [g["calibrated"] for g in golden]) > 1e-12
+        ).any():
+            raise LoadError("golden vectors disagree")
+    return session, meta
 
 
 def score(session: ort.InferenceSession, x: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
@@ -184,7 +198,11 @@ def main(args: list[str]) -> int:
         if not args or args[0] not in ("parity", "bench"):
             raise BadArguments("usage: parity|bench --model <onnx> --meta <json> ...")
         opts = options(args[1:])
-        session, meta = load(Path(required(opts, "--model")), Path(required(opts, "--meta")))
+        session, meta = load(
+            Path(required(opts, "--model")),
+            Path(required(opts, "--meta")),
+            golden_smoke_test=args[0] != "parity",
+        )
         return (parity if args[0] == "parity" else bench)(session, meta, opts)
     except BadArguments as e:
         print(e, file=sys.stderr)

@@ -64,7 +64,8 @@ def rob_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
 @suite_test("ROB-002")
 def rob_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     """Partial dependence on seeded test rows over the deciles of each feature's non-sentinel
-    values. A mismatch is direction up observed as down, or down as up; a flat line isn't."""
+    values. A mismatch is direction up observed as down, or down as up, or a NaN curve; a flat
+    line isn't."""
     cfg = thresholds["ROB-002"]
     threshold = "WARN on any partial dependence against expected_direction"
     x, _ = ev.dataset.matrix("test")
@@ -90,7 +91,8 @@ def rob_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
         mean_raw = raw.reshape(grid.size, -1).mean(axis=1)
         curves[f.name] = {"grid": grid.tolist(), "mean_raw": mean_raw.tolist()}
         observed = np.sign(mean_raw[-1] - mean_raw[0])
-        if observed == {"up": -1, "down": 1}[f.expected_direction]:
+        # A curve with a NaN shows no direction, so it can't pass as matching one.
+        if np.isnan(mean_raw).any() or observed == {"up": -1, "down": 1}[f.expected_direction]:
             mismatches.append(f.name)
     if not curves:
         reason = "no feature has a direction and 2 grid points"

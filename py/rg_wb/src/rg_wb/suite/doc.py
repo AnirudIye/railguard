@@ -1,6 +1,7 @@
 """FAIR-001 and DOC-001 (spec 10.6; plan D9): the fairness test the synthetic data can't support,
 and model card completeness."""
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -18,10 +19,21 @@ def fair_001(_: Evidence, __: Mapping[str, Any]) -> Outcome:
     return Outcome(TestStatus.NA, details={"reason": reason})
 
 
+# Fields whose null is a documented value, not a gap (Ruling R14): calibration.block_threshold
+# returns None when no score qualifies, meaning the model never blocks.
+NULL_MEANS_SOMETHING = frozenset({"t_block"})
+
+
+def _empty(name: str, value: Any) -> bool:
+    if value is None:
+        return name not in NULL_MEANS_SOMETHING
+    return value in ("", [], {}) or (isinstance(value, float) and math.isnan(value))
+
+
 def doc_001(meta: Mapping[str, Any]) -> Outcome:
-    """Every META_FIELDS name present and non-empty: None, "", [] and {} are empty; 0 and False
-    aren't. Stricter than rg_train's missing_meta_fields, which checks presence only."""
-    missing = [name for name in META_FIELDS if meta.get(name) in (None, "", [], {})]
+    """Every META_FIELDS name present and non-empty: None (except t_block's), "", [], {} and NaN
+    are empty; 0 and False aren't. Stricter than rg_train's missing_meta_fields (presence only)."""
+    missing = [name for name in META_FIELDS if name not in meta or _empty(name, meta[name])]
     return Outcome(
         TestStatus.FAIL if missing else TestStatus.PASS, len(missing),
         "every model_meta.json field present and non-empty", {"missing": missing},

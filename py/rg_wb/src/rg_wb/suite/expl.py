@@ -47,10 +47,17 @@ def agreement(r: Sequence[Sequence[str]], s: Sequence[Sequence[str]]) -> float:
     )
 
 
+def shap_codes(row: npt.NDArray[np.float64], codes: Sequence[str | None]) -> list[str]:
+    """S (D9, Ruling R12): the 3 features with the largest positive SHAP values among all 25, then
+    their codes, a feature with no code dropped rather than replaced, so S is never padded."""
+    top = sorted((i for i in range(len(row)) if row[i] > 0), key=lambda i: -row[i])[:3]
+    return [code for i in top if (code := codes[i]) is not None]
+
+
 @suite_test("EXPL-002")
 def expl_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
-    """R is the scorer's model reason codes (scorer.jar parity), S the codes of the 3 coded
-    features with the largest positive SHAP values, on up to max_payments held test payments."""
+    """R is the scorer's model reason codes (scorer.jar parity), S is shap_codes, on up to
+    max_payments held test payments."""
     cfg = thresholds["EXPL-002"]
     threshold = f"WARN below {cfg['warn_below']}"
     held = np.flatnonzero(ev.held)
@@ -69,12 +76,8 @@ def expl_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
         )
         lines, _ = scorer_jar.parity(ev.scorer_cmd, onnx, meta, fixture=fixture)
     r = [line["reasons"] for line in lines]  # in fixture order
-    features = load_feature_spec().features
-    coded = {i: f.reason_code for i, f in enumerate(features) if f.reason_code is not None}
-    s = [
-        [coded[i] for i in sorted((i for i in coded if row[i] > 0), key=lambda i: -row[i])[:3]]
-        for row in _shap(ev.artifacts.model, x)
-    ]
+    codes = [f.reason_code for f in load_feature_spec().features]
+    s = [shap_codes(row, codes) for row in _shap(ev.artifacts.model, x)]
     value = agreement(r, s)
     status = TestStatus.WARN if not value >= cfg["warn_below"] else TestStatus.PASS
     return Outcome(
