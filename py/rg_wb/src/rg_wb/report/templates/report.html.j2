@@ -1,0 +1,176 @@
+{%- macro n(x, f="{:.4g}") -%}{{ "n/a" if x is none else f.format(x) }}{%- endmacro -%}
+{%- macro pct(x, f="{:.2%}") -%}{{ "n/a" if x is none else f.format(x) }}{%- endmacro -%}
+{%- set champion = c.metrics.champion -%}
+{%- set open_findings = c.findings | selectattr("status", "equalto", "OPEN") | list -%}
+{%- set open_high = open_findings | selectattr("severity", "equalto", "HIGH") | list -%}
+{%- set failed = c.tests | selectattr("status", "equalto", "FAIL") | map(attribute="id") | list -%}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Validation report: {{ c.model.name }} v{{ c.version.number }}, run {{ c.run.id }}</title>
+<style>
+  @page { size: A4; margin: 18mm 15mm; }
+  body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; max-width: 1040px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+  .banner { background: #fff4ce; border: 1px solid #e0c15a; padding: .6rem .9rem; border-radius: 6px; font-weight: 600; }
+  .note { background: #f2f2f7; padding: .6rem .9rem; border-radius: 6px; }
+  table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
+  th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid #ddd; font-variant-numeric: tabular-nums; vertical-align: top; }
+  td.FAIL { color: #b3261e; font-weight: 600; }
+  td.WARN { color: #8a5a00; font-weight: 600; }
+  code { font-size: 13px; word-break: break-all; }
+  img { max-width: 100%; margin: .5rem 0 1.5rem; }
+  h2 { margin-top: 2rem; }
+</style>
+</head>
+<body>
+
+<h1>Validation report: {{ c.model.name }} v{{ c.version.number }}</h1>
+<h2>Cover</h2>
+<p class="banner">{{ c.banner }}</p>
+<table>
+  <tr><th>Model, version</th><td>{{ c.model.name }} v{{ c.version.number }}</td></tr>
+  <tr><th>Risk tier</th><td>Tier {{ c.model.tier }} (materiality {{ c.model.materiality }}, complexity {{ c.model.complexity }})</td></tr>
+  <tr><th>Overall result</th><td class="{{ c.run.result }}">{{ c.run.result }}</td></tr>
+  <tr><th>Validator</th><td>{{ c.run.validator }}</td></tr>
+  <tr><th>Developer</th><td>{{ c.version.developer }}</td></tr>
+  <tr><th>Wall date</th><td>{{ c.run.started_at }}</td></tr>
+  <tr><th>Sim as-of day</th><td>{{ c.meta.label_as_of_day }} (simulated run {{ c.meta.run_id }})</td></tr>
+  <tr><th>Validation run</th><td>{{ c.run.id }}, suite version {{ c.run.suite_version }}</td></tr>
+</table>
+<p class="note">The validation process is modelled on OSFI E-23's expectations for model risk management. This is a portfolio project on simulated payments, not a bank's validation, and no regulator has reviewed it.</p>
+
+<h2>Summary</h2>
+<p>Result: <strong>{{ c.run.result }}</strong>. The {{ c.tests | length }} tests: {{ c.counts.PASS }} PASS, {{ c.counts.WARN }} WARN, {{ c.counts.FAIL }} FAIL, {{ c.counts.NA }} NA. Open findings: {{ open_findings | length }}, of which {{ open_high | length }} HIGH.</p>
+<p>Recommendation:
+{% if c.run.result == "FAIL" %}do not approve. {{ failed | join(", ") }} failed, and a failed version can only be rejected; the developer needs to submit a new version.
+{% elif open_high %}not ready for approval until the open HIGH findings ({% for f in open_high %}#{{ f.id }}{{ ", " if not loop.last }}{% endfor %}) are closed with a written resolution.
+{% else %}ready for an independent approval decision{% if open_findings %}, with {{ open_findings | length }} MEDIUM or LOW findings still open{% endif %}.
+{% endif %}</p>
+<table>
+  <tr><th>Model (test split)</th><th>PR-AUC [95% CI]</th><th>ROC-AUC</th><th>Hold rate</th><th>Recall</th><th>Precision</th><th>Value detection</th><th>Brier</th></tr>
+  {% for name, m in c.metrics.items() %}
+  <tr><td>{{ name }}</td>
+      <td>{{ n(m.pr_auc) }}{% if m["pr_auc_ci.low"] is not none %} [{{ n(m["pr_auc_ci.low"]) }}, {{ n(m["pr_auc_ci.high"]) }}]{% endif %}</td>
+      <td>{{ n(m.roc_auc) }}</td>
+      <td>{{ pct(m["at_t_hold.hold_rate"]) }}</td>
+      <td>{{ pct(m["at_t_hold.recall"]) }}</td>
+      <td>{{ pct(m["at_t_hold.precision"]) }}</td>
+      <td>{{ pct(m["at_t_hold.value_detection_rate"]) }}</td>
+      <td>{{ n(m.brier) }}</td></tr>
+  {% endfor %}
+</table>
+<p>The workbench recomputed every number above from the submitted artifacts and the rebuilt dataset; it reads none of them from the developer's <code>eval.json</code>. Intervals are 95% day-block bootstrap intervals. Rates are at each model's own <code>t_hold</code>. The champion's calibration slope is {{ n(champion.calibration_slope, "{:.3f}") }} and its intercept {{ n(champion.calibration_intercept, "{:.3f}") }} on the logit scale.</p>
+
+<h2>Model description</h2>
+<table>
+  <tr><th>Purpose</th><td>{{ c.model.purpose }}</td></tr>
+  <tr><th>Features ({{ c.meta.feature_names | length }})</th><td>{{ c.meta.feature_names | join(", ") }}</td></tr>
+  <tr><th>Training windows (sim days)</th><td>{% for s in c.data.splits %}{{ s.name }} {{ s.days[0] }} to {{ s.days[1] }}{{ "; " if not loop.last }}{% endfor %}</td></tr>
+  <tr><th>Hyperparameters</th><td>{% for k, v in c.meta.hyperparameters.items() %}{{ k }} {{ v }}{{ ", " if not loop.last }}{% endfor %}</td></tr>
+  <tr><th>Thresholds</th><td><code>t_hold</code> {{ n(c.meta.t_hold, "{:.6f}") }}; <code>t_block</code> {% if c.meta.t_block is none %}none (the model never blocks on its own){% else %}{{ n(c.meta.t_block, "{:.6f}") }}{% endif %}</td></tr>
+  <tr><th>Git commit</th><td><code>{{ c.version.git_commit }}</code></td></tr>
+</table>
+
+<h2>Data</h2>
+<table>
+  <tr><th>Split</th><th>Sim days</th><th>Payments</th><th>Labelled fraud</th><th>Fraud rate as observed</th></tr>
+  {% for s in c.data.splits %}
+  <tr><td>{{ s.name }}</td><td>{{ s.days[0] }} to {{ s.days[1] }}</td><td>{{ "{:,}".format(s.rows) }}</td><td>{{ "{:,}".format(s.fraud) }}</td><td>{{ pct(s.fraud / s.rows if s.rows else none, "{:.3%}") }}</td></tr>
+  {% endfor %}
+</table>
+<p>Maturity: a payment is in the dataset only once it is {{ c.meta.maturity_days }} days old at the as-of day ({{ c.meta.label_as_of_day }}), and it counts as fraud only if its label arrived by then. Exclusions: days 1 to {{ c.data.warmup_days }} only warm up the features and are in no split, and payments younger than the maturity period are left out.</p>
+<p>The workbench rebuilt the dataset from the simulated world. Its sha256 is <code>{{ c.data.rebuilt_sha256 }}</code>, which {% if c.data.matches %}matches{% else %}<strong>does not match</strong>{% endif %} the submitted <code>{{ c.version.dataset_sha256 }}</code>.
+{% if c.mismatches %}{{ c.mismatches | length }} recomputed numbers differ from the developer's by more than {{ c.tolerance }}: {{ c.mismatches | join("; ") }}.{% else %}Every recomputed number agrees with the developer's to within {{ c.tolerance }}.{% endif %}</p>
+
+<h2>Test results</h2>
+<table>
+  <tr><th>ID</th><th>Test</th><th>Status</th><th>Value</th><th>Threshold</th><th>Note</th></tr>
+  {% for t in c.tests %}
+  <tr><td>{{ t.id }}</td><td>{{ t.title }}</td><td class="{{ t.status }}">{{ t.status }}</td><td>{{ n(t.value) }}</td><td>{{ t.threshold or "" }}</td><td>{{ t.reason or "" }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Charts</h2>
+{% for title, png in c.charts.items() %}
+<h3>{{ title }}</h3>
+{% if png %}<img alt="{{ title }}" src="data:image/png;base64,{{ png }}">{% else %}<p>Not drawn: this run has no numbers for it.</p>{% endif %}
+{% endfor %}
+
+<h2>Findings</h2>
+{% if c.findings %}
+<table>
+  <tr><th>#</th><th>Severity</th><th>Status</th><th>Finding</th><th>Detail</th><th>Resolution</th></tr>
+  {% for f in c.findings %}
+  <tr><td>{{ f.id }}</td><td>{{ f.severity }}</td><td>{{ f.status }}</td><td>{{ f.title }}</td><td>{{ f.detail }}</td><td>{{ f.resolution or "" }}</td></tr>
+  {% endfor %}
+</table>
+<p>A FAIL opens a HIGH finding and a WARN a MEDIUM one. An open HIGH finding blocks approval until a validator closes it with a written resolution.</p>
+{% else %}<p>None.</p>{% endif %}
+
+<h2>Limitations</h2>
+<ul>
+  <li>Synthetic data. Every payment, label and fraud case comes from a simulator, so these numbers say nothing about how the model would do on a real bank's payments.</li>
+  <li>Label noise and unreported fraud. A payment counts as fraud only if its label arrived by the as-of day. Of the test split's true fraud, {{ pct(c.honesty.never_reported_share) }} was never reported and {{ pct(c.honesty.not_reported_by_t_share) }} was not reported by then (appendix, ground truth).</li>
+  <li>The account-age proxy. Without an account-open date in pacs.008, an account's age is the time since it first appeared in the stream after the simulation started.</li>
+  <li>The reason-code approximation. The scorer's reason codes approximate SHAP. On held test payments, {{ pct(c.expl_002, "{:.1%}") }} of a payment's reason codes are among SHAP's top 3 features, on average (EXPL-002).</li>
+  <li>The partition-ordering mismatch. With the scorer's two-hop topology on 6 partitions, the online features of 10 of 50,000 payments (0.02%) differed from the offline reference (ADR-010).</li>
+</ul>
+
+<h2>Conditions of approval</h2>
+{% if not decision %}<p>None yet. Conditions are set at the approval decision.</p>
+{% elif decision.decision == "REJECT" %}<p>Reason for rejection: {{ decision.conditions }}</p>
+{% else %}<p>{{ decision.conditions or "None." }}</p>{% endif %}
+
+<h2>Sign-off</h2>
+<table>
+  <tr><th>Validator</th><td>{{ c.run.validator }}</td></tr>
+  {% if decision %}
+  <tr><th>Decision</th><td>{{ decision.decision }}</td></tr>
+  <tr><th>Decided by</th><td>{{ decision.approver }}</td></tr>
+  <tr><th>Date</th><td>{{ decision.decided_at }}</td></tr>
+  {% else %}
+  <tr><th>Decision</th><td>No decision recorded yet. <code>rg-wb approve</code> or <code>rg-wb reject</code> renders this report again with it.</td></tr>
+  {% endif %}
+</table>
+
+<h2>Appendix</h2>
+<h3>Configuration</h3>
+<table>
+  <tr><th>Suite version</th><td>{{ c.run.suite_version }}</td></tr>
+  <tr><th>Simulated run, as-of day, maturity</th><td>{{ c.meta.run_id }}, day {{ c.meta.label_as_of_day }}, {{ c.meta.maturity_days }} days</td></tr>
+  <tr><th>ONNX opset</th><td>{{ c.meta.onnx_opset }}</td></tr>
+</table>
+<h3>Hashes (sha256)</h3>
+<table>
+  <tr><th>Artifact (<code>model.onnx</code>)</th><td><code>{{ c.version.artifact_sha256 }}</code></td></tr>
+  <tr><th><code>model.joblib</code></th><td><code>{{ c.meta.sklearn_sha256 }}</code></td></tr>
+  <tr><th>Dataset, submitted</th><td><code>{{ c.version.dataset_sha256 }}</code></td></tr>
+  <tr><th>Dataset, rebuilt</th><td><code>{{ c.data.rebuilt_sha256 }}</code></td></tr>
+  <tr><th>This report</th><td>A report can't hold its own hash. <code>validation_runs.report_sha256</code> for run {{ c.run.id }} records it, and <code>validation_runs.summary.report_pdf_sha256</code> the PDF's, when there is a PDF.</td></tr>
+</table>
+<h3>Library versions</h3>
+<table>
+  <tr><th>Library</th><th>Validation workbench</th><th>Training (<code>model_meta.json</code>)</th></tr>
+  {% for name, v in c.libraries.items() %}
+  <tr><td>{{ name }}</td><td>{{ v }}</td><td>{{ (c.meta.library_versions or {}).get(name, "") }}</td></tr>
+  {% endfor %}
+</table>
+<h3>Honesty numbers</h3>
+<p class="note">{{ c.honesty.note }}. The simulator knows which test-split payments were fraud whether or not anyone reported them; no number above uses this.</p>
+<table>
+  <tr><th>True fraud payments in the test split</th><td>{{ c.honesty.n_fraud }}</td></tr>
+  <tr><th>Never reported (no label at all)</th><td>{{ pct(c.honesty.never_reported_share) }}</td></tr>
+  <tr><th>Not reported by the as-of day</th><td>{{ pct(c.honesty.not_reported_by_t_share) }}</td></tr>
+  {% for name, m in c.honesty.models.items() %}
+  <tr><th>{{ name }}: recall and value detection of true fraud</th><td>{{ pct(m.recall) }}, {{ pct(m.value_detection_rate) }}</td></tr>
+  {% endfor %}
+</table>
+<table>
+  <tr><th>Fraud type</th><th>Payments</th><th>Never reported</th><th>Not reported by the as-of day</th></tr>
+  {% for kind, row in c.honesty.by_type.items() %}
+  <tr><td>{{ kind }}</td><td>{{ row.payments }}</td><td>{{ pct(row.never_reported_share) }}</td><td>{{ pct(row.not_reported_by_t_share) }}</td></tr>
+  {% endfor %}
+</table>
+</body>
+</html>

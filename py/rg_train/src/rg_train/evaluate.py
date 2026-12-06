@@ -33,7 +33,7 @@ Floats = npt.NDArray[np.float64]
 Statistic = Callable[[Floats], float | None]
 
 
-def _sorted_ap(score: npt.ArrayLike, y: npt.ArrayLike) -> Callable[[Floats], float | None]:
+def sorted_ap(score: npt.ArrayLike, y: npt.ArrayLike) -> Callable[[Floats], float | None]:
     """Weighted average precision for any row weights, after one sort of the scores."""
     s = np.asarray(score, dtype=np.float64)
     labels = np.asarray(y, dtype=np.float64)
@@ -59,7 +59,7 @@ def weighted_average_precision(
     y: npt.ArrayLike, score: npt.ArrayLike, weight: npt.ArrayLike
 ) -> float | None:
     """Average precision with row weights (as sklearn's sample_weight); None without fraud."""
-    return _sorted_ap(score, y)(np.asarray(weight, dtype=np.float64))
+    return sorted_ap(score, y)(np.asarray(weight, dtype=np.float64))
 
 
 def day_block_bootstrap(
@@ -165,7 +165,7 @@ def _measure(
 ) -> dict[str, Any]:  # fmt: skip
     ones = np.ones_like(y)
     both = np.unique(y).size == 2  # ROC-AUC needs fraud and legitimate rows
-    ap = _sorted_ap(model.raw, y)
+    ap = sorted_ap(model.raw, y)
     flagged = model.held | model.blocked
     rates = _rates(y, cents, flagged)
     at_hold: dict[str, Any] = {name: stat(ones) for name, stat in rates.items()}

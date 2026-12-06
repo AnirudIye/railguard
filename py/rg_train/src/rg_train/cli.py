@@ -6,13 +6,18 @@ from typing import Annotated
 
 import polars as pl
 import typer
+from sqlalchemy.orm import Session
 
+from rg_common.inventory import make_engine
+from rg_common.objectstore import s3_client
+from rg_common.settings import Settings
 from rg_train.baseline import baseline_metrics, score_matured
 from rg_train.dataset import build_dataset
 from rg_train.evaluate import BANNER
 from rg_train.export import score_fixture
 from rg_train.honesty import ground_truth_summary
 from rg_train.run import ParityError, run
+from rg_train.submit import SubmitError, submit
 
 app = typer.Typer(help="Railguard training and baselines. All data is synthetic.")
 
@@ -86,8 +91,15 @@ def run_cmd(
 ) -> None:
     """Train, evaluate and export the fraud model as of AS_OF_DAY into a new artifacts/v<N>/."""
     try:
-        out = run(run_dir, as_of_day, seed=seed, trials=trials, search_sample=search_sample,
-                  artifacts_dir=artifacts)  # fmt: skip
+        out = run(
+            run_dir,
+            as_of_day,
+            developer=Settings().rg_developer_identity,  # type: ignore[call-arg]
+            seed=seed,
+            trials=trials,
+            search_sample=search_sample,
+            artifacts_dir=artifacts,
+        )
     except ParityError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
@@ -119,3 +131,25 @@ def score_fixture_cmd(
 ) -> None:
     """Score a parity fixture's expected features with an artifacts/v<N> model folder."""
     typer.echo(json.dumps({"out": str(out), "rows": score_fixture(fixture, model, out)}))
+
+
+@app.command("submit")
+def submit_cmd(
+    artifact_dir: Annotated[Path, typer.Argument(exists=True, file_okay=False)],
+) -> None:
+    """Upload an artifacts/v<N> folder and add it to the inventory as SUBMITTED."""
+    settings = Settings()  # type: ignore[call-arg]
+    engine = make_engine(settings.database_url)
+    try:
+        with Session(engine) as session:
+            version = submit(artifact_dir, session, s3_client(settings), settings.s3_bucket,
+                             developer=settings.rg_developer_identity)  # fmt: skip
+            session.commit()
+            name = version.meta["model_name"]
+            typer.echo(f"{name} v{version.version} SUBMITTED")
+            typer.echo(f"s3://{settings.s3_bucket}/models/{name}/{version.version}/")
+    except SubmitError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        engine.dispose()

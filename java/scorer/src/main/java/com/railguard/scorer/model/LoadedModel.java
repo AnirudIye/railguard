@@ -45,6 +45,16 @@ public final class LoadedModel implements AutoCloseable {
 
   public static LoadedModel load(Path onnx, Path metaFile, FeatureSpec spec)
       throws ModelLoadException {
+    return load(onnx, metaFile, spec, true);
+  }
+
+  /**
+   * As above; {@code goldenSmokeTest} false skips only the golden vectors, for {@code scorer.jar
+   * parity}, which is that check itself and must report its numbers rather than refuse (M5 R13).
+   */
+  public static LoadedModel load(
+      Path onnx, Path metaFile, FeatureSpec spec, boolean goldenSmokeTest)
+      throws ModelLoadException {
     Path dir = onnx.getParent();
     if (!Files.isRegularFile(onnx) || !Files.isRegularFile(metaFile)) {
       throw new ModelLoadException(dir + " needs model.onnx and model_meta.json");
@@ -59,7 +69,7 @@ public final class LoadedModel implements AutoCloseable {
         options.setIntraOpNumThreads(1);
         options.setInterOpNumThreads(1);
         LoadedModel model = new LoadedModel(env, env.createSession(bytes, options), meta);
-        List<String> failures = GoldenSmokeTest.run(model);
+        List<String> failures = goldenSmokeTest ? GoldenSmokeTest.run(model) : List.of();
         if (!failures.isEmpty()) {
           model.close();
           throw new ModelLoadException(

@@ -8,6 +8,7 @@ The champion is then calibrated, thresholded and evaluated on the ONNX graph's o
 """
 
 import hashlib
+import io
 import json
 import os
 import platform
@@ -18,6 +19,7 @@ from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 
+import joblib
 import polars as pl
 
 from rg_common.features import load_feature_spec
@@ -38,7 +40,6 @@ from rg_train.scored import binary_model, score_champion
 from rg_train.train import search
 
 MODEL_NAME = "fraud_gbm"
-DEVELOPER = "anirud.dev"
 LIBRARIES = ("numpy", "polars", "scikit-learn", "skl2onnx", "onnx", "onnxruntime", "shap")
 
 
@@ -72,6 +73,7 @@ def run(
     run_dir: Path,
     as_of_day: int,
     *,
+    developer: str,
     seed: int,
     trials: int,
     search_sample: float = 0.25,
@@ -85,6 +87,9 @@ def run(
     del x, y, xv, yv
     xt, _ = dataset.matrix("test")
     onnx_bytes = export_onnx(found.model)
+    sklearn_buffer = io.BytesIO()
+    joblib.dump(found.model, sklearn_buffer)
+    sklearn_bytes = sklearn_buffer.getvalue()
     parity = onnx_max_abs_diff(onnx_bytes, found.model, xt)
     if parity > PARITY_TOLERANCE:
         raise ParityError(f"PAR-001 failed: ONNX differs from scikit-learn by {parity:.3g}")
@@ -143,9 +148,10 @@ def run(
         "library_versions": {"python": platform.python_version()}
         | {name: package_version(name) for name in LIBRARIES},
         "onnx_sha256": hashlib.sha256(onnx_bytes).hexdigest(),
+        "sklearn_sha256": hashlib.sha256(sklearn_bytes).hexdigest(),
         "dataset_sha256": dataset.sha256,
         "git_commit": _git_commit(),
-        "developer": DEVELOPER,
+        "developer": developer,
         "created_at_wall": datetime.now(UTC).isoformat(timespec="seconds"),
         "golden_vectors": golden,
     }
@@ -168,6 +174,7 @@ def run(
     staging = artifacts_dir / f".v{version}-{os.getpid()}"
     staging.mkdir()
     (staging / "model.onnx").write_bytes(onnx_bytes)
+    (staging / "model.joblib").write_bytes(sklearn_bytes)
     for name, body in (("model_meta.json", meta), ("eval.json", evaluation),
                        ("search.json", search_log)):  # fmt: skip
         (staging / name).write_text(json.dumps(body, indent=2) + "\n")

@@ -1,6 +1,7 @@
 """ONNX export with PAR-001, golden vectors, the reason reference, model_meta.json and
 rg-train run (spec 8.8, 9.5, 10.6 PAR-001 and DOC-001; M3 plan D6, D7)."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,14 +9,11 @@ import numpy as np
 import onnxruntime as ort
 import polars as pl
 import pytest
-import yaml
 from sklearn.ensemble import HistGradientBoostingClassifier
 from typer.testing import CliRunner
 
 from rg_common.contracts import CONTRACTS_DIR
 from rg_common.features import load_feature_spec
-from rg_sim.config import SimConfig
-from rg_sim.world import build
 from rg_train import run as run_module
 from rg_train.calibration import CalibrationTable, calibrate, fit_calibration, hold_threshold
 from rg_train.cli import app
@@ -126,23 +124,14 @@ def test_missing_meta_fields() -> None:
     assert missing_meta_fields({"model_name": "fraud_gbm"})[0] != "model_name"
 
 
-@pytest.fixture(scope="module")
-def small_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    raw = yaml.safe_load((CONTRACTS_DIR.parent / "sim" / "configs" / "dev.yaml").read_text())
-    raw.update({"seed": 11, "days": 40})
-    raw["accounts"].update({"retail": 1_350, "business": 150, "new_accounts_per_day": 3})
-    raw["fraud"].update({"ato_monthly_prob": 0.05, "app_scam_monthly_prob": 0.05})
-    out = tmp_path_factory.mktemp("runs") / "small"
-    build(SimConfig.model_validate(raw), out)
-    return out
-
-
-FILES = {"model.onnx", "model_meta.json", "eval.json", "eval.html", "search.json"}
+FILES = {"model.onnx", "model.joblib", "model_meta.json", "eval.json", "eval.html", "search.json"}
 
 
 def test_run_end_to_end_on_a_small_world(small_run: Path, tmp_path: Path) -> None:
     artifacts = tmp_path / "artifacts"
-    v1 = run_module.run(small_run, 70, seed=5, trials=2, artifacts_dir=artifacts)
+    v1 = run_module.run(
+        small_run, 70, seed=5, trials=2, artifacts_dir=artifacts, developer="anirud.dev"
+    )
     assert v1 == artifacts / "v1"
     assert {p.name for p in v1.iterdir()} == FILES
     meta = json.loads((v1 / "model_meta.json").read_text())
@@ -150,6 +139,7 @@ def test_run_end_to_end_on_a_small_world(small_run: Path, tmp_path: Path) -> Non
     assert meta["model_name"] == "fraud_gbm" and meta["version"] == 1
     assert meta["developer"] == "anirud.dev" and meta["run_id"] == small_run.name
     assert meta["onnx_parity_max_abs_diff"] <= 1e-5
+    assert meta["sklearn_sha256"] == hashlib.sha256((v1 / "model.joblib").read_bytes()).hexdigest()
     assert meta["dataset_sha256"] == build_dataset(small_run, 70).sha256
     assert meta["train_days"] == [15, 26] and meta["test_days"] == [34, 40]
     assert meta["feature_names"] == load_feature_spec().names
@@ -158,7 +148,9 @@ def test_run_end_to_end_on_a_small_world(small_run: Path, tmp_path: Path) -> Non
     assert len(json.loads((v1 / "search.json").read_text())["trials"]) == 2
     before = {p.name: p.read_bytes() for p in v1.iterdir()}
 
-    v2 = run_module.run(small_run, 70, seed=5, trials=2, artifacts_dir=artifacts)
+    v2 = run_module.run(
+        small_run, 70, seed=5, trials=2, artifacts_dir=artifacts, developer="anirud.dev"
+    )
     assert v2 == artifacts / "v2"
     assert {p.name: p.read_bytes() for p in v1.iterdir()} == before  # v1 untouched
     meta2 = json.loads((v2 / "model_meta.json").read_text())
@@ -171,7 +163,9 @@ def test_par_001_failure_writes_nothing(
 ) -> None:
     monkeypatch.setattr(run_module, "onnx_max_abs_diff", lambda *a: 1e-3)
     with pytest.raises(run_module.ParityError, match="PAR-001"):
-        run_module.run(small_run, 70, seed=5, trials=1, artifacts_dir=tmp_path / "artifacts")
+        run_module.run(
+            small_run, 70, seed=5, trials=1, artifacts_dir=tmp_path / "artifacts", developer="x"
+        )
     assert not (tmp_path / "artifacts").exists() or not any((tmp_path / "artifacts").iterdir())
 
 
@@ -188,7 +182,9 @@ def test_shipped_onnx_reproduces_calibration_thresholds_and_golden_vectors(
     small_run: Path, tmp_path: Path
 ) -> None:
     """The scorer runs model.onnx, so the table, t_hold and golden vectors come from its scores."""
-    v1 = run_module.run(small_run, 70, seed=5, trials=1, artifacts_dir=tmp_path / "a")
+    v1 = run_module.run(
+        small_run, 70, seed=5, trials=1, artifacts_dir=tmp_path / "a", developer="x"
+    )
     meta = json.loads((v1 / "model_meta.json").read_text())
     onnx_bytes = (v1 / "model.onnx").read_bytes()
     data = build_dataset(small_run, 70)

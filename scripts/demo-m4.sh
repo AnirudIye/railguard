@@ -12,7 +12,8 @@ seed=${DEMO_SEED:-$(date +%s)}
 run=data/runs/demo-m4-$seed
 run_id=$(basename "$run")
 field() { uv run python -c "import json,sys; d=json.load(open('$1')); print(eval(sys.argv[1]))" "$2"; }
-latest() { ls -d artifacts/v* 2>/dev/null | sed 's|artifacts/v||' | sort -n | tail -1; }
+# With pipefail, ls finding nothing would end the script here instead of training a model.
+latest() { ls -d artifacts/v* 2>/dev/null | sed 's|artifacts/v||' | sort -n | tail -1 || true; }
 
 echo "All data in this demo is synthetic. Railguard never sees real bank data."
 echo
