@@ -135,10 +135,12 @@ def _record(
                 f"test_results: {details if len(details) <= DETAIL else details[:DETAIL] + ' ...'}",
             )
     if ev.mismatches:  # D7
+        changed = ev.artifacts.eval_changed
         finding(
             Severity.HIGH,
             "Recomputed metrics differ from the developer's eval.json",
-            f"{len(ev.mismatches)} numbers differ by more than {ev.tolerance} "
+            (f"{changed}, so it was read as empty. " if changed else "")
+            + f"{len(ev.mismatches)} numbers differ by more than {ev.tolerance} "
             "(developer's vs the workbench's): " + "; ".join(ev.mismatches),
         )
     if not ev.dataset_matches:  # D7

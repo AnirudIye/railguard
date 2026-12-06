@@ -30,6 +30,7 @@ from rg_common.settings import Settings
 from rg_wb import cli as cli_module
 from rg_wb import validate as validate_module
 from rg_wb.actions import ActionError
+from rg_wb.evidence import submitted_sha256
 from rg_wb.identity import IdentityError
 from rg_wb.report.render import render_pdf
 from rg_wb.suite import load_thresholds
@@ -271,9 +272,25 @@ def test_mismatches_and_a_changed_dataset_open_high_findings_but_do_not_fail(  #
     mismatch, dataset = open_findings(session)
     assert mismatch.severity is dataset.severity is Severity.HIGH
     assert "champion.brier" in mismatch.detail and "rules_only.pr_auc" in mismatch.detail
+    assert not mismatch.detail.startswith("eval.json changed")
     assert "0" * 64 in dataset.detail
     assert run.summary is not None and len(run.summary["mismatches"]) == 2
     assert run.summary["dataset_matches"] is False
+
+
+def test_an_eval_json_changed_after_submit_says_so_in_its_finding(  # M3
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion, stub_suite: StubSuite
+) -> None:
+    stub_suite()
+    changed = b'{"models": {}}'
+    s3.put_object(Bucket="railguard", Key="models/fraud_gbm/1/eval.json", Body=changed)
+    stored = submitted_sha256(session, submitted)["eval.json"]
+    validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    [mismatch] = open_findings(session)
+    assert mismatch.severity is Severity.HIGH
+    assert mismatch.detail.startswith(
+        f"eval.json changed after submit: sha256 {stored} vs {hashlib.sha256(changed).hexdigest()}"
+    )
 
 
 def test_the_recompute_tolerance_comes_from_the_thresholds(

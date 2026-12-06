@@ -5,6 +5,7 @@ by its ONNX graph, both baselines refitted, and the developer's eval.json number
 Nothing here reads a number from eval.json except to compare against it.
 """
 
+import hashlib
 import io
 import json
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rg_common.inventory import AuditLog, ModelVersion
-from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
+from rg_common.objectstore import get_verified, parse_s3_uri
 from rg_common.settings import Settings
 from rg_train.baseline import fit_logistic, rules_only
 from rg_train.calibration import CalibrationTable, calibrate
@@ -35,6 +36,7 @@ class Artifacts:
     model: Any  # the fitted scikit-learn model from model.joblib
     meta: dict[str, Any]  # the inventory's copy of model_meta.json
     eval: dict[str, Any]
+    eval_changed: str | None = None  # set when eval.json no longer has its submitted sha256
 
 
 @dataclass(frozen=True)
@@ -77,13 +79,19 @@ def load_artifacts(version: ModelVersion, client: Any, bucket: str, eval_sha256:
     prefix = onnx_key.rsplit("/", 1)[0]
     onnx = get_verified(client, bucket, onnx_key, version.artifact_sha256)
     pickled = get_verified(client, bucket, f"{prefix}/model.joblib", version.meta["sklearn_sha256"])
+    # Hashed here, not by get_verified, so the finding can quote the hash it found.
+    body = client.get_object(Bucket=bucket, Key=f"{prefix}/eval.json")["Body"].read()
+    found = hashlib.sha256(body).hexdigest()
+    changed = None
+    if found != eval_sha256:
+        changed = f"eval.json changed after submit: sha256 {eval_sha256} vs {found}"
     try:
-        evaluation = json.loads(get_verified(client, bucket, f"{prefix}/eval.json", eval_sha256))
-    except (IntegrityError, ValueError):  # changed since submit, not JSON, or not UTF-8
+        evaluation = None if changed else json.loads(body)
+    except ValueError:  # not JSON, or not UTF-8
         evaluation = None
     if not isinstance(evaluation, dict):
         evaluation = {}
-    return Artifacts(onnx, joblib.load(io.BytesIO(pickled)), version.meta, evaluation)
+    return Artifacts(onnx, joblib.load(io.BytesIO(pickled)), version.meta, evaluation, changed)
 
 
 def gather(
