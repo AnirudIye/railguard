@@ -31,7 +31,7 @@ from rg_common.inventory import (
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
 from rg_wb.actions import ActionError, open_finding
-from rg_wb.evidence import TOLERANCE, Evidence, gather
+from rg_wb.evidence import Evidence, gather, submitted_sha256
 from rg_wb.identity import refuse_developer
 from rg_wb.metrics import COMPARED
 from rg_wb.report.render import build_context, jsonable, render_html, render_pdf
@@ -60,14 +60,21 @@ def validate(
         raise ActionError(f"{name} has no version {version}")
     model, mv = found
     refuse_developer(actor, mv.developer, "validate")  # D4
-    if mv.status is Status.SUBMITTED:
-        transition(session, mv, Status.IN_VALIDATION, actor=actor)
-        session.commit()
-    elif mv.status is not Status.IN_VALIDATION:  # IN_VALIDATION: a crashed run's, taken up (D3)
+    # IN_VALIDATION: a crashed run's, taken up (D3)
+    if mv.status not in (Status.SUBMITTED, Status.IN_VALIDATION):
         raise ActionError(
             f"{name} v{version} is {mv.status.value}; only a SUBMITTED version, or one a crashed "
             "run left IN_VALIDATION, can be validated"
         )
+    run_dir = settings.rg_runs_dir / mv.meta["run_id"]
+    if not run_dir.is_dir():  # refused before the version moves or a run row exists
+        raise ActionError(
+            f"{name} v{version} was trained on the simulated run {mv.meta['run_id']!r}, but "
+            f"{run_dir} doesn't exist; set RG_RUNS_DIR to the folder that holds it"
+        )
+    if mv.status is Status.SUBMITTED:
+        transition(session, mv, Status.IN_VALIDATION, actor=actor)
+        session.commit()
     run = ValidationRun(
         version_id=mv.id, validator=actor, suite_version=SUITE_VERSION, started_at=datetime.now(UTC)
     )
@@ -78,11 +85,13 @@ def validate(
     session.commit()
 
     clock = time.perf_counter()
-    evidence = gather(mv, client, settings)
+    thresholds = load_thresholds() if thresholds is None else thresholds
+    evidence = gather(
+        mv, client, settings, eval_sha256=submitted_sha256(session, mv)["eval.json"],
+        tolerance=thresholds["recompute_tolerance"],
+    )  # fmt: skip
     seconds = {"gather": time.perf_counter() - clock}
-    outcomes = run_suite(
-        evidence, model.risk_tier, load_thresholds() if thresholds is None else thresholds
-    )
+    outcomes = run_suite(evidence, model.risk_tier, thresholds)
     seconds["suite"] = time.perf_counter() - clock - seconds["gather"]
     try:
         _record(session, client, settings, actor, model, mv, run, evidence, outcomes, seconds)
@@ -129,7 +138,7 @@ def _record(
         finding(
             Severity.HIGH,
             "Recomputed metrics differ from the developer's eval.json",
-            f"{len(ev.mismatches)} numbers differ by more than {TOLERANCE} "
+            f"{len(ev.mismatches)} numbers differ by more than {ev.tolerance} "
             "(developer's vs the workbench's): " + "; ".join(ev.mismatches),
         )
     if not ev.dataset_matches:  # D7

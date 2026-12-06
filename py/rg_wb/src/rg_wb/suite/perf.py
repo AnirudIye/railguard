@@ -12,7 +12,9 @@ from rg_wb.suite.registry import Outcome, suite_test
 
 
 def _undefined(**numbers: float | None) -> Outcome:
-    return Outcome(TestStatus.NA, details={"reason": "undefined number", **numbers})
+    """FAIL, not NA: an undefined number (no labelled fraud in the test split) can't show the
+    model works, and NA would open no finding."""
+    return Outcome(TestStatus.FAIL, details={"reason": "undefined number", **numbers})
 
 
 @suite_test("PERF-001")
@@ -63,6 +65,8 @@ def perf_004(days: Sequence[int], y: Sequence[int], held: Sequence[int], share: 
         for d, f, c in zip(frame["day"], frame["fraud"], frame["caught"], strict=True)
     }
     rates = [r for r in daily.values() if r is not None]
+    # D8's NA: the rule compares days with fraud, so with none it has nothing to compare. A test
+    # split without fraud already FAILs PERF-001 to PERF-003 and CAL-001.
     if not rates:
         return Outcome(
             TestStatus.NA, details={"reason": "no fraud in the window", "daily_recall": daily}

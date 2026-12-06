@@ -20,7 +20,12 @@ class SubmitError(Exception):
     """The artifact folder can't be submitted."""
 
 
-def submit(artifact_dir: Path, session: Session, client: Any, bucket: str) -> ModelVersion:
+def submit(
+    artifact_dir: Path, session: Session, client: Any, bucket: str, *, developer: str
+) -> ModelVersion:
+    """developer is the configured developer identity (RG_DEVELOPER_IDENTITY). The meta's
+    developer must equal it exactly, because it becomes the version's developer, which every
+    independence check compares against, and the submit's audit actor (Review Focus 2)."""
     for name in SUBMITTED_FILES:
         if not (artifact_dir / name).is_file():
             raise SubmitError(f"{name} is missing from {artifact_dir}")
@@ -29,6 +34,11 @@ def submit(artifact_dir: Path, session: Session, client: Any, bucket: str) -> Mo
     for name, field in HASHED_IN_META.items():
         if hashlib.sha256(files[name]).hexdigest() != meta.get(field):
             raise SubmitError(f"{name} does not match {field} in model_meta.json")
+    if meta.get("developer") != developer:
+        raise SubmitError(
+            f"model_meta.json names developer {meta.get('developer')!r}, not the configured "
+            f"developer identity {developer!r}"
+        )
 
     model = session.scalars(select(Model).where(Model.name == meta["model_name"])).first()
     if model is None:
@@ -52,7 +62,7 @@ def submit(artifact_dir: Path, session: Session, client: Any, bucket: str) -> Mo
         artifact_sha256=hashes["model.onnx"],
         meta=meta,
         feature_spec_version=meta["feature_spec_version"],
-        developer=meta["developer"],
+        developer=developer,
         git_commit=meta["git_commit"],
         dataset_sha256=meta["dataset_sha256"],
     )
@@ -60,7 +70,7 @@ def submit(artifact_dir: Path, session: Session, client: Any, bucket: str) -> Mo
     session.flush()
     audit(
         session,
-        actor=meta["developer"],
+        actor=developer,
         action="version.submit",
         entity="model_version",
         entity_id=version.id,

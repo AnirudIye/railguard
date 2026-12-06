@@ -4,10 +4,13 @@ from typing import cast
 import numpy as np
 import polars as pl
 
+import rg_train
 from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
 from rg_train.dataset import Dataset, Splits
 from rg_train.labels import DAY_MS, run_start_ms
+from rg_wb.evidence import Evidence
+from rg_wb.suite import TESTS, load_thresholds
 from rg_wb.suite.data import data_001, data_002, data_003, data_004, data_005
 
 
@@ -86,6 +89,13 @@ def test_data_005_finds_gt_in_training_code_and_columns(tmp_path: Path) -> None:
 
 def test_data_005_default_scan_passes_on_the_real_training_code(dev_dataset: Dataset) -> None:
     assert data_005(dev_dataset.frame).status is TestStatus.PASS
+
+
+def test_data_005_says_which_code_it_scanned(small_evidence: Evidence) -> None:
+    out = TESTS["DATA-005"].run(small_evidence, load_thresholds())
+    assert out.details["scanned"] == str(Path(rg_train.__file__).parent)
+    assert out.details["version_git_commit"] == small_evidence.artifacts.meta["git_commit"]
+    assert "installed" in out.details["note"]
 
 
 def test_data_002_value_counts_every_leak(dev_dataset: Dataset, small_run: Path) -> None:

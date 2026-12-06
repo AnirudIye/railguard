@@ -2,12 +2,15 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
 
+import joblib
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from typer.testing import Result
 
 from rg_common.inventory import (
     AuditLog,
@@ -22,8 +25,9 @@ from rg_common.inventory import (
     TestStatus,
     ValidationRun,
 )
-from rg_common.objectstore import get_verified, parse_s3_uri
+from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
 from rg_common.settings import Settings
+from rg_wb import cli as cli_module
 from rg_wb import validate as validate_module
 from rg_wb.actions import ActionError
 from rg_wb.identity import IdentityError
@@ -36,6 +40,8 @@ SECTIONS = ["Cover", "Summary", "Model description", "Data", "Test results", "Ch
             "Limitations", "Conditions of approval", "Sign-off", "Appendix"]  # fmt: skip
 VALIDATOR = "anirud.validator"
 StubSuite = Callable[..., None]
+SubmitEval = Callable[..., ModelVersion]
+Cli = Callable[..., Result]
 
 
 def count(session: Session, table: type[Any], **where: Any) -> int:
@@ -183,6 +189,48 @@ def test_validate_after_a_crash_resumes(  # Review Focus 1
     ]
 
 
+def test_validate_refuses_a_version_whose_world_folder_is_missing(  # Review Focus 1
+    cli: Cli, session: Session, s3: Any, submitted: ModelVersion, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    monkeypatch.setattr(cli_module, "s3_client", lambda _: s3)
+    monkeypatch.setenv("RG_RUNS_DIR", str(tmp_path / "no-world"))
+    r = cli("--as", VALIDATOR, "validate", "fraud_gbm", "1")
+    assert r.exit_code == 1 and f"{tmp_path / 'no-world'}" in r.stderr, r.output
+    session.expire_all()
+    assert status_of(submitted) is Status.SUBMITTED and count(session, ValidationRun) == 0
+
+
+def test_a_missing_scorer_exits_1_and_leaves_the_run_to_resume(  # Review Focus 1
+    cli: Cli, settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite("PAR-002")  # the real PAR-002, which runs the scorer
+    monkeypatch.setattr(cli_module, "s3_client", lambda _: s3)
+    monkeypatch.setenv("RG_RUNS_DIR", str(settings.rg_runs_dir))
+    monkeypatch.setenv("RG_SCORER_CMD", "/nonexistent/scorer")
+    r = cli("--as", VALIDATOR, "validate", "fraud_gbm", "1")
+    assert r.exit_code == 1 and "can't run '/nonexistent/scorer'" in r.stderr, r.output
+    session.expire_all()
+    assert status_of(submitted) is Status.IN_VALIDATION and count(session, Finding) == 0
+    [crashed] = runs(session)
+    assert crashed.result is None and count(session, TestResult) == 0
+
+
+def test_a_model_joblib_changed_after_submit_stops_validate(  # Review Focus 3
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite()
+    s3.put_object(Bucket="railguard", Key="models/fraud_gbm/1/model.joblib", Body=b"not the model")
+    monkeypatch.setattr(joblib, "load", lambda *a, **k: pytest.fail("unpickled"))
+    with pytest.raises(IntegrityError, match="model.joblib"):
+        validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    assert status_of(submitted) is Status.IN_VALIDATION and count(session, Finding) == 0
+    [crashed] = runs(session)
+    assert crashed.result is None and count(session, TestResult) == 0
+
+
 def test_a_crash_while_writing_the_results_leaves_none_of_them(
     settings: Settings,
     session: Session,
@@ -206,16 +254,16 @@ def test_a_crash_while_writing_the_results_leaves_none_of_them(
     ]
 
 
+def bumped(by: float) -> dict[str, Callable[[float], float]]:
+    """submit_eval edits: two of the developer's numbers off by `by`."""
+    return {"models.champion.brier": lambda b: b + by, "models.rules_only.pr_auc": lambda p: p + by}
+
+
 def test_mismatches_and_a_changed_dataset_open_high_findings_but_do_not_fail(  # D7
-    settings: Settings, session: Session, s3: Any, submitted: ModelVersion, stub_suite: StubSuite
+    settings: Settings, session: Session, s3: Any, submit_eval: SubmitEval, stub_suite: StubSuite
 ) -> None:
     stub_suite()
-    bucket, onnx_key = parse_s3_uri(submitted.artifact_uri)
-    key = onnx_key.replace("model.onnx", "eval.json")
-    body = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
-    body["models"]["champion"]["brier"] += 1e-5
-    body["models"]["rules_only"]["pr_auc"] += 1e-5
-    s3.put_object(Bucket=bucket, Key=key, Body=json.dumps(body).encode())
+    submitted = submit_eval(bumped(1e-5))
     submitted.dataset_sha256 = "0" * 64
     session.commit()
     run = validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
@@ -226,6 +274,19 @@ def test_mismatches_and_a_changed_dataset_open_high_findings_but_do_not_fail(  #
     assert "0" * 64 in dataset.detail
     assert run.summary is not None and len(run.summary["mismatches"]) == 2
     assert run.summary["dataset_matches"] is False
+
+
+def test_the_recompute_tolerance_comes_from_the_thresholds(
+    settings: Settings, session: Session, s3: Any, submit_eval: SubmitEval, stub_suite: StubSuite
+) -> None:
+    stub_suite()
+    submit_eval(bumped(1e-5))
+    loose = load_thresholds() | {"recompute_tolerance": 1e-4}
+    run = validate(
+        session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR, thresholds=loose
+    )
+    assert run.summary is not None and run.summary["mismatches"] == []
+    assert open_findings(session) == []
 
 
 def test_the_real_suite_fails_the_small_model(  # Ruling R9: the suite's own verdict

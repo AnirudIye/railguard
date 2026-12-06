@@ -34,7 +34,7 @@ def fake_evidence(
         "logistic_regression": logistic or {},
     }
     none: Any = None
-    return Evidence(none, none, none, none, none, none, none, recomputed, [], "", True, "")
+    return Evidence(none, none, none, none, none, none, none, recomputed, [], "", True, "", 1e-6)
 
 
 def run_one(test_id: str, ev: Evidence) -> Outcome:
@@ -69,6 +69,14 @@ def test_perf_rules_fail_the_other_way() -> None:
     assert run_one("PERF-001", ev).status is TestStatus.FAIL
     assert run_one("PERF-002", ev).status is TestStatus.FAIL
     assert run_one("PERF-003", ev).status is TestStatus.PASS
+
+
+@pytest.mark.parametrize("test_id", ["PERF-001", "PERF-002", "PERF-003", "CAL-001", "CAL-002"])
+def test_an_undefined_number_fails(test_id: str) -> None:
+    # With no labelled fraud in the test split, PR-AUC, recall and the calibration line are
+    # undefined; NA would open no finding and let the run pass.
+    out = run_one(test_id, fake_evidence())
+    assert out.status is TestStatus.FAIL and out.value is None and out.details["reason"]
 
 
 def test_perf_004_skips_days_without_fraud() -> None:  # D8

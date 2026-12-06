@@ -64,6 +64,11 @@ def test_unknown_identity_exits_1(cli: Cli) -> None:
     assert cli(*REGISTER).exit_code == 1  # no --as and no RG_IDENTITY
 
 
+def test_audit_tail_refuses_a_count_below_1(cli: Cli) -> None:
+    r = cli("audit", "tail", "-n", "-1")
+    assert r.exit_code == 2 and "greater than or equal to 1" in r.stderr, r.output
+
+
 def test_unknown_model_exits_1(cli: Cli) -> None:
     r = cli("version", "list", "nope")
     assert r.exit_code == 1 and "no model" in r.stderr

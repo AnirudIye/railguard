@@ -26,7 +26,7 @@ from rg_common.inventory import (
 from rg_common.objectstore import get_verified, parse_s3_uri, put_bytes, s3_uri
 from rg_common.settings import Settings
 from rg_wb.identity import refuse_developer
-from rg_wb.report.render import render_html
+from rg_wb.report.render import findings_json, render_html
 from rg_wb.tiers import TIER_RULES, tier_for
 
 # Model names become object keys and folders under rg_reports_dir, so nothing that leaves them.
@@ -138,6 +138,15 @@ def close_finding(session: Session, *, actor: str, finding_id: int, resolution: 
     return finding
 
 
+def latest_run(session: Session, version_id: int) -> ValidationRun | None:
+    """The version's latest finished run. A crashed run's row has no result and is passed over."""
+    return session.scalar(
+        select(ValidationRun)
+        .where(ValidationRun.version_id == version_id, ValidationRun.result.is_not(None))
+        .order_by(ValidationRun.id.desc())
+    )
+
+
 def approve(
     session: Session, client: Any, settings: Settings, *, name: str, version: int, actor: str,
     conditions: str,
@@ -159,8 +168,10 @@ def _decide(
     session: Session, client: Any, settings: Settings, decision: ApprovalDecision, name: str,
     number: int, actor: str, conditions: str,
 ) -> Approval:  # fmt: skip
-    """The second-line decision (spec 4.3), in one transaction the caller commits. The signed
-    report goes to the object store first, so a failure later leaves only an unreferenced file."""
+    """The second-line decision (spec 4.3), in one transaction the caller commits. The approval
+    row and the transition come first; the signed report is uploaded before the caller commits,
+    so a failure after the upload leaves only an unreferenced file. The signed report shows the
+    version's findings as they are at the decision, not as validate saw them."""
     found = session.execute(
         select(Model, ModelVersion)
         .join(ModelVersion, ModelVersion.model_id == Model.id)
@@ -194,12 +205,9 @@ def _decide(
                 + ", ".join(f"#{i}" for i in high)
                 + "; close them first"
             )
-    run = session.scalar(
-        select(ValidationRun)
-        .where(ValidationRun.version_id == mv.id)
-        .order_by(ValidationRun.id.desc())
-    )
-    assert run is not None and run.summary and run.report_uri and run.report_sha256  # VALIDATED_*
+    run = latest_run(session, mv.id)
+    if run is None or not run.summary or not run.report_uri or not run.report_sha256:
+        raise ActionError(f"{name} v{number} has no finished validation run with a report")
     decided_at = datetime.now(UTC)
     days = TIER_RULES[model.risk_tier].revalidate_days
     approval = Approval(
@@ -220,6 +228,8 @@ def _decide(
     bucket, key = parse_s3_uri(run.report_uri)
     context = json.loads(get_verified(client, bucket, f"{key.rsplit('/', 1)[0]}/context.json",
                                       run.summary["context_sha256"]))  # fmt: skip
+    context["findings"] = findings_json(session.scalars(
+        select(Finding).where(Finding.version_id == mv.id).order_by(Finding.id)))  # fmt: skip
     html = render_html(context, {"decision": decision.value, "approver": actor,
                                  "decided_at": f"{decided_at:%F %T} UTC",
                                  "conditions": conditions}).encode()  # fmt: skip

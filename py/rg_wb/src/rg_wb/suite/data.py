@@ -88,9 +88,13 @@ def data_004(frame: pl.DataFrame) -> Outcome:
     return _verdict(surplus > 0, surplus, "no duplicate UETR", surplus_rows=surplus)
 
 
-def data_005(frame: pl.DataFrame, code_dir: Path | None = None) -> Outcome:
+def data_005(
+    frame: pl.DataFrame, code_dir: Path | None = None, git_commit: str | None = None
+) -> Outcome:
     """Static check of the training code (every .py under code_dir, the rg_train package by
-    default, less the exempt modules) plus a check of the dataset's columns."""
+    default, less the exempt modules) plus a check of the dataset's columns. The default scans
+    the rg_train installed with the workbench, not the version's git_commit, and the details say
+    so."""
     root = code_dir or Path(rg_train.__file__).parent
     code = [
         f"{path.relative_to(root).as_posix()}:{n}"
@@ -102,7 +106,9 @@ def data_005(frame: pl.DataFrame, code_dir: Path | None = None) -> Outcome:
     columns = [c for c in frame.columns if c.startswith(GROUND_TRUTH_PREFIX)]
     return _verdict(
         bool(code or columns), len(code) + len(columns), "no ground-truth reference",
-        code=code, columns=columns,
+        code=code, columns=columns, scanned=str(root), version_git_commit=git_commit,
+        note="static check of the rg_train code installed with the workbench, which can differ "
+        "from the version's git_commit",
     )  # fmt: skip
 
 
@@ -130,4 +136,4 @@ def _data_004(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
 
 @suite_test("DATA-005")
 def _data_005(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
-    return data_005(ev.dataset.frame)
+    return data_005(ev.dataset.frame, git_commit=ev.artifacts.meta.get("git_commit"))

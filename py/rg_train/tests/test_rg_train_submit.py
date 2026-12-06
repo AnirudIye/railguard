@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from rg_common.inventory import AuditLog, Model, ModelVersion, Status
 from rg_train.cli import app
@@ -37,7 +37,7 @@ def test_run_saves_the_fitted_model(small_artifacts: Path) -> None:
 def test_submit_uploads_and_inserts(
     session: Session, s3: Any, registered: Model, small_artifacts: Path
 ) -> None:
-    v = submit(small_artifacts, session, s3, "railguard")
+    v = submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
     meta = json.loads((small_artifacts / "model_meta.json").read_text())
     assert v.status is Status.SUBMITTED and v.version == 1 and v.developer == "anirud.dev"
     assert v.artifact_uri == "s3://railguard/models/fraud_gbm/1/model.onnx"
@@ -54,16 +54,16 @@ def test_submit_uploads_and_inserts(
 def test_submit_refuses_a_second_copy(
     session: Session, s3: Any, registered: Model, small_artifacts: Path
 ) -> None:
-    submit(small_artifacts, session, s3, "railguard")
+    submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
     with pytest.raises(SubmitError, match="version 1 .* exists"):
-        submit(small_artifacts, session, s3, "railguard")
+        submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
 
 
 def test_submit_refuses_an_unregistered_model(
     session: Session, s3: Any, small_artifacts: Path
 ) -> None:
     with pytest.raises(SubmitError, match="fraud_gbm is not registered"):
-        submit(small_artifacts, session, s3, "railguard")
+        submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
     assert "Contents" not in s3.list_objects_v2(Bucket="railguard")
 
 
@@ -74,7 +74,7 @@ def test_submit_refuses_a_folder_without_model_joblib(
     shutil.copytree(small_artifacts, old)
     (old / "model.joblib").unlink()
     with pytest.raises(SubmitError, match="model.joblib is missing"):
-        submit(old, session, s3, "railguard")
+        submit(old, session, s3, "railguard", developer="anirud.dev")
 
 
 def test_submit_refuses_a_changed_onnx(
@@ -85,9 +85,16 @@ def test_submit_refuses_a_changed_onnx(
     with (changed / "model.onnx").open("ab") as f:
         f.write(b"x")
     with pytest.raises(SubmitError, match="model.onnx does not match onnx_sha256"):
-        submit(changed, session, s3, "railguard")
+        submit(changed, session, s3, "railguard", developer="anirud.dev")
     assert "Contents" not in s3.list_objects_v2(Bucket="railguard")
     assert session.scalars(select(ModelVersion)).first() is None
+
+
+def invoke_submit(settings: Any, monkeypatch: pytest.MonkeyPatch, folder: Path) -> Result:
+    for key, value in settings.model_dump().items():
+        monkeypatch.setenv(key.upper(), str(value))
+    monkeypatch.setenv("S3_ENDPOINT", "https://s3.amazonaws.com")  # an endpoint moto intercepts
+    return CliRunner().invoke(app, ["submit", str(folder)])
 
 
 def test_submit_command_prints_the_version_and_prefix(
@@ -95,9 +102,21 @@ def test_submit_command_prints_the_version_and_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     session.commit()
-    for key, value in settings.model_dump().items():
-        monkeypatch.setenv(key.upper(), str(value))
-    monkeypatch.setenv("S3_ENDPOINT", "https://s3.amazonaws.com")  # an endpoint moto intercepts
-    result = CliRunner().invoke(app, ["submit", str(small_artifacts)])
+    result = invoke_submit(settings, monkeypatch, small_artifacts)
     assert result.exit_code == 0, result.output
     assert "fraud_gbm v1" in result.output and "s3://railguard/models/fraud_gbm/1/" in result.output
+
+
+def test_submit_command_refuses_a_developer_other_than_the_configured_one(  # Review Focus 2
+    settings: Any, s3: Any, registered: Model, session: Session, small_artifacts: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    session.commit()
+    folder = tmp_path / "v1"
+    shutil.copytree(small_artifacts, folder)
+    meta = json.loads((folder / "model_meta.json").read_text())
+    (folder / "model_meta.json").write_text(json.dumps(meta | {"developer": "Anirud.Dev"}))
+    result = invoke_submit(settings, monkeypatch, folder)
+    assert result.exit_code == 1 and "'Anirud.Dev'" in result.output, result.output
+    assert "Contents" not in s3.list_objects_v2(Bucket="railguard")
+    assert session.scalars(select(ModelVersion)).first() is None

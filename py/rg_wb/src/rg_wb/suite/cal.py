@@ -1,4 +1,5 @@
-"""CAL-001 and CAL-002 (spec 10.6), from Evidence.recomputed."""
+"""CAL-001 and CAL-002 (spec 10.6), from Evidence.recomputed. An undefined number FAILs, as in
+perf.py."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -14,7 +15,7 @@ def cal_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     slope = ev.recomputed["champion"].get("calibration_slope")
     intercept = ev.recomputed["champion"].get("calibration_intercept")
     if slope is None or intercept is None:
-        return Outcome(TestStatus.NA, details={"reason": "calibration line undefined"})
+        return Outcome(TestStatus.FAIL, details={"reason": "calibration line undefined"})
     low, high = cfg["slope"]
     ok = low <= slope <= high and abs(intercept) <= cfg["intercept_abs_max"]
     return Outcome(
@@ -29,6 +30,6 @@ def cal_002(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     brier = ev.recomputed["champion"].get("brier")
     baseline = ev.recomputed["logistic_regression"].get("brier")
     if brier is None or baseline is None:
-        return Outcome(TestStatus.NA, details={"reason": "Brier score undefined"})
+        return Outcome(TestStatus.FAIL, details={"reason": "Brier score undefined"})
     status = TestStatus.WARN if brier > baseline else TestStatus.PASS
     return Outcome(status, brier, f"<= logistic Brier {baseline:.6g}", {"baseline": baseline})

@@ -7,7 +7,7 @@ import io
 import json
 import logging
 import platform
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,7 @@ import polars as pl
 
 from rg_common.inventory import Finding, Model, ModelVersion, TestStatus, ValidationRun
 from rg_train.evaluate import BANNER
-from rg_wb.evidence import TOLERANCE, Evidence
+from rg_wb.evidence import Evidence
 from rg_wb.metrics import COMPARED
 from rg_wb.report.charts import charts
 from rg_wb.report.honesty import honesty_numbers
@@ -73,7 +73,7 @@ def build_context(
         },
         "metrics": {name: {p: m.get(p) for p in COMPARED} for name, m in ev.recomputed.items()},
         "mismatches": ev.mismatches,
-        "tolerance": TOLERANCE,
+        "tolerance": ev.tolerance,
         "tests": [
             {"id": t, "title": CATALOGUE[t], "status": o.status.value, "value": o.value,
              "threshold": o.threshold, "reason": o.details.get("reason")}
@@ -81,17 +81,23 @@ def build_context(
         ],
         "counts": {s.value: sum(o.status is s for o in outcomes.values()) for s in TestStatus},
         "expl_002": outcomes["EXPL-002"].value,
-        "findings": [
-            {"id": f.id, "severity": f.severity.value, "status": f.status.value,
-             "title": f.title, "detail": f.detail, "resolution": f.resolution}
-            for f in findings
-        ],
+        "findings": findings_json(findings),
         "charts": charts(ev, outcomes),
         "libraries": {"python": platform.python_version()}
         | {name: package_version(name) for name in LIBRARIES},
         "honesty": honesty_numbers(ev),
     }  # fmt: skip
     return dict(jsonable(context))
+
+
+def findings_json(findings: Iterable[Finding]) -> list[dict[str, Any]]:
+    """The report's findings table: each finding's status and, once closed, its resolution. The
+    decision re-render replaces context.json's copy with the findings as they are then."""
+    return [
+        {"id": f.id, "severity": f.severity.value, "status": f.status.value, "title": f.title,
+         "detail": f.detail, "resolution": f.resolution}
+        for f in findings
+    ]  # fmt: skip
 
 
 def render_html(context: dict[str, Any], decision: dict[str, Any] | None = None) -> str:

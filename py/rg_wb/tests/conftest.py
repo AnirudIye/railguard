@@ -1,5 +1,7 @@
+import hashlib
 import json
 import shlex
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -19,7 +21,7 @@ from rg_train.submit import SUBMITTED_FILES, submit
 from rg_wb import validate as validate_module
 from rg_wb.cli import app
 from rg_wb.evidence import Evidence, gather
-from rg_wb.suite import CATALOGUE_ORDER, TESTS, Outcome
+from rg_wb.suite import CATALOGUE_ORDER, TESTS, Outcome, load_thresholds
 from rg_wb.validate import validate
 
 # The Python fake of scorer.jar, so the Python tests never need the jar (Ruling R11).
@@ -68,9 +70,37 @@ def version_in(session: Session) -> Callable[[Status], ModelVersion]:
 
 @pytest.fixture
 def submitted(registered: Model, session: Session, s3: Any, small_artifacts: Path) -> ModelVersion:
-    version = submit(small_artifacts, session, s3, "railguard")
+    version = submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
     session.commit()  # the CLI opens its own connection
     return version
+
+
+@pytest.fixture
+def submit_eval(
+    registered: Model, session: Session, s3: Any, small_artifacts: Path, tmp_path: Path
+) -> Callable[[bytes | dict[str, Callable[[Any], Any]]], ModelVersion]:
+    """Submits the small model as version 1 with a different eval.json, the way a developer whose
+    numbers differ would submit it: either these bytes, or the real one with each dotted path's
+    value replaced by fn(value)."""
+
+    def make(edits: bytes | dict[str, Callable[[Any], Any]]) -> ModelVersion:
+        folder = tmp_path / "submitted"
+        shutil.copytree(small_artifacts, folder)
+        if isinstance(edits, dict):
+            body = json.loads((folder / "eval.json").read_bytes())
+            for path, fn in edits.items():
+                *parents, last = path.split(".")
+                node = body
+                for step in parents:
+                    node = node[step]
+                node[last] = fn(node[last])
+            edits = json.dumps(body).encode()
+        (folder / "eval.json").write_bytes(edits)
+        version = submit(folder, session, s3, "railguard", developer="anirud.dev")
+        session.commit()
+        return version
+
+    return make
 
 
 @pytest.fixture(scope="session")
@@ -103,7 +133,9 @@ def small_evidence(small_artifacts: Path, small_run: Path) -> Evidence:
             put_bytes(
                 client, "railguard", f"{prefix}/{name}", (small_artifacts / name).read_bytes()
             )
-        return gather(version, client, settings)
+        eval_sha256 = hashlib.sha256((small_artifacts / "eval.json").read_bytes()).hexdigest()
+        tolerance = load_thresholds()["recompute_tolerance"]
+        return gather(version, client, settings, eval_sha256=eval_sha256, tolerance=tolerance)
 
 
 @pytest.fixture

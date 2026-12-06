@@ -115,6 +115,16 @@ def test_sign_off_shows_the_decision_or_that_there_is_none(minimal_context: Cont
     assert all(v in signed for v in decision.values())
 
 
+def test_a_rejection_shows_its_reason_as_one(minimal_context: Context) -> None:
+    decision = {"decision": "REJECT", "approver": "anirud.validator",
+                "decided_at": "2026-12-05", "conditions": "Recalibrate first"}  # fmt: skip
+    rejected = render_html(minimal_context(), decision)
+    assert "<h2>Conditions of approval</h2>" in rejected
+    assert "Reason for rejection: Recalibrate first" in rejected
+    approved = render_html(minimal_context(), decision | {"decision": "APPROVE"})
+    assert "Reason for rejection" not in approved and "<p>Recalibrate first</p>" in approved
+
+
 def test_pdf_is_skipped_without_system_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "weasyprint", None)  # import raises ImportError
     assert render_pdf("<html></html>") is None

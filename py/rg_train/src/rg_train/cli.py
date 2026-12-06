@@ -142,7 +142,8 @@ def submit_cmd(
     engine = make_engine(settings.database_url)
     try:
         with Session(engine) as session:
-            version = submit(artifact_dir, session, s3_client(settings), settings.s3_bucket)
+            version = submit(artifact_dir, session, s3_client(settings), settings.s3_bucket,
+                             developer=settings.rg_developer_identity)  # fmt: skip
             session.commit()
             name = version.meta["model_name"]
             typer.echo(f"{name} v{version.version} SUBMITTED")

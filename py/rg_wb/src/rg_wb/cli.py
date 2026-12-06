@@ -19,7 +19,6 @@ from rg_common.inventory import (
     ModelVersion,
     Severity,
     TestResult,
-    ValidationRun,
     make_engine,
 )
 from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri, s3_client
@@ -28,6 +27,7 @@ from rg_train.evaluate import BANNER
 from rg_wb import actions
 from rg_wb import db as wb_db
 from rg_wb.identity import IdentityError, resolve
+from rg_wb.scorer_jar import ScorerJarError
 from rg_wb.validate import validate
 
 app = typer.Typer(help="Railguard model-risk workbench. All data is synthetic.")
@@ -66,7 +66,7 @@ def _work(ctx: typer.Context, *, write: bool = False) -> Iterator[tuple[Session,
             actor = resolve(ctx.obj, settings) if write else ""
             yield session, actor
             session.commit()
-    except (actions.ActionError, IdentityError, IntegrityError) as e:
+    except (actions.ActionError, IdentityError, IntegrityError, ScorerJarError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
     finally:
@@ -144,11 +144,7 @@ def version_show(ctx: typer.Context, name: str, version: int) -> None:
         typer.echo(f"artifact:   {v.artifact_sha256}")
         typer.echo(f"dataset:    {v.dataset_sha256}")
         typer.echo(f"git commit: {v.git_commit}")
-        run = session.scalar(
-            select(ValidationRun)
-            .where(ValidationRun.version_id == v.id)
-            .order_by(ValidationRun.id.desc())
-        )
+        run = actions.latest_run(session, v.id)
         typer.echo(f"latest run: {run.result.value if run and run.result else 'none'}")
         counts = session.execute(
             select(Finding.severity, func.count())
@@ -216,11 +212,7 @@ def report_open(ctx: typer.Context, name: str, version: int) -> None:
     settings = Settings()  # type: ignore[call-arg]
     with _work(ctx) as (session, _):
         v = _version(session, name, version)
-        run = session.scalar(
-            select(ValidationRun)
-            .where(ValidationRun.version_id == v.id)
-            .order_by(ValidationRun.id.desc())
-        )
+        run = actions.latest_run(session, v.id)
         if run is None or run.report_uri is None or run.report_sha256 is None:
             raise actions.ActionError(f"{name} v{version} has no validation report")
         bucket, key = parse_s3_uri(run.report_uri)
@@ -288,7 +280,7 @@ def finding_close(
 
 
 @audit_app.command("tail")
-def audit_tail(ctx: typer.Context, n: Annotated[int, typer.Option("-n")] = 20) -> None:
+def audit_tail(ctx: typer.Context, n: Annotated[int, typer.Option("-n", min=1)] = 20) -> None:
     """Show the last N audit entries, oldest first."""
     with _work(ctx) as (session, _):
         rows = session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(n)).all()

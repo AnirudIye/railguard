@@ -118,7 +118,9 @@
 </ul>
 
 <h2>Conditions of approval</h2>
-{% if decision %}<p>{{ decision.conditions or "None." }}</p>{% else %}<p>None yet. Conditions are set at the approval decision.</p>{% endif %}
+{% if not decision %}<p>None yet. Conditions are set at the approval decision.</p>
+{% elif decision.decision == "REJECT" %}<p>Reason for rejection: {{ decision.conditions }}</p>
+{% else %}<p>{{ decision.conditions or "None." }}</p>{% endif %}
 
 <h2>Sign-off</h2>
 <table>

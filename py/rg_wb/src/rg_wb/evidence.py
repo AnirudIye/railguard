@@ -15,9 +15,11 @@ from typing import Any
 import joblib
 import numpy as np
 import polars as pl
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from rg_common.inventory import ModelVersion
-from rg_common.objectstore import get_verified, parse_s3_uri
+from rg_common.inventory import AuditLog, ModelVersion
+from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
 from rg_common.settings import Settings
 from rg_train.baseline import fit_logistic, rules_only
 from rg_train.calibration import CalibrationTable, calibrate
@@ -25,8 +27,6 @@ from rg_train.dataset import Dataset, build_dataset
 from rg_train.export import onnx_probability
 from rg_train.scored import Bools, Floats, ScoredModel, binary_model
 from rg_wb.metrics import compare, model_metrics
-
-TOLERANCE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -51,31 +51,48 @@ class Evidence:
     dataset_sha256: str  # the rebuilt dataset's
     dataset_matches: bool
     scorer_cmd: str  # settings.rg_scorer_cmd: how PAR-002, OPS-001 and EXPL-002 run scorer.jar
+    tolerance: float  # thresholds.yaml's recompute_tolerance, which the mismatches used
 
 
-def load_artifacts(version: ModelVersion, client: Any, bucket: str) -> Artifacts:
+def submitted_sha256(session: Session, version: ModelVersion) -> dict[str, str]:
+    """The sha256 of each file submit uploaded, from the version's append-only version.submit
+    audit row."""
+    payload = session.scalars(
+        select(AuditLog.payload).where(
+            AuditLog.action == "version.submit",
+            AuditLog.entity == "model_version",
+            AuditLog.entity_id == version.id,
+        )
+    ).one()
+    return dict(payload["sha256"])
+
+
+def load_artifacts(version: ModelVersion, client: Any, bucket: str, eval_sha256: str) -> Artifacts:
     """model.onnx must match the inventory's artifact_sha256 and model.joblib the inventory meta's
     sklearn_sha256 before anything is unpickled (D5); either mismatch raises IntegrityError.
-    eval.json isn't checked: it is only compared against, so changing it only adds mismatches."""
+    eval.json must match eval_sha256, the hash submit recorded. One that was changed after submit,
+    or is malformed, reads as empty, so every compared number becomes a mismatch: an edit can't
+    hide a difference."""
     _, onnx_key = parse_s3_uri(version.artifact_uri)
     prefix = onnx_key.rsplit("/", 1)[0]
     onnx = get_verified(client, bucket, onnx_key, version.artifact_sha256)
     pickled = get_verified(client, bucket, f"{prefix}/model.joblib", version.meta["sklearn_sha256"])
-    body = client.get_object(Bucket=bucket, Key=f"{prefix}/eval.json")["Body"].read()
     try:
-        evaluation = json.loads(body)
-    except ValueError:  # not JSON, or not UTF-8
+        evaluation = json.loads(get_verified(client, bucket, f"{prefix}/eval.json", eval_sha256))
+    except (IntegrityError, ValueError):  # changed since submit, not JSON, or not UTF-8
         evaluation = None
-    # A malformed eval.json reads as empty, so every compared number becomes a mismatch.
     if not isinstance(evaluation, dict):
         evaluation = {}
     return Artifacts(onnx, joblib.load(io.BytesIO(pickled)), version.meta, evaluation)
 
 
-def gather(version: ModelVersion, client: Any, settings: Settings) -> Evidence:
-    """Load, rebuild, rescore and recompute (D7). Mismatches and a dataset hash that differs are
-    reported in the Evidence, not raised; a changed artifact raises IntegrityError."""
-    artifacts = load_artifacts(version, client, settings.s3_bucket)
+def gather(
+    version: ModelVersion, client: Any, settings: Settings, *, eval_sha256: str, tolerance: float
+) -> Evidence:
+    """Load, rebuild, rescore and recompute (D7). Mismatches beyond tolerance and a dataset hash
+    that differs are reported in the Evidence, not raised; a changed model.onnx or model.joblib
+    raises IntegrityError."""
+    artifacts = load_artifacts(version, client, settings.s3_bucket, eval_sha256)
     meta = artifacts.meta
     run_dir = settings.rg_runs_dir / meta["run_id"]
     dataset = build_dataset(run_dir, meta["label_as_of_day"])
@@ -123,8 +140,9 @@ def gather(version: ModelVersion, client: Any, settings: Settings) -> Evidence:
             "rules_only": binary_model("rules_only", rules_held),
         },
         recomputed=recomputed,
-        mismatches=compare(artifacts.eval.get("models"), recomputed, TOLERANCE),
+        mismatches=compare(artifacts.eval.get("models"), recomputed, tolerance),
         dataset_sha256=dataset.sha256,
         dataset_matches=dataset.sha256 == meta["dataset_sha256"] == version.dataset_sha256,
         scorer_cmd=settings.rg_scorer_cmd,
+        tolerance=tolerance,
     )

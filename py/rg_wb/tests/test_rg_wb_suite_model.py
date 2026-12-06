@@ -60,6 +60,7 @@ def toy_evidence(
         dataset_sha256="",
         dataset_matches=True,
         scorer_cmd=FAKE_CMD,
+        tolerance=1e-6,
     )
 
 
