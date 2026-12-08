@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import com.railguard.scorer.features.FeatureSpec;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** The champion and shadow slots, swaps with a drain, and the rules-only fallback (spec 9.4). */
@@ -40,6 +41,27 @@ class ModelHolderTest {
     holder.setShadow(null);
     Thread.sleep(300);
     assertThat(model.isClosed()).isFalse();
+    holder.close();
+  }
+
+  @Test
+  void aModelThatLeavesBothSlotsDrainsFromTheLastRemoval() throws Exception { // spec 9.4
+    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1));
+    LoadedModel model = LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC);
+    holder.swapChampion(model);
+    holder.setShadow(model);
+    holder.setShadow(null); // leaves the shadow slot
+    Thread.sleep(500);
+    holder.swapChampion(LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC)); // and the champion
+    Thread.sleep(700); // past a drain from the first removal, not from the second
+    assertThat(model.isClosed()).isFalse();
+    List<Double> golden = model.meta().goldenVectors().get(0).features();
+    float[] features = new float[golden.size()];
+    for (int i = 0; i < features.length; i++) {
+      features[i] = golden.get(i).floatValue();
+    }
+    assertThat(model.raw(features)).isBetween(0.0, 1.0); // an in-flight call still scores
+    await().atMost(Duration.ofSeconds(5)).until(model::isClosed);
     holder.close();
   }
 }

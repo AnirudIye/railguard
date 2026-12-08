@@ -110,7 +110,7 @@ class ScorerKafkaIntegrationTest {
             Duration.ofDays(7),
             new ScorerProperties.Streams(true, appId, 1, 100, stateDir.toString()),
             new ScorerProperties.Model(
-                Duration.ofSeconds(30), false, Duration.ofSeconds(30), 5, Duration.ofSeconds(1)),
+                Duration.ofSeconds(30), false, Duration.ofSeconds(30), 6, Duration.ofSeconds(1)),
             new ScorerProperties.Registry(
                 "http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
             new ScorerProperties.Reorder(0, 10));

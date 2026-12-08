@@ -18,7 +18,8 @@ import org.slf4j.LoggerFactory;
  * that isn't the inventory's, metadata that won't load or doesn't match the bytes, and golden
  * vectors the model gets wrong.
  */
-public final class ArtifactVerifier {
+// Not final: ModelSyncTest records the models it returns.
+public class ArtifactVerifier {
 
   private static final Logger LOG = LoggerFactory.getLogger(ArtifactVerifier.class);
 

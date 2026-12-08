@@ -35,7 +35,7 @@ scorer:
     drain: 30s
     require-model: false
     retry: 30s # a sync with registry-api this often, as well as on each lifecycle event (M6 plan D4)
-    startup-attempts: 5
+    startup-attempts: 6 # one try and 5 retries (spec 9.4)
     startup-backoff: 1s # doubles after each failed attempt
   streams:
     enabled: true

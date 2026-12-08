@@ -10,6 +10,7 @@ import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.model.LoadedModel;
 import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.model.ModelMeta;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -20,10 +21,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +45,7 @@ class ModelSyncTest {
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private final ModelHolder holder = new ModelHolder(meters, Duration.ofMillis(200));
-  private final ArtifactVerifier verifier = new ArtifactVerifier(FeatureSpec.load(), meters);
+  private final RecordingVerifier verifier = new RecordingVerifier(meters);
   private final FakeRegistry registry = new FakeRegistry();
   private ModelSync sync = sync(false, Duration.ofSeconds(30));
   private final Deployment v1 = deployment(1);
@@ -60,7 +63,7 @@ class ModelSyncTest {
         verifier,
         holder,
         new ScorerProperties.Model(
-            Duration.ofMillis(200), requireModel, retry, 5, Duration.ofMillis(10)));
+            Duration.ofMillis(200), requireModel, retry, 6, Duration.ofMillis(10)));
   }
 
   private static Deployment deployment(int version) {
@@ -98,7 +101,7 @@ class ModelSyncTest {
     assertThat(holder.champion()).get().extracting(m -> m.meta().version()).isEqualTo(2);
     assertThat(holder.champion().get().raw(golden)).isCloseTo(expected, within(1e-6)); // still open
     assertThat(holder.shadow()).isEmpty();
-    assertThat(registry.loads(2)).isEqualTo(1);
+    assertThat(verifier.loads(2)).isEqualTo(1);
     assertThat(old.isClosed()).isTrue();
   }
 
@@ -118,6 +121,14 @@ class ModelSyncTest {
     sync.syncNow();
     assertThat(holder.champion()).containsSame(champion);
     assertThat(holder.shadow()).containsSame(shadow);
+    assertThat(verifier.loaded(3)).hasSize(1).allMatch(LoadedModel::isClosed); // not leaked
+    // A bug halfway through a sync: the same, logged as an error.
+    registry.unavailable.clear();
+    registry.broken.add(4);
+    sync.syncNow();
+    assertThat(holder.champion()).containsSame(champion);
+    assertThat(holder.shadow()).containsSame(shadow);
+    assertThat(verifier.loaded(3)).hasSize(2).allMatch(LoadedModel::isClosed);
     assertThat(rulesOnly()).isZero();
   }
 
@@ -135,7 +146,7 @@ class ModelSyncTest {
     registry.shadow(v2);
     sync.syncNow();
     assertThat(refused("sha256")).isEqualTo(2);
-    assertThat(registry.loads(2)).isEqualTo(2);
+    assertThat(verifier.loads(2)).isEqualTo(2);
     assertThat(holder.champion()).containsSame(champion);
     assertThat(holder.shadow()).isEmpty();
   }
@@ -152,14 +163,14 @@ class ModelSyncTest {
   }
 
   @Test
-  void startsRulesOnlyAfterFiveFailedAttemptsAndRecovers() throws Exception {
+  void startsRulesOnlyAfterFiveFailedRetriesAndRecovers() throws Exception { // spec 9.4
     sync = sync(false, Duration.ofMillis(500));
     registry.down = true;
     long start = System.nanoTime();
     sync.start();
     assertThat(Duration.ofNanos(System.nanoTime() - start))
-        .isGreaterThanOrEqualTo(Duration.ofMillis(10 + 20 + 40 + 80)); // doubling backoff
-    assertThat(registry.championCalls).hasValue(5);
+        .isGreaterThanOrEqualTo(Duration.ofMillis(10 + 20 + 40 + 80 + 160)); // doubling backoff
+    assertThat(registry.championCalls).hasValue(1 + 5);
     assertThat(rulesOnly()).isEqualTo(1);
     registry.champion(v1).down = false;
     await().atMost(Duration.ofSeconds(5)).until(() -> holder.champion().isPresent());
@@ -175,6 +186,18 @@ class ModelSyncTest {
     registry.down = false;
     sync.start();
     assertThat(holder.champion()).isPresent();
+  }
+
+  @Test
+  void aBugAtStartupMeansRulesOnlyOrARefusalWithRequireModel() throws Exception {
+    registry.champion(v1).broken.add(1);
+    sync.start();
+    assertThat(rulesOnly()).isEqualTo(1);
+    sync.close();
+    sync = sync(true, Duration.ofSeconds(30));
+    assertThatThrownBy(sync::start)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("require-model");
   }
 
   private static float[] golden() {
@@ -211,8 +234,8 @@ class ModelSyncTest {
     volatile boolean down;
     final Set<Integer> tampered = ConcurrentHashMap.newKeySet();
     final Set<Integer> unavailable = ConcurrentHashMap.newKeySet();
+    final Set<Integer> broken = ConcurrentHashMap.newKeySet();
     final AtomicInteger championCalls = new AtomicInteger();
-    private final Map<Integer, AtomicInteger> downloads = new ConcurrentHashMap<>();
 
     FakeRegistry() {
       super(URI.create("http://unused.invalid"), "fraud_gbm", Duration.ofSeconds(1));
@@ -226,11 +249,6 @@ class ModelSyncTest {
     FakeRegistry shadow(Deployment d) {
       shadow = d;
       return this;
-    }
-
-    int loads(int version) {
-      AtomicInteger n = downloads.get(version);
-      return n == null ? 0 : n.get();
     }
 
     @Override
@@ -260,7 +278,9 @@ class ModelSyncTest {
       if (unavailable.contains(version)) {
         throw new RegistryUnavailableException("404 for v" + version);
       }
-      downloads.computeIfAbsent(version, v -> new AtomicInteger()).incrementAndGet();
+      if (broken.contains(version)) {
+        throw new UnsupportedOperationException("a bug fetching v" + version);
+      }
       byte[] bytes = ONNX.clone();
       if (tampered.contains(version)) {
         bytes[bytes.length / 2] ^= 1;
@@ -272,6 +292,35 @@ class ModelSyncTest {
       if (down) {
         throw new RegistryUnavailableException("registry-api is down");
       }
+    }
+  }
+
+  /** The real gate, counting its calls per version and keeping every model it returns. */
+  private static final class RecordingVerifier extends ArtifactVerifier {
+
+    private final Map<Integer, AtomicInteger> calls = new ConcurrentHashMap<>();
+    private final List<LoadedModel> loaded = new CopyOnWriteArrayList<>();
+
+    RecordingVerifier(MeterRegistry meters) {
+      super(FeatureSpec.load(), meters);
+    }
+
+    int loads(int version) {
+      AtomicInteger n = calls.get(version);
+      return n == null ? 0 : n.get();
+    }
+
+    List<LoadedModel> loaded(int version) {
+      return loaded.stream().filter(m -> m.meta().version() == version).toList();
+    }
+
+    @Override
+    public LoadedModel verify(Deployment d, VersionMeta m, byte[] onnx)
+        throws ModelRefusedException {
+      calls.computeIfAbsent(d.version(), v -> new AtomicInteger()).incrementAndGet();
+      LoadedModel model = super.verify(d, m, onnx);
+      loaded.add(model);
+      return model;
     }
   }
 }

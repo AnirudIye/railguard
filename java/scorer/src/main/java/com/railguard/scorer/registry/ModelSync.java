@@ -72,6 +72,9 @@ public final class ModelSync implements AutoCloseable {
             e.getMessage());
         Thread.sleep(backoff.toMillis());
         backoff = backoff.multipliedBy(2);
+      } catch (RuntimeException e) {
+        LOG.error("model sync failed at startup", e); // decided below, as for no answer
+        break;
       }
     }
     if (holder.champion().isEmpty()) {
@@ -110,7 +113,7 @@ public final class ModelSync implements AutoCloseable {
     try {
       nextChampion = target(wantChampion, champion, held, refused);
       nextShadow = target(wantShadow, shadow, held, refused);
-    } catch (RegistryUnavailableException e) {
+    } catch (RegistryUnavailableException | RuntimeException e) {
       held.stream().filter(m -> m != champion && m != shadow).forEach(LoadedModel::close);
       throw e;
     }
