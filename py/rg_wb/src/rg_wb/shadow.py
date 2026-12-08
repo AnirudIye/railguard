@@ -35,26 +35,39 @@ def summarise(shadow: Sequence[Rec], decisions: Mapping[str, Rec]) -> dict[str, 
     challenger's score instead of the score gap.
     """
     pairs = [(r, decisions[r["uetr"]]) for r in shadow if r["uetr"] in decisions]
-    champion = [d["score"] for _, d in pairs if d["score"] is not None]
+    # rows where both scores exist: PSI and the score gap compare like with like
+    both = [(r, d) for r, d in pairs if d["score"] is not None]
     if not pairs:
         psi_out: dict[str, Any] = {
             "value": None,
             "reason": "no shadow records with a champion decision",
         }
-    elif not champion:
+    elif not both:
         psi_out = {"value": None, "reason": "rules-only decisions carry no score"}
     else:
-        value = psi(np.array(champion), np.array([r["score"] for r, _ in pairs]), 10, 1e-4)
+        value = psi(
+            np.array([d["score"] for _, d in both]),
+            np.array([r["score"] for r, _ in both]),
+            10,
+            1e-4,
+        )
         psi_out = {"value": None if np.isnan(value) else value, "reason": None}
 
-    def gap(r: Rec, d: Rec) -> float:
-        return float(r["score"] if d["score"] is None else abs(r["score"] - d["score"]))
-
-    differ = [(r, d) for r, d in pairs if r["would_decide"] != d["decision"]]
-    differ.sort(key=lambda p: gap(*p), reverse=True)
+    differ = [
+        (r, d) for r, d in (pairs if not both else both) if r["would_decide"] != d["decision"]
+    ]
+    if both:
+        differ.sort(key=lambda p: abs(p[0]["score"] - p[1]["score"]), reverse=True)
+    else:  # rules-only: no champion score at all, so rank by the challenger's
+        differ.sort(key=lambda p: p[0]["score"], reverse=True)
     return {
         "payments": len(pairs),
-        "sim_days": len({r["event_time"][:10] for r, _ in pairs}),
+        "sim_days": len(
+            {
+                r["event_time"][:10]  # UTC date: event_time ends in Z
+                for r, _ in pairs
+            }
+        ),
         "agreement": (
             sum(r["would_decide"] == d["decision"] for r, d in pairs) / len(pairs)
             if pairs
@@ -79,13 +92,18 @@ def summarise(shadow: Sequence[Rec], decisions: Mapping[str, Rec]) -> dict[str, 
     }
 
 
+def _idle_over(last: float | None, *, now: float, idle_s: float) -> bool:
+    """Idle time counts from the first record; before it only the overall timeout applies."""
+    return last is not None and now - last >= idle_s
+
+
 def read_shadow(
-    bootstrap: str, run_id: str, version: int, idle_s: float, timeout_s: float
+    bootstrap: str, run_id: str, name: str, version: int, idle_s: float, timeout_s: float
 ) -> tuple[list[Rec], dict[str, Rec]]:
-    """The shadow records of this run for model version `version`, and its decisions by UETR.
+    """The shadow records of this run for model `name` version `version`, and its decisions by UETR.
 
     Reads both topics from the start, like rg_sim.collect, until idle_s passes with no record
-    of the run or timeout_s runs out.
+    of the run (counted from the first one) or timeout_s runs out.
     """
     consumer = Consumer(
         {
@@ -100,12 +118,12 @@ def read_shadow(
     records: list[Rec] = []
     decisions: dict[str, Rec] = {}
     deadline = time.monotonic() + timeout_s
-    last = time.monotonic()
+    last: float | None = None
     try:
         while time.monotonic() < deadline:
             message = consumer.poll(0.5)
             if message is None or message.error():
-                if time.monotonic() - last >= idle_s:
+                if _idle_over(last, now=time.monotonic(), idle_s=idle_s):
                     break
                 continue
             raw = message.headers()
@@ -118,7 +136,7 @@ def read_shadow(
             value = json.loads(body)
             if message.topic() == DECISIONS_TOPIC:
                 decisions[value["uetr"]] = value
-            elif value["model_version"] == version:
+            elif value["model_name"] == name and value["model_version"] == version:
                 records.append(value)
     finally:
         consumer.close()
@@ -128,6 +146,7 @@ def read_shadow(
 def compare_shadow(
     session: Session, client: Any, settings: Settings, *,
     name: str, version: int, actor: str, run_id: str,
+    idle_s: float = 15.0, timeout_s: float = 600.0,
 ) -> ShadowComparison:  # fmt: skip
     """Compare the shadow with the model's champion (or its rules-only decisions) over one run."""
     model, mv = _find(session, name, version)
@@ -139,10 +158,18 @@ def compare_shadow(
     champion_number = (
         None if champion is None else session.get_one(ModelVersion, champion.version_id).version
     )
-    records, decisions = read_shadow(settings.rg_kafka_bootstrap, run_id, version, 5.0, 120.0)
-    # days scored under a different champion are never mixed in
-    records = [r for r in records if r["champion_version"] == champion_number]
+    records, decisions = read_shadow(
+        settings.rg_kafka_bootstrap, run_id, name, version, idle_s, timeout_s
+    )
+    # days scored under a different champion, or by another model, are never mixed in
+    records = [
+        r for r in records
+        if r["champion_version"] == champion_number
+        and r["model_name"] == name and r["model_version"] == version
+    ]  # fmt: skip
     summary = summarise(records, decisions)
+    if summary["payments"] == 0:
+        raise ActionError(f"no shadow records for {name} v{version} in run {run_id}")
     row = ShadowComparison(
         version_id=mv.id,
         champion_version_id=None if champion is None else champion.version_id,

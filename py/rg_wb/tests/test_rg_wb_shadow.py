@@ -11,7 +11,7 @@ from rg_common.settings import Settings
 from rg_wb import shadow as shadow_module
 from rg_wb.actions import ActionError, promote
 from rg_wb.identity import IdentityError
-from rg_wb.shadow import compare_shadow, summarise
+from rg_wb.shadow import _idle_over, compare_shadow, summarise
 
 VALIDATOR = "anirud.validator"
 
@@ -153,9 +153,9 @@ def test_compare_shadow_without_a_champion_stores_a_null_champion(
 ) -> None:  # fmt: skip
     promote(session, name="fraud_gbm", version=1, actor=VALIDATOR, mode=DeploymentMode.SHADOW)
     records = [
-        rec("u1", "2027-01-07T10:00:00Z", 0.9, "HOLD", None, "ALLOW"),
-        rec("u2", "2027-01-08T10:00:00Z", 0.1, "ALLOW", 3, "ALLOW"),  # scored under a champion
-    ]
+        rec("u1", "2027-01-07T10:00:00Z", 0.9, "HOLD", None, "ALLOW") | {"model_version": 1},
+        rec("u2", "2027-01-08T10:00:00Z", 0.1, "ALLOW", 3, "ALLOW") | {"model_version": 1},
+    ]  # u2 was scored under a champion
     stub_read(monkeypatch, records, champion=None)
     row = compare_shadow(
         session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR, run_id="r1"
@@ -163,3 +163,46 @@ def test_compare_shadow_without_a_champion_stores_a_null_champion(
     assert row.champion_version_id is None and row.sim_days == 1
     assert row.metrics["score_psi"]["value"] is None
     assert row.metrics["top_disagreements"][0]["uetr"] == "u1"
+
+
+def test_no_shadow_records_refuses_and_stores_nothing(
+    session: Session, s3: Any, settings: Settings, shadow_v2: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_read(monkeypatch, [], champion=1)
+    with pytest.raises(ActionError, match=r"no shadow records for fraud_gbm v2 in run r1"):
+        run(session, s3, settings)
+    assert session.scalars(select(ShadowComparison)).all() == []
+    assert "Contents" not in s3.list_objects_v2(Bucket="railguard")
+
+
+def test_another_models_records_are_left_out(
+    session: Session, s3: Any, settings: Settings, shadow_v2: int,
+    champion_v1: ModelVersion, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    mine = rec("u1", "2027-01-07T10:00:00Z", 0.9, "HOLD", 1, "ALLOW")
+    other = rec("u2", "2027-01-08T10:00:00Z", 0.9, "HOLD", 1, "ALLOW") | {"model_name": "other"}
+    stub_read(monkeypatch, [mine, other], champion=1)
+    row = run(session, s3, settings)
+    assert row.metrics["payments"] == 1 and row.sim_days == 1
+
+
+def test_idle_counts_from_the_first_record() -> None:
+    assert not _idle_over(None, now=1000.0, idle_s=15)  # nothing yet: the timeout bounds it
+    assert not _idle_over(990.0, now=1000.0, idle_s=15)
+    assert _idle_over(980.0, now=1000.0, idle_s=15)
+
+
+def test_mixed_scores_pair_rows_for_psi_and_ranking() -> None:
+    shadow = [
+        rec("u1", "2027-01-07T10:00:00Z", 0.9, "HOLD", 1, "ALLOW"),
+        rec("u2", "2027-01-07T11:00:00Z", 0.95, "HOLD", 1, "ALLOW"),  # champion has no score
+        rec("u3", "2027-01-07T12:00:00Z", 0.5, "HOLD", 1, "ALLOW"),
+        rec("u4", "2027-01-07T13:00:00Z", 0.2, "ALLOW", 1, "ALLOW"),
+    ]
+    decisions = {
+        "u1": dec(0.1, "ALLOW"), "u2": dec(None, "ALLOW"),
+        "u3": dec(0.4, "ALLOW"), "u4": dec(0.2, "ALLOW"),
+    }  # fmt: skip
+    s = summarise(shadow, decisions)
+    assert [d["uetr"] for d in s["top_disagreements"]] == ["u1", "u3"]
+    assert isinstance(s["score_psi"]["value"], float)
