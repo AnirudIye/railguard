@@ -13,7 +13,18 @@ from moto import mock_aws
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner, Result
 
-from rg_common.inventory import Level, Model, ModelVersion, Status, TestStatus
+from rg_common.inventory import (
+    Deployment,
+    DeploymentMode,
+    Finding,
+    FindingSource,
+    Level,
+    Model,
+    ModelVersion,
+    Severity,
+    Status,
+    TestStatus,
+)
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
 from rg_train.dataset import Dataset, build_dataset
@@ -200,3 +211,63 @@ def validated(
     stub_suite()
     validate(session, s3, settings, name="fraud_gbm", version=1, actor="anirud.validator")
     return submitted
+
+
+@pytest.fixture
+def add_version(session: Session, registered: Model) -> Callable[..., ModelVersion]:
+    """Adds version `number` to fraud_gbm directly, in the given status; committed."""
+
+    def make(number: int, status: Status) -> ModelVersion:
+        version = ModelVersion(
+            model_id=registered.id,
+            version=number,
+            status=status,
+            artifact_uri=f"s3://railguard/models/fraud_gbm/{number}/model.onnx",
+            artifact_sha256=f"{number}" * 64,
+            meta={},
+            feature_spec_version="1",
+            developer="anirud.dev",
+            git_commit="abc1234",
+            dataset_sha256="1" * 64,
+        )
+        session.add(version)
+        session.commit()
+        return version
+
+    return make
+
+
+@pytest.fixture
+def approved(add_version: Callable[..., ModelVersion]) -> ModelVersion:
+    return add_version(1, Status.APPROVED)
+
+
+@pytest.fixture
+def champion_v1(session: Session, add_version: Callable[..., ModelVersion]) -> ModelVersion:
+    v1 = add_version(1, Status.DEPLOYED)
+    session.add(Deployment(version_id=v1.id, mode=DeploymentMode.CHAMPION, promoted_by="x.val"))
+    session.commit()
+    return v1
+
+
+@pytest.fixture
+def approved_v2(
+    champion_v1: ModelVersion, add_version: Callable[..., ModelVersion]
+) -> ModelVersion:
+    return add_version(2, Status.APPROVED)
+
+
+@pytest.fixture
+def approved_v2_with_open_high(session: Session, approved_v2: ModelVersion) -> ModelVersion:
+    session.add(
+        Finding(
+            model_id=approved_v2.model_id,
+            version_id=approved_v2.id,
+            source=FindingSource.VALIDATION,
+            severity=Severity.HIGH,
+            title="t",
+            detail="d",
+        )
+    )
+    session.commit()
+    return approved_v2

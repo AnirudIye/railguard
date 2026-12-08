@@ -12,12 +12,15 @@ from sqlalchemy.orm import Session
 from rg_common.inventory import (
     Approval,
     AuditLog,
+    Deployment,
+    DeploymentMode,
     Finding,
     FindingStatus,
     Level,
     Model,
     ModelVersion,
     Severity,
+    ShadowComparison,
     TestResult,
     make_engine,
 )
@@ -161,6 +164,19 @@ def version_show(ctx: typer.Context, name: str, version: int) -> None:
         )
         if approval:
             typer.echo(f"approval:   {approval.decision.value} by {approval.approver}")
+        dep = session.scalar(
+            select(Deployment).where(Deployment.version_id == v.id, Deployment.ended_at.is_(None))
+        )
+        if dep:
+            typer.echo(f"deployment: {dep.mode.value} since {dep.started_at:%F %T}")
+        cmp = session.scalar(
+            select(ShadowComparison)
+            .where(ShadowComparison.version_id == v.id)
+            .order_by(ShadowComparison.id.desc())
+        )
+        if cmp:
+            typer.echo(f"shadow comparison: {cmp.sim_days} sim-days vs champion "
+                       f"version id {cmp.champion_version_id}")  # fmt: skip
 
 
 @app.command("validate")
@@ -204,6 +220,25 @@ def reject_cmd(
         actions.reject(session, s3_client(settings), settings, name=name, version=version,
                        actor=actor, reason=reason)  # fmt: skip
         typer.echo(f"rejected {name} v{version}")
+
+
+@app.command("promote")
+def promote_cmd(
+    ctx: typer.Context, name: str, version: int,
+    mode: Annotated[DeploymentMode, typer.Option(case_sensitive=False)],
+) -> None:  # fmt: skip
+    """Promote an approved version to shadow, or a shadowed one to champion."""
+    with _work(ctx, write=True) as (session, actor):
+        actions.promote(session, name=name, version=version, actor=actor, mode=mode)
+        typer.echo(f"promoted {name} v{version} to {mode.value.lower()}")
+
+
+@app.command("retire")
+def retire_cmd(ctx: typer.Context, name: str, version: int) -> None:
+    """Retire an approved or deployed version, not as its developer."""
+    with _work(ctx, write=True) as (session, actor):
+        actions.retire(session, name=name, version=version, actor=actor)
+        typer.echo(f"retired {name} v{version}")
 
 
 @report_app.command("open")
