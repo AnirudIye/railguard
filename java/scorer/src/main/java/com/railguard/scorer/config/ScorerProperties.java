@@ -11,6 +11,7 @@ public record ScorerProperties(
     Duration dedupeRetention,
     Streams streams,
     Model model,
+    Registry registry,
     Reorder reorder) {
 
   /** Where the broker is. */
@@ -18,19 +19,32 @@ public record ScorerProperties(
 
   /** Topic names (spec 6.1). */
   public record Topics(
-      String inbound, String decisions, String dlq, String hop1, String hop2, String shadow) {}
+      String inbound,
+      String decisions,
+      String dlq,
+      String hop1,
+      String hop2,
+      String shadow,
+      String lifecycle) {}
 
   /** Kafka Streams runtime settings (spec 9.2). */
   public record Streams(
       boolean enabled, String applicationId, int threads, long commitIntervalMs, String stateDir) {}
 
   /**
-   * Where the model comes from until M6's registry (spec 9.4; a stub): the champion's and shadow's
-   * artifacts/v<N> folders (blank for none), the drain before a replaced session closes, whether
-   * startup needs a model, and how often a missing one is retried.
+   * Serving the models (spec 9.4): the drain before a replaced session closes, whether startup
+   * needs a champion, how often the slots are synced with registry-api (plan D4), and the startup
+   * attempts and the first backoff between them, which doubles.
    */
   public record Model(
-      String dir, String shadowDir, Duration drain, boolean requireModel, Duration retry) {}
+      Duration drain,
+      boolean requireModel,
+      Duration retry,
+      int startupAttempts,
+      Duration startupBackoff) {}
+
+  /** Where registry-api is, the model this scorer serves, and how long one exchange may take. */
+  public record Registry(String url, String modelName, Duration timeout) {}
 
   /**
    * The event-time reorder buffer in front of each hop (ADR-010): how long a record waits for

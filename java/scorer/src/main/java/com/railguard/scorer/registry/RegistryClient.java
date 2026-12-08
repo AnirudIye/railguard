@@ -21,7 +21,8 @@ import tools.jackson.databind.json.JsonMapper;
  * 404 on a deployment call is "none"; a refused connection, a timeout, a 5xx, an unexpected status
  * or a body that isn't the JSON promised is {@link RegistryUnavailableException}, never "none".
  */
-public final class RegistryClient {
+// Not final: ModelSyncTest fakes registry-api by overriding the four calls.
+public class RegistryClient {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 

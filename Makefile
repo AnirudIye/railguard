@@ -28,7 +28,6 @@ java-test:
 test: py-test java-test
 
 up:
-	mkdir -p artifacts # the scorer mounts it read-only for model folders
 	cd java && $(GRADLE) :scorer:bootJar
 	$(COMPOSE) up -d --build --wait
 	uv run rg-wb db upgrade

@@ -22,16 +22,21 @@ scorer:
     hop1: scorer.hop1.v1 # between the scorer's own hops (M4 plan D1)
     hop2: scorer.hop2.v1
     shadow: payments.shadow.v1
+    lifecycle: models.lifecycle.v1
   dedupe-retention: 7d
   reorder: # each hop waits this long for earlier payments before computing features (ADR-010)
     grace-ms: 100
     tick-ms: 10
-  model: # STUB until M6: model folders on disk; blank dir means rules only (spec 9.4)
-    dir: ${SCORER_MODEL_DIR:}
-    shadow-dir: ${SCORER_SHADOW_MODEL_DIR:}
+  registry: # where the champion and shadow come from (spec 4.3 step 5)
+    url: ${SCORER_REGISTRY_URL:http://localhost:8081}
+    model-name: fraud_gbm
+    timeout: 10s
+  model: # spec 9.4; no champion means rules only
     drain: 30s
     require-model: false
-    retry: 30s
+    retry: 30s # a sync with registry-api this often, as well as on each lifecycle event (M6 plan D4)
+    startup-attempts: 5
+    startup-backoff: 1s # doubles after each failed attempt
   streams:
     enabled: true
     application-id: railguard-scorer

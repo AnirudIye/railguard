@@ -65,10 +65,13 @@ class ScorerTopologyTest {
             "payments.dlq.v1",
             "scorer.hop1.v1",
             "scorer.hop2.v1",
-            "payments.shadow.v1"),
+            "payments.shadow.v1",
+            "models.lifecycle.v1"),
         Duration.ofDays(7),
         new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"),
-        new ScorerProperties.Model("", "", Duration.ofSeconds(30), false, Duration.ofSeconds(30)),
+        new ScorerProperties.Model(
+            Duration.ofSeconds(30), false, Duration.ofSeconds(30), 5, Duration.ofSeconds(1)),
+        new ScorerProperties.Registry("http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
         new ScorerProperties.Reorder(reorderGraceMs, 10));
   }
 

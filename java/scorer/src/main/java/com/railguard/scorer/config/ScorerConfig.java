@@ -2,14 +2,18 @@ package com.railguard.scorer.config;
 
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.ingest.IngestService;
-import com.railguard.scorer.model.FileModelSource;
 import com.railguard.scorer.model.ModelHolder;
+import com.railguard.scorer.registry.ArtifactVerifier;
+import com.railguard.scorer.registry.LifecycleListener;
+import com.railguard.scorer.registry.ModelSync;
+import com.railguard.scorer.registry.RegistryClient;
 import com.railguard.scorer.rules.RuleSet;
 import com.railguard.scorer.topology.ScorerTopology;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -42,10 +46,29 @@ public class ScorerConfig {
     return new ModelHolder(meters, props.model().drain());
   }
 
-  /** STUB until M6: the model comes from a local folder (spec 9.4). */
+  /** The champion and shadow come from registry-api, through the scorer's gate (spec 4.3). */
   @Bean(initMethod = "start", destroyMethod = "close")
-  FileModelSource fileModelSource(ScorerProperties props, ModelHolder holder) {
-    return new FileModelSource(holder, props.model(), FeatureSpec.load());
+  ModelSync modelSync(ScorerProperties props, ModelHolder holder, MeterRegistry meters) {
+    ScorerProperties.Registry registry = props.registry();
+    return new ModelSync(
+        new RegistryClient(URI.create(registry.url()), registry.modelName(), registry.timeout()),
+        new ArtifactVerifier(FeatureSpec.load(), meters),
+        holder,
+        props.model());
+  }
+
+  /** Off with the streams: both need Kafka, which the web-only test doesn't have. */
+  @Bean(initMethod = "start", destroyMethod = "close")
+  @ConditionalOnProperty(
+      name = "scorer.streams.enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  LifecycleListener lifecycleListener(ScorerProperties props, ModelSync sync) {
+    return new LifecycleListener(
+        props.kafka().bootstrapServers(),
+        props.topics().lifecycle(),
+        props.registry().modelName(),
+        sync::syncNow);
   }
 
   @Bean

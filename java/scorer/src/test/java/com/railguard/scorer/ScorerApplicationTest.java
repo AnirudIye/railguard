@@ -13,7 +13,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 @SpringBootTest(
     classes = ScorerApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "scorer.streams.enabled=false") // the web layer only; streams tests use Kafka
+    // The web layer only (streams tests use Kafka); with no registry-api, one try, then rules only.
+    properties = {"scorer.streams.enabled=false", "scorer.model.startup-attempts=1"})
 class ScorerApplicationTest {
 
   @Value("${local.server.port}")
