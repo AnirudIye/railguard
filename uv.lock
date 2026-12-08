@@ -1368,12 +1368,14 @@ version = "0.1.0"
 source = { editable = "py/registry_api" }
 dependencies = [
     { name = "fastapi" },
+    { name = "rg-common" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = "==0.165.0" },
+    { name = "rg-common", editable = "py/rg_common" },
     { name = "uvicorn", specifier = "==0.55.0" },
 ]
 

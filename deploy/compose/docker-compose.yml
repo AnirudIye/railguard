@@ -132,7 +132,17 @@ services:
     image: railguard/registry-api:dev
     ports:
       - "127.0.0.1:8081:8081"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_HOST: postgres
+      S3_ENDPOINT: http://objectstore:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
     depends_on:
+      postgres:
+        condition: service_healthy
       objectstore-init:
         condition: service_completed_successfully
     healthcheck:
