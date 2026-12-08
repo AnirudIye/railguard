@@ -1,5 +1,6 @@
 """rg-wb: the model-risk workbench. All data is synthetic."""
 
+import json
 import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,6 +32,7 @@ from rg_wb import actions
 from rg_wb import db as wb_db
 from rg_wb.identity import IdentityError, resolve
 from rg_wb.scorer_jar import ScorerJarError
+from rg_wb.shadow import compare_shadow
 from rg_wb.validate import validate
 
 app = typer.Typer(help="Railguard model-risk workbench. All data is synthetic.")
@@ -232,6 +234,22 @@ def promote_cmd(
     with _work(ctx, write=True) as (session, actor):
         actions.promote(session, name=name, version=version, actor=actor, mode=mode)
         typer.echo(f"promoted {name} v{version} to {mode.value.lower()}")
+
+
+@app.command("compare-shadow")
+def compare_shadow_cmd(
+    ctx: typer.Context, name: str, challenger: int,
+    run_id: Annotated[str, typer.Option(help="The replay run whose records to compare.")],
+) -> None:  # fmt: skip
+    """Compare the shadow with the champion over one replay run; stores the report and the row."""
+    settings = Settings()  # type: ignore[call-arg]
+    with _work(ctx, write=True) as (session, actor):
+        row = compare_shadow(
+            session, s3_client(settings), settings,
+            name=name, version=challenger, actor=actor, run_id=run_id,
+        )  # fmt: skip
+        typer.echo(json.dumps(row.metrics, indent=2))
+        typer.echo(f"report: {row.report_uri}")
 
 
 @app.command("retire")

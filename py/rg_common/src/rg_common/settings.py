@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     s3_secret_key: str
     s3_bucket: str = "railguard"
 
+    rg_kafka_bootstrap: str = "127.0.0.1:9094"  # the host listener, as rg-sim uses
+
     rg_identity: str | None = None
     rg_developer_identity: str = "anirud.dev"
     rg_validator_identity: str = "anirud.validator"
