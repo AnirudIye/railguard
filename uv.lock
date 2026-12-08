@@ -1367,6 +1367,7 @@ name = "registry-api"
 version = "0.1.0"
 source = { editable = "py/registry_api" }
 dependencies = [
+    { name = "confluent-kafka" },
     { name = "fastapi" },
     { name = "rg-common" },
     { name = "uvicorn" },
@@ -1374,6 +1375,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "confluent-kafka", specifier = "==2.16.2" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "rg-common", editable = "py/rg_common" },
     { name = "uvicorn", specifier = "==0.55.0" },

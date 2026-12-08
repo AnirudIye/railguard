@@ -5,8 +5,9 @@ A database or object store that can't answer, or a schema that isn't migrated ye
 scorer reads "registry unavailable", never "no champion" (plan D9).
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+import os
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -15,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from registry_api.publisher import Publisher
 from rg_common.inventory import Deployment, DeploymentMode, Model, ModelVersion, make_engine
 from rg_common.objectstore import parse_s3_uri, s3_client
 from rg_common.settings import Settings
@@ -23,7 +25,17 @@ from rg_common.settings import Settings
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()  # type: ignore[call-arg]
     engine = make_engine(settings.database_url)
-    app = FastAPI(title="railguard-registry-api")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        publisher = Publisher(settings) if os.environ.get("RG_PUBLISHER") == "1" else None
+        if publisher:
+            publisher.start()
+        yield
+        if publisher:
+            publisher.stop()
+
+    app = FastAPI(title="railguard-registry-api", lifespan=lifespan)
 
     @contextmanager
     def db() -> Iterator[Session]:
