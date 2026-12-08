@@ -52,7 +52,13 @@ public final class ArtifactVerifier {
     } catch (ModelLoadException e) {
       throw refuse(d, "meta", e.getMessage());
     }
-    List<String> failures = GoldenSmokeTest.run(model);
+    List<String> failures;
+    try {
+      failures = GoldenSmokeTest.run(model);
+    } catch (RuntimeException e) {
+      model.close();
+      throw refuse(d, "smoke_test", "the golden vectors can't be run: " + e.getMessage());
+    }
     if (!failures.isEmpty()) {
       model.close();
       throw refuse(

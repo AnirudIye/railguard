@@ -9,7 +9,10 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +22,7 @@ class RegistryClientTest {
 
   private HttpServer server;
   private RegistryClient client;
+  private final CountDownLatch stall = new CountDownLatch(1);
 
   @BeforeEach
   void start() throws IOException {
@@ -31,6 +35,7 @@ class RegistryClientTest {
 
   @AfterEach
   void stop() {
+    stall.countDown();
     server.stop(0);
   }
 
@@ -72,6 +77,50 @@ class RegistryClientTest {
     serve("/models/fraud_gbm/shadow", 503, "{\"detail\":\"no schema yet\"}");
     assertThat(client.champion()).isEmpty();
     assertThatThrownBy(() -> client.shadow()).isInstanceOf(RegistryUnavailableException.class);
+  }
+
+  @Test
+  void shadowIsEmptyOn404() throws Exception {
+    serve("/models/fraud_gbm/shadow", 404, "{\"detail\":\"none\"}");
+    assertThat(client.shadow()).isEmpty();
+  }
+
+  @Test
+  void aBodyThatStallsAfterTheHeadersTimesOutAsUnavailable() {
+    server.createContext(
+        "/models/fraud_gbm/versions/3/artifact",
+        exchange -> {
+          try {
+            exchange.sendResponseHeaders(200, 1000);
+            exchange.getResponseBody().flush();
+            stall.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException | IOException ignored) {
+            // the client gave up, as intended
+          }
+          exchange.close();
+        });
+    RegistryClient quick = clientFor(server.getAddress().getPort(), Duration.ofMillis(300));
+    long start = System.nanoTime();
+    assertThatThrownBy(() -> quick.artifact(3)).isInstanceOf(RegistryUnavailableException.class);
+    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
+  }
+
+  @Test
+  void theModelNameIsEncodedInThePath() throws Exception {
+    AtomicReference<String> seen = new AtomicReference<>();
+    server.createContext(
+        "/",
+        exchange -> {
+          seen.set(exchange.getRequestURI().getRawPath());
+          exchange.sendResponseHeaders(404, -1);
+          exchange.close();
+        });
+    new RegistryClient(
+            URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+            "a b/c",
+            Duration.ofSeconds(2))
+        .champion();
+    assertThat(seen.get()).isEqualTo("/models/a%20b%2Fc/champion");
   }
 
   @Test

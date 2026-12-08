@@ -1,12 +1,17 @@
 package com.railguard.scorer.registry;
 
-import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,7 +33,7 @@ public final class RegistryClient {
   public RegistryClient(URI base, String modelName, Duration timeout) {
     this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
     this.base = base.toString().replaceAll("/+$", "");
-    this.name = modelName;
+    this.name = URLEncoder.encode(modelName, StandardCharsets.UTF_8).replace("+", "%20");
     this.timeout = timeout;
   }
 
@@ -83,8 +88,11 @@ public final class RegistryClient {
   /** The body of a 200; empty on 404; anything else can't be answered. */
   private Optional<byte[]> get(String path) throws RegistryUnavailableException {
     HttpRequest request = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout).build();
+    CompletableFuture<HttpResponse<byte[]>> pending =
+        http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
     try {
-      HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+      // The request timeout covers only the headers; this bounds the body read too.
+      HttpResponse<byte[]> response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
       return switch (response.statusCode()) {
         case 200 -> Optional.of(response.body());
         case 404 -> Optional.empty();
@@ -92,9 +100,13 @@ public final class RegistryClient {
             throw new RegistryUnavailableException(
                 "registry-api answered " + response.statusCode() + " for " + path);
       };
-    } catch (IOException e) {
+    } catch (ExecutionException e) {
       throw new RegistryUnavailableException("registry-api unreachable for " + path, e);
+    } catch (TimeoutException e) {
+      pending.cancel(true);
+      throw new RegistryUnavailableException("registry-api timed out for " + path, e);
     } catch (InterruptedException e) {
+      pending.cancel(true);
       Thread.currentThread().interrupt();
       throw new RegistryUnavailableException("interrupted fetching " + path, e);
     }
