@@ -4,7 +4,8 @@
 # duplicates and 0.1% malformed messages. Fails unless decisions equal unique valid payments,
 # duplicates add no decisions, and the DLQ count equals the malformed count with the expected error
 # codes. Then the gate: a tampered artifact and an unapproved version, planted as champions, must
-# each be refused, counted and logged by the scorer, which stays rules only. Synthetic data only.
+# each be refused, counted and logged by the scorer, which stays rules only. A passing run ends by
+# emptying the inventory again, so no planted champion is left open. Synthetic data only.
 # Set E2E_SEED to reproduce a run; the default is a fresh seed so earlier runs can't collide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -72,22 +73,24 @@ rules_only() { prometheus | awk '/^railguard_rules_only / {print $2 + 0}'; }
 # Plants test-model version $2 as the champion with the plant flags after it, then waits up to 35 s
 # for the scorer to refuse it for reason $1: counted, still rules only, and logged.
 gate() {
-  local reason=$1 version=$2 before after line
+  local reason=$1 version=$2 before after="" now only line
   shift 2
-  before=$(refused "$reason")
+  before=$(refused "$reason") || { echo "FAIL can't read the scorer's metrics"; exit 1; }
   uv run python scripts/plant-version.py --from "$run/test-model" --version "$version" \
     --mode champion "$@"
   for _ in $(seq 35); do
     sleep 1
-    after=$(refused "$reason")
+    now=$(refused "$reason") || continue # a failed scrape, as while the scorer restarts: poll again
+    after=$now
     if [ "$after" -gt "$before" ]; then break; fi
   done
+  only=$(rules_only) || only=unreadable
   line=$($compose logs --no-log-prefix scorer \
     | grep -o "refused fraud_gbm v$version: $reason: [^\"]*" | tail -1 || true)
-  echo "railguard_model_refused_total{reason=\"$reason\"} $before -> $after," \
-    "railguard_rules_only $(rules_only)"
+  echo "railguard_model_refused_total{reason=\"$reason\"} $before -> ${after:-unreadable}," \
+    "railguard_rules_only $only"
   echo "scorer log: ${line:-no refused line}"
-  if [ "$after" -gt "$before" ] && [ "$(rules_only)" = 1 ] && [ -n "$line" ]; then
+  if [ -n "$after" ] && [ "$after" -gt "$before" ] && [ "$only" = 1 ] && [ -n "$line" ]; then
     echo "ok   the scorer refused v$version ($reason) and stayed rules only"
   else
     echo "FAIL the scorer did not refuse v$version for $reason within 35 s"
@@ -96,4 +99,8 @@ gate() {
 }
 gate sha256 1 --status APPROVED --corrupt-byte
 gate status 2 --status SUBMITTED
+
+echo
+echo "e2e: emptying the inventory, so no planted champion is left open"
+make inventory-reset up > "$run/reset.log" 2>&1 || { cat "$run/reset.log"; exit 1; }
 echo "e2e passed."

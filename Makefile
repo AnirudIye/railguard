@@ -70,7 +70,8 @@ e2e: inventory-reset up
 demo-m1: up
 	scripts/demo-m1.sh
 
-demo-m2: up
+# From an empty inventory too: the demo is rules only.
+demo-m2: inventory-reset up
 	scripts/demo-m2.sh
 
 train:

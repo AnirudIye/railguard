@@ -33,21 +33,24 @@ uv run rg-wb --as "$validator" validate fraud_gbm "$version"
 echo "validated in $((SECONDS - started)) s"
 uv run rg-wb --as "$validator" approve fraud_gbm "$version" \
   --conditions "Daily monitoring (Tier 1); revalidate by sim-day $due."
-before=$(refused)
+before=$(refused) || { echo "Can't read the scorer's metrics: is the stack up (make up)?"; exit 1; }
 uv run rg-wb --as "$validator" promote fraud_gbm "$version" --mode champion
 
 # The first-model exemption means no other champion, so a champion loaded now is this one.
 echo "-- The scorer: waiting up to 60 s for it to verify and load v$version"
+only=""
 for _ in $(seq 60); do
   sleep 1
-  if [ "$(refused)" -gt "$before" ]; then
+  # A failed scrape, as while the scorer restarts, isn't an answer: poll again.
+  count=$(refused) && only=$(rules_only) || continue
+  if [ "$count" -gt "$before" ]; then
     echo "The scorer refused v$version: see its WARN line (docker compose logs scorer)."
     exit 1
   fi
-  if [ "$(rules_only)" = 0 ]; then
+  if [ "$only" = 0 ]; then
     echo "serving fraud_gbm v$version"
     exit 0
   fi
 done
-echo "The scorer did not load v$version within 60 s."
+echo "The scorer did not load v$version within 60 s (railguard_rules_only ${only:-unreadable})."
 exit 1
