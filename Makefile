@@ -6,7 +6,7 @@ GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve demo-m5 inventory-reset
+	validate approve promote retire demo-m5 demo-m6 inventory-reset
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -96,8 +96,22 @@ approve:
 	$(if $(VERSION),,$(error set VERSION, for example make approve VERSION=6 CONDITIONS="..."))
 	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$(CONDITIONS)"
 
+# Also as the validator (M6 plan D7): make promote VERSION=6 MODE=shadow, then MODE=champion once a
+# shadow comparison covers the tier's shadow days. make retire VERSION=6 ends its deployment.
+promote:
+	$(if $(VERSION),,$(error set VERSION and MODE, for example make promote VERSION=6 MODE=shadow))
+	$(if $(MODE),,$(error set MODE to shadow or champion))
+	uv run rg-wb --as "$$($(VALIDATOR))" promote $(MODEL) $(VERSION) --mode $(MODE)
+
+retire:
+	$(if $(VERSION),,$(error set VERSION, for example make retire VERSION=6))
+	uv run rg-wb --as "$$($(VALIDATOR))" retire $(MODEL) $(VERSION)
+
 demo-m5:
 	scripts/demo-m5.sh
+
+demo-m6:
+	scripts/demo-m6.sh
 
 # The committed parity fixture the Java tests hold the topology to (M4 plan D3).
 # Regenerates its dev world each time, so a stale data/runs/dev can't leak in.
