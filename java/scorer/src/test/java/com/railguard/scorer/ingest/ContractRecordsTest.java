@@ -67,6 +67,32 @@ class ContractRecordsTest {
     }
   }
 
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"valid", "invalid"})
+  void lifecycleEventSamplesMatchTheirSchema(String kind) throws IOException, URISyntaxException {
+    Path dir =
+        Path.of(
+            ContractRecordsTest.class
+                .getResource("/contracts/samples/json/lifecycle_event")
+                .toURI());
+    try (InputStream schemaFile =
+            ContractRecordsTest.class.getResourceAsStream(
+                "/contracts/schemas/lifecycle_event.v1.schema.json");
+        Stream<Path> files = Files.list(dir)) {
+      Schema schema =
+          SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+              .getSchema(schemaFile);
+      List<Path> samples =
+          files.filter(p -> p.getFileName().toString().startsWith(kind + "-")).sorted().toList();
+      assertThat(samples).isNotEmpty();
+      for (Path p : samples) {
+        assertThat(schema.validate(MAPPER.readTree(Files.readString(p))).isEmpty())
+            .as(p.getFileName().toString())
+            .isEqualTo(kind.equals("valid"));
+      }
+    }
+  }
+
   @Test
   void dlqRecordTruncatesDetailAndRaw() {
     DlqRecord rec =

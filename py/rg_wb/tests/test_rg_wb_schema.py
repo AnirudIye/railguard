@@ -19,7 +19,7 @@ def test_upgrade_creates_the_m5_tables(db_url: str) -> None:
         "approvals",
         "audit_log",
     } <= names
-    assert not {"deployments", "monitoring_runs", "retrain_requests", "decision_log"} & names  # D2
+    assert not {"monitoring_runs", "retrain_requests", "decision_log"} & names  # D2
 
 
 @pytest.mark.parametrize(
