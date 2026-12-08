@@ -7,6 +7,7 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.railguard.scorer.decision.Decision;
 import com.railguard.scorer.decision.ShadowScore;
+import com.railguard.scorer.lifecycle.LifecycleEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
@@ -31,7 +32,8 @@ class ContractRecordsTest {
           "payment_event", PaymentEvent.class,
           "decision", Decision.class,
           "dlq_record", DlqRecord.class,
-          "shadow_score", ShadowScore.class);
+          "shadow_score", ShadowScore.class,
+          "lifecycle_event", LifecycleEvent.class);
 
   static Stream<Arguments> validSamples() throws IOException, URISyntaxException {
     Path root = Path.of(ContractRecordsTest.class.getResource("/contracts/samples/json").toURI());
@@ -64,32 +66,6 @@ class ContractRecordsTest {
           SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
               .getSchema(schemaFile);
       assertThat(schema.validate(written)).isEmpty();
-    }
-  }
-
-  @ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"valid", "invalid"})
-  void lifecycleEventSamplesMatchTheirSchema(String kind) throws IOException, URISyntaxException {
-    Path dir =
-        Path.of(
-            ContractRecordsTest.class
-                .getResource("/contracts/samples/json/lifecycle_event")
-                .toURI());
-    try (InputStream schemaFile =
-            ContractRecordsTest.class.getResourceAsStream(
-                "/contracts/schemas/lifecycle_event.v1.schema.json");
-        Stream<Path> files = Files.list(dir)) {
-      Schema schema =
-          SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
-              .getSchema(schemaFile);
-      List<Path> samples =
-          files.filter(p -> p.getFileName().toString().startsWith(kind + "-")).sorted().toList();
-      assertThat(samples).isNotEmpty();
-      for (Path p : samples) {
-        assertThat(schema.validate(MAPPER.readTree(Files.readString(p))).isEmpty())
-            .as(p.getFileName().toString())
-            .isEqualTo(kind.equals("valid"));
-      }
     }
   }
 

@@ -9,7 +9,7 @@ import pydantic
 import pytest
 
 from rg_common.contracts import CONTRACTS_DIR, load_schema
-from rg_common.models import Decision, DlqRecord, Label, PaymentEvent, ShadowScore
+from rg_common.models import Decision, DlqRecord, Label, LifecycleEventV1, PaymentEvent, ShadowScore
 
 MODELS: dict[str, type[pydantic.BaseModel]] = {
     "payment_event": PaymentEvent,
@@ -17,6 +17,7 @@ MODELS: dict[str, type[pydantic.BaseModel]] = {
     "dlq_record": DlqRecord,
     "label": Label,
     "shadow_score": ShadowScore,
+    "lifecycle_event": LifecycleEventV1,
 }
 
 
@@ -56,21 +57,3 @@ def test_schemas_forbid_extra_properties(name: str) -> None:
     schema = load_schema(name)
     jsonschema.Draft202012Validator.check_schema(schema)
     assert schema["additionalProperties"] is False
-
-
-# Contracts with no pydantic model or Java record yet: schema-only samples (lifecycle_event is
-# read by the registry and the scorer's later consumer).
-SCHEMA_ONLY = ["lifecycle_event"]
-
-
-@pytest.mark.parametrize("kind", ["valid", "invalid"])
-@pytest.mark.parametrize("name", SCHEMA_ONLY)
-def test_schema_only_samples(name: str, kind: str) -> None:
-    schema = load_schema(name)
-    jsonschema.Draft202012Validator.check_schema(schema)
-    assert schema["additionalProperties"] is False
-    paths = sorted((CONTRACTS_DIR / "samples" / "json" / name).glob(f"{kind}-*.json"))
-    assert paths
-    for path in paths:
-        errors = list(jsonschema.Draft202012Validator(schema).iter_errors(_load(path)))
-        assert (not errors) == (kind == "valid"), path.name

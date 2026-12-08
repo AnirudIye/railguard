@@ -89,9 +89,9 @@ class LifecycleAction(enum.Enum):
     SHADOW_ENDED = "SHADOW_ENDED"
 
 
-def _enum(cls: type[enum.Enum], length: int = 16) -> Enum:
+def _enum(cls: type[enum.Enum]) -> Enum:
     # Stored as text (no PG enum type), so adding a value later is not a type migration.
-    return Enum(cls, native_enum=False, length=length)
+    return Enum(cls, native_enum=False, length=16)
 
 
 _JSONB = JSON().with_variant(JSONB(), "postgresql")

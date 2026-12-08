@@ -117,3 +117,13 @@ class ShadowScore(_Contract):
     would_decide: Literal["ALLOW", "HOLD", "BLOCK"]
     champion_version: int | None = Field(ge=1)
     champion_decision: Literal["ALLOW", "HOLD", "BLOCK"]
+
+
+class LifecycleEventV1(_Contract):
+    event_id: Uetr  # a v4 uuid, the same shape
+    model_name: str = Field(min_length=1)
+    model_version: int = Field(ge=1)
+    action: Literal["PROMOTED_SHADOW", "PROMOTED_CHAMPION", "RETIRED", "SHADOW_ENDED"]
+    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    at_wall: UtcMillis
+    actor: str = Field(min_length=1)
