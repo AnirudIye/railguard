@@ -1,0 +1,77 @@
+package com.railguard.scorer.registry;
+
+import com.railguard.scorer.features.FeatureSpec;
+import com.railguard.scorer.model.GoldenSmokeTest;
+import com.railguard.scorer.model.LoadedModel;
+import com.railguard.scorer.model.ModelLoadException;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The scorer's last line of the approval gate (spec 4.3 step 5; plan D3: registry-api passes bytes
+ * through unverified). Refuses, in this order: a status other than APPROVED or DEPLOYED, a sha256
+ * that isn't the inventory's, metadata that won't load or doesn't match the bytes, and golden
+ * vectors the model gets wrong.
+ */
+public final class ArtifactVerifier {
+
+  private static final Logger LOG = LoggerFactory.getLogger(ArtifactVerifier.class);
+
+  private final FeatureSpec spec;
+  private final MeterRegistry meters;
+
+  public ArtifactVerifier(FeatureSpec spec, MeterRegistry meters) {
+    this.spec = spec;
+    this.meters = meters;
+  }
+
+  public LoadedModel verify(Deployment d, VersionMeta m, byte[] onnx) throws ModelRefusedException {
+    if (!"APPROVED".equals(m.status()) && !"DEPLOYED".equals(m.status())) {
+      throw refuse(d, "status", "status is " + m.status());
+    }
+    String actual = sha256(onnx);
+    if (!actual.equals(d.artifactSha256()) || !actual.equals(m.artifactSha256())) {
+      throw refuse(
+          d,
+          "sha256",
+          "artifact hashes to "
+              + actual
+              + ", inventory says "
+              + d.artifactSha256()
+              + " and "
+              + m.artifactSha256());
+    }
+    LoadedModel model;
+    try {
+      model = LoadedModel.load(onnx, m.metaJson(), spec, false);
+    } catch (ModelLoadException e) {
+      throw refuse(d, "meta", e.getMessage());
+    }
+    List<String> failures = GoldenSmokeTest.run(model);
+    if (!failures.isEmpty()) {
+      model.close();
+      throw refuse(
+          d, "smoke_test", String.join("; ", failures.subList(0, Math.min(3, failures.size()))));
+    }
+    return model;
+  }
+
+  private ModelRefusedException refuse(Deployment d, String reason, String detail) {
+    meters.counter("railguard_model_refused_total", "reason", reason).increment();
+    LOG.warn("refused {} v{}: {}: {}", d.modelName(), d.version(), reason, detail);
+    return new ModelRefusedException(reason, detail);
+  }
+
+  private static String sha256(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+}
