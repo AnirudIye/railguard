@@ -229,7 +229,8 @@ class ShadowComparison(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
-    champion_version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
+    # NULL: compared with the scorer's rules-only decisions, when the model has no champion
+    champion_version_id: Mapped[int | None] = mapped_column(ForeignKey("model_versions.id"))
     sim_days: Mapped[int]
     metrics: Mapped[dict[str, Any]] = mapped_column(_JSONB)
     report_uri: Mapped[str] = mapped_column(String)

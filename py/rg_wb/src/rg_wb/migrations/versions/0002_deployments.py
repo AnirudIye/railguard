@@ -50,9 +50,8 @@ def upgrade() -> None:
         "shadow_comparisons",
         _id(),
         sa.Column("version_id", sa.Integer, sa.ForeignKey("model_versions.id"), nullable=False),
-        sa.Column(
-            "champion_version_id", sa.Integer, sa.ForeignKey("model_versions.id"), nullable=False
-        ),
+        # NULL: compared with the scorer's rules-only decisions (the model has no champion)
+        sa.Column("champion_version_id", sa.Integer, sa.ForeignKey("model_versions.id")),
         sa.Column("sim_days", sa.Integer, nullable=False),
         sa.Column("metrics", JSONB, nullable=False),
         sa.Column("report_uri", sa.String, nullable=False),

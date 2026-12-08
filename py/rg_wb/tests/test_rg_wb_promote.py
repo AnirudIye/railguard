@@ -47,14 +47,22 @@ def champion_version(session: Session) -> int | None:
     return session.get_one(ModelVersion, dep.version_id).version if dep else None
 
 
-def add_comparison(session: Session, *, version: int, sim_days: int, against: int = 1) -> None:
+def add_comparison(
+    session: Session, *, version: int, sim_days: int, against: int | None = 1
+) -> None:
+    """against=None is a comparison with the scorer's rules-only decisions."""
     ids = {v.version: v.id for v in session.scalars(select(ModelVersion))}
     session.add(
         ShadowComparison(
-            version_id=ids[version], champion_version_id=ids[against], sim_days=sim_days,
-            metrics={}, report_uri="s3://railguard/x", report_sha256="0" * 64, created_by="x.val",
+            version_id=ids[version],
+            champion_version_id=against and ids[against],
+            sim_days=sim_days,
+            metrics={},
+            report_uri="s3://railguard/x",
+            report_sha256="0" * 64,
+            created_by="x.val",
         )
-    )  # fmt: skip
+    )
     session.flush()
 
 
@@ -86,7 +94,7 @@ def test_champion_needs_shadow_days_from_a_comparison(
     assert current_deployment(session, model, SHADOW) is None
 
 
-def test_comparison_against_a_retired_champion_does_not_count(
+def test_comparison_against_another_version_does_not_count(
     session: Session,
     champion_v1: ModelVersion,
     approved_v2: ModelVersion,
@@ -178,3 +186,112 @@ def test_cli_promotes_and_retires(cli: Cli, session: Session, approved: ModelVer
     assert "CHAMPION since" in cli("version", "show", "fraud_gbm", "1").output
     assert cli("--as", VALIDATOR, "retire", "fraud_gbm", "1").exit_code == 0
     assert actions_of(session) == ["PROMOTED_CHAMPION", "RETIRED"]
+
+
+def set_tier(session: Session, tier: int) -> None:
+    session.scalars(select(Model)).one().risk_tier = tier
+    session.flush()
+
+
+def test_champion_retired_while_shadowing_promotes_on_a_rules_only_comparison(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion
+) -> None:
+    go(session, 2, SHADOW)
+    retire(session, name="fraud_gbm", version=1, actor=VALIDATOR)
+    add_comparison(session, version=2, sim_days=2, against=None)
+    with pytest.raises(ActionError, match="2 of 3 sim-days"):
+        go(session, 2, CHAMPION)
+    add_comparison(session, version=2, sim_days=3, against=None)
+    go(session, 2, CHAMPION)
+    assert champion_version(session) == 2
+
+
+def test_first_model_shadowed_first_promotes_on_a_rules_only_comparison(
+    session: Session, approved: ModelVersion
+) -> None:
+    go(session, 1, SHADOW)
+    with pytest.raises(ActionError, match="rules-only"):
+        go(session, 1, CHAMPION)
+    add_comparison(session, version=1, sim_days=3, against=None)
+    go(session, 1, CHAMPION)
+    assert champion_version(session) == 1
+
+
+def test_rules_only_comparison_does_not_count_while_a_champion_exists(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion
+) -> None:
+    go(session, 2, SHADOW)
+    add_comparison(session, version=2, sim_days=5, against=None)
+    with pytest.raises(ActionError, match="shadow comparison"):
+        go(session, 2, CHAMPION)
+
+
+def test_tier_3_needs_no_shadow_or_comparison(session: Session, approved: ModelVersion) -> None:
+    set_tier(session, 3)
+    go(session, 1, CHAMPION)
+    assert champion_version(session) == 1
+    row = next(a for a in audits(session) if a.action == "promotion.no_shadow_required")
+    assert row.payload == {"tier": 3}
+
+
+def test_tier_3_replaces_the_champion_from_approved_and_from_shadow(
+    session: Session,
+    champion_v1: ModelVersion,
+    approved_v2: ModelVersion,
+    add_version: Callable[..., ModelVersion],
+) -> None:
+    set_tier(session, 3)
+    add_version(3, Status.APPROVED)
+    go(session, 2, SHADOW)
+    with pytest.raises(ActionError, match="fraud_gbm v2 is the shadow"):
+        go(session, 3, CHAMPION)
+    go(session, 2, CHAMPION)
+    assert status_of(session, 1) is Status.RETIRED and champion_version(session) == 2
+    assert "SHADOW_ENDED" in actions_of(session)
+
+
+def test_tier_3_still_refuses_an_open_high_finding(
+    session: Session, approved_v2_with_open_high: ModelVersion
+) -> None:
+    set_tier(session, 3)
+    with pytest.raises(ActionError, match="open HIGH findings"):
+        go(session, 2, CHAMPION)
+
+
+def test_tier_2_needs_one_sim_day(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion
+) -> None:
+    set_tier(session, 2)
+    go(session, 2, SHADOW)
+    add_comparison(session, version=2, sim_days=0)
+    with pytest.raises(ActionError, match="0 of 1 sim-days"):
+        go(session, 2, CHAMPION)
+    add_comparison(session, version=2, sim_days=1)
+    go(session, 2, CHAMPION)
+
+
+def test_the_champion_cannot_be_promoted_again(session: Session, champion_v1: ModelVersion) -> None:
+    for mode in (SHADOW, CHAMPION):
+        with pytest.raises(ActionError, match="DEPLOYED"):
+            go(session, 1, mode)
+
+
+def test_submitted_and_retired_versions_cannot_be_promoted(
+    session: Session, add_version: Callable[..., ModelVersion]
+) -> None:
+    add_version(1, Status.SUBMITTED)
+    add_version(2, Status.RETIRED)
+    for n in (1, 2):
+        for mode in (SHADOW, CHAMPION):
+            with pytest.raises(ActionError, match="cannot promote"):
+                go(session, n, mode)
+
+
+def test_retiring_the_shadow_frees_the_slot(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion
+) -> None:
+    go(session, 2, SHADOW)
+    retire(session, name="fraud_gbm", version=2, actor=VALIDATOR)
+    assert actions_of(session)[-1] == "RETIRED" and champion_version(session) == 1
+    model = session.get_one(Model, approved_v2.model_id)
+    assert current_deployment(session, model, SHADOW) is None

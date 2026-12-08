@@ -175,8 +175,9 @@ def version_show(ctx: typer.Context, name: str, version: int) -> None:
             .order_by(ShadowComparison.id.desc())
         )
         if cmp:
-            typer.echo(f"shadow comparison: {cmp.sim_days} sim-days vs champion "
-                       f"version id {cmp.champion_version_id}")  # fmt: skip
+            champ = cmp.champion_version_id and session.get(ModelVersion, cmp.champion_version_id)
+            vs = f"champion v{champ.version}" if champ else "the scorer's rules only"
+            typer.echo(f"shadow comparison: {cmp.sim_days} sim-days vs {vs}")
 
 
 @app.command("validate")

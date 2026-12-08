@@ -306,6 +306,7 @@ def promote(
     shadow = current_deployment(session, model, DeploymentMode.SHADOW)
     is_shadow = shadow is not None and shadow.version_id == mv.id
     first = False
+    need = TIER_RULES[model.risk_tier].shadow_days
     if mode is DeploymentMode.SHADOW:
         if mv.status is not Status.APPROVED:
             raise ActionError(
@@ -318,20 +319,29 @@ def promote(
                 "retire it first"
             )
     elif not is_shadow:
+        if mv.status is not Status.APPROVED:
+            raise ActionError(
+                f"cannot promote {label} to champion: it is not the current shadow "
+                f"(status is {mv.status.value})"
+            )
+        if shadow is not None:
+            other = session.get_one(ModelVersion, shadow.version_id).version
+            raise ActionError(
+                f"cannot promote {label} to champion: {name} v{other} is the shadow; "
+                "promote it or retire it first"
+            )
         had_champion = session.scalar(
             select(Deployment.id)
             .join(ModelVersion, ModelVersion.id == Deployment.version_id)
             .where(ModelVersion.model_id == model.id, Deployment.mode == DeploymentMode.CHAMPION)
             .limit(1)
         )
-        if mv.status is not Status.APPROVED or shadow is not None or had_champion:
-            why = (
-                f"{name} has had a champion, so there is no second exemption; shadow it first"
-                if mv.status is Status.APPROVED and shadow is None
-                else f"it is not the current shadow (status is {mv.status.value})"
+        if had_champion and need > 0:
+            raise ActionError(
+                f"cannot promote {label} to champion: {name} has had a champion, so there is "
+                "no second exemption; shadow it first"
             )
-            raise ActionError(f"cannot promote {label} to champion: {why}")
-        first = True
+        first = need > 0
     high = session.scalars(
         select(Finding.id).where(
             Finding.version_id == mv.id,
@@ -346,20 +356,19 @@ def promote(
             + "; close them first"
         )
     old = current_deployment(session, model, DeploymentMode.CHAMPION)
-    if mode is DeploymentMode.CHAMPION and not first:
-        need = TIER_RULES[model.risk_tier].shadow_days
+    if mode is DeploymentMode.CHAMPION and not first and need > 0:
+        # With no champion, a comparison with the scorer's rules-only decisions (NULL) counts.
+        against = ShadowComparison.champion_version_id.is_(None) if old is None else (
+            ShadowComparison.champion_version_id == old.version_id)  # fmt: skip
         cmp = session.scalar(
             select(ShadowComparison)
-            .where(
-                ShadowComparison.version_id == mv.id,
-                ShadowComparison.champion_version_id == (old.version_id if old else -1),
-            )
+            .where(ShadowComparison.version_id == mv.id, against)
             .order_by(ShadowComparison.id.desc())
         )
         if cmp is None:
             raise ActionError(
                 f"cannot promote {label} to champion: it has no shadow comparison against "
-                "the current champion"
+                + ("the current champion" if old else "the scorer's rules-only decisions")
             )
         if cmp.sim_days < need:
             raise ActionError(
@@ -375,11 +384,16 @@ def promote(
         dep = _start(session, mv, mode, actor)
         event(mv, LifecycleAction.PROMOTED_SHADOW)
         return dep
-    if first:
+    if not is_shadow:
         transition(session, mv, Status.DEPLOYED, actor=actor, payload={"mode": "CHAMPION"})
+    if first:
         audit(session, actor=actor, action="promotion.first_model_exemption",
               entity="model_version", entity_id=mv.id, payload={"model": name})  # fmt: skip
-    else:
+    if need == 0:
+        audit(session, actor=actor, action="promotion.no_shadow_required",
+              entity="model_version", entity_id=mv.id,
+              payload={"tier": model.risk_tier})  # fmt: skip
+    if is_shadow:
         assert shadow is not None
         _end(session, shadow, actor)
         event(mv, LifecycleAction.SHADOW_ENDED)
