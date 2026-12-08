@@ -1,9 +1,11 @@
 #!/bin/bash
-# M4 MVP demo (spec 14): live model scoring. The scorer loads the newest artifacts/v<N> from a
-# local folder (a stub until M6's registry), computes the 25 features live in its two-hop Kafka
-# Streams topology, and decides with the model's calibrated score and thresholds, rules R001 to
-# R004 and reason codes. It replays dev-world sim-days 1 to 7 at max speed: days 1 to 6 build up
-# each account's state (gap G1), and day 7 is the one to read. Exits non-zero on any failure.
+# M4 MVP demo (spec 14): live model scoring. Starts from an empty inventory (M5 plan D13: deletes
+# only the Postgres and object-store volumes) and serves the newest artifacts/v<N> with model.joblib
+# through the approval gate (scripts/serve-model.sh, M6 plan D8: one full-world validation, about
+# 4 minutes and 9 GB). The scorer computes the 25 features live in its two-hop Kafka Streams
+# topology and decides with the model's calibrated score and thresholds, rules R001 to R004 and
+# reason codes. It replays dev-world sim-days 1 to 7 at max speed: days 1 to 6 build up each
+# account's state (gap G1), and day 7 is the one to read. Exits non-zero on any failure.
 # Synthetic data only. Set DEMO_SEED to reproduce a run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,27 +15,23 @@ run=data/runs/demo-m4-$seed
 run_id=$(basename "$run")
 field() { uv run python -c "import json,sys; d=json.load(open('$1')); print(eval(sys.argv[1]))" "$2"; }
 # With pipefail, ls finding nothing would end the script here instead of training a model.
-latest() { ls -d artifacts/v* 2>/dev/null | sed 's|artifacts/v||' | sort -n | tail -1 || true; }
+latest() { ls artifacts/v*/model.joblib 2>/dev/null | sed 's|artifacts/v||; s|/model.joblib||' | sort -n | tail -1 || true; }
 
 echo "All data in this demo is synthetic. Railguard never sees real bank data."
 echo
-echo "== 1. The model: the newest artifacts/v<N>"
+echo "== 1. The model: the newest artifacts/v<N> with model.joblib (submit needs it)"
 version=$(latest)
 if [ -z "$version" ]; then
-  echo "No model yet, so train one first (make demo-m3, without opening its report)."
+  echo "None yet, so train one first (make demo-m3, without opening its report)."
   DEMO_NO_OPEN=1 scripts/demo-m3.sh
   version=$(latest)
 fi
 echo "serving artifacts/v$version"
 
 echo
-echo "== 2. Start the stack with the model mounted (rules only if it fails its checks)"
-SCORER_MODEL_DIR=/models/v$version make up
-rules_only=$(curl -s localhost:8080/actuator/prometheus | awk '/^railguard_rules_only/ {print $2}')
-if [ "$rules_only" != "0.0" ]; then
-  echo "The scorer didn't load artifacts/v$version (railguard_rules_only=$rules_only)."
-  exit 1
-fi
+echo "== 2. Empty the inventory, start the stack and serve v$version through the gate"
+make inventory-reset up
+scripts/serve-model.sh "$version"
 
 echo
 echo "== 3. Generate the dev world (seed $seed) and replay sim-days 1 to 7 at max speed"

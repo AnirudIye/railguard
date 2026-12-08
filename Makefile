@@ -6,7 +6,7 @@ GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve demo-m5
+	validate approve demo-m5 inventory-reset
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -27,16 +27,26 @@ java-test:
 
 test: py-test java-test
 
+# The inventory is migrated before registry-api and the scorer start: registry-api answers 503 on an
+# unmigrated schema, and a fresh scorer would spend its whole startup retry budget on it.
 up:
 	cd java && $(GRADLE) :scorer:bootJar
-	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) up -d --wait postgres
 	uv run rg-wb db upgrade
+	$(COMPOSE) up -d --build --wait
 
 down:
 	$(COMPOSE) down
 
 reset:
 	$(COMPOSE) down -v
+
+# Empties the inventory (M5 plan D13): deletes only the Postgres and object-store volumes. The
+# scorer and registry-api go too, so neither keeps a champion or a connection from the old
+# inventory. Run make up after it.
+inventory-reset:
+	$(COMPOSE) rm --stop --force postgres objectstore objectstore-init registry-api scorer
+	docker volume rm --force railguard_postgres-data railguard_objectstore-data
 
 demo-m0: up
 	scripts/demo-m0.sh
@@ -53,7 +63,8 @@ tail:
 report:
 	uv run rg-sim report --run data/runs/dev --open
 
-e2e: up
+# From an empty inventory: a champion left by a demo would make the scorer decide with a model.
+e2e: inventory-reset up
 	scripts/e2e.sh
 
 demo-m1: up
