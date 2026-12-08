@@ -19,6 +19,29 @@ DLQ_TOPIC = "payments.dlq.v1"
 Record = tuple[Mapping[str, Any], Mapping[str, str]]  # JSON value, headers
 
 
+def _gaps(decisions: Sequence[Record]) -> dict[str, Any]:
+    """Version mix and holes in the decision stream, in decided_at_wall order (roadmap G10)."""
+    rows = sorted(
+        (
+            (v["decided_at_wall"], v["mode"] == "MODEL", v.get("model_version"))
+            for v, _ in decisions
+        ),
+        key=lambda r: r[0],
+    )
+    labels = [str(ver) if is_model else "rules_only" for _, is_model, ver in rows]
+    model_times = [at for at, is_model, _ in rows if is_model]
+    first, last = (model_times[0], model_times[-1]) if model_times else (0, -1)
+    times = [at for at, _, _ in rows]
+    return {
+        "by_model_version": dict(Counter(labels)),
+        "rules_only_between_models": sum(
+            1 for at, is_model, _ in rows if not is_model and first < at < last
+        ),
+        "max_gap_ms": max((b - a for a, b in zip(times, times[1:], strict=False)), default=None),
+        "version_switches": sum(a != b for a, b in zip(labels, labels[1:], strict=False)),
+    }
+
+
 def summarise(
     decisions: Sequence[Record], dlq: Sequence[Record], expect_unique: int | None
 ) -> dict[str, Any]:
@@ -46,6 +69,7 @@ def summarise(
         "dlq_total": len(dlq),
         "dlq_by_code": dict(Counter(value["error_code"] for value, _ in dlq)),
         "latency_ms": latency,
+        "gaps": _gaps(decisions),
     }
 
 

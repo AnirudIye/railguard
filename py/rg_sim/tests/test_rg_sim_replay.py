@@ -148,6 +148,45 @@ def test_summarise_with_no_latency_headers_reports_none() -> None:
     assert summary["lost"] is None
 
 
+def _d(at: int, mode: str, version: int | None) -> tuple[dict[str, object], dict[str, str]]:
+    return _decision(f"u{at}", at) | {"mode": mode, "model_version": version}, {}
+
+
+def test_gaps_on_known_decisions() -> None:
+    ds = [_d(1000, "MODEL", 1), _d(1010, "MODEL", 1), _d(1020, "MODEL", 2), _d(1500, "MODEL", 2)]
+    g = summarise(ds, [], expect_unique=4)["gaps"]
+    assert g == {
+        "by_model_version": {"1": 2, "2": 2},
+        "rules_only_between_models": 0,
+        "max_gap_ms": 480,
+        "version_switches": 1,
+    }
+
+
+def test_rules_only_inside_the_model_window_is_counted() -> None:
+    ds = [
+        _d(900, "RULES_ONLY", None),
+        _d(1000, "MODEL", 1),
+        _d(1010, "RULES_ONLY", None),
+        _d(1020, "MODEL", 2),
+        _d(1100, "RULES_ONLY", None),
+    ]
+    g = summarise(ds, [], expect_unique=5)["gaps"]
+    assert g["rules_only_between_models"] == 1
+    assert g["by_model_version"] == {"rules_only": 3, "1": 1, "2": 1}
+    assert g["version_switches"] == 4  # rules_only, 1, rules_only, 2, rules_only
+
+
+def test_no_decisions_gives_none_not_zero() -> None:
+    g = summarise([], [], expect_unique=None)["gaps"]
+    assert g == {
+        "by_model_version": {},
+        "rules_only_between_models": 0,
+        "max_gap_ms": None,
+        "version_switches": 0,
+    }
+
+
 def test_format_decision_line() -> None:
     line = format_decision(
         _decision("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", 0, "HOLD")
