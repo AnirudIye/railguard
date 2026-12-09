@@ -428,3 +428,21 @@ def test_cli_duration_accepts_seconds_and_minutes() -> None:
         600,
         None,
     )
+
+
+def test_achieved_rate_matches_the_schedule_on_a_short_run(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    result = replay(run, "x", speed=None, rate=100, duration_s=0.1, labels=False)
+    assert result["produced"] == 10
+    assert result["achieved_rate"] == pytest.approx(100, rel=0.05)
+
+
+def test_replay_passes_the_step_arguments_to_the_schedule(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    # 250/s for 0.05 s (12.5 sends), then 500/s: 38 sends before 0.1 s; a flat 250/s sends 25
+    result = replay(
+        run, "x", speed=None, rate=250, rate_step=250, step_s=0.05, duration_s=0.1, labels=False
+    )
+    assert result["stopped_by"] == "duration" and result["produced"] == 38

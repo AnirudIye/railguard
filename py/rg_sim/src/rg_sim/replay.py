@@ -333,7 +333,7 @@ def replay(
         "first_error": sent["first_error"],
         "started_wall_ms": started_wall_ms,
         "elapsed_s": elapsed,
-        "achieved_rate": produced / elapsed if elapsed > 0 else 0.0,
+        "achieved_rate": (produced - 1) / elapsed if elapsed > 0 and produced > 1 else 0.0,
         "max_behind_s": worst_lag,
         "last_day": None
         if last_payment_ms is None
