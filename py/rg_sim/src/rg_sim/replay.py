@@ -252,12 +252,14 @@ def replay(
     stop: Callable[[], bool] | None = None,
     on_start: Callable[[int], None] | None = None,
     labels: bool = True,
+    stop_on_error: bool = False,
 ) -> dict[str, Any]:
     """Produce the selected payments and labels in event-time order; XSD-check a seeded sample
     of the payments and stop on any failure. --rate paces payments and labels together.
 
     Payments scheduled at or after duration_s are not sent. The replay also ends when stop()
-    (checked every 256 sends) is true, or when the sender falls max_behind_s behind its schedule.
+    (checked every 256 sends) is true, when the sender falls max_behind_s behind its schedule, or,
+    with stop_on_error, when a delivery has failed (checked with stop).
     """
     run_id = run_id or run.run_id
     stream = event_stream(run, from_day, to_day)
@@ -293,9 +295,13 @@ def replay(
     if on_start is not None:
         on_start(started_wall_ms)
     for i in range(total):
-        if stop is not None and i % 256 == 0 and stop():
-            stopped_by = "signal"
-            break
+        if i % 256 == 0:
+            if stop is not None and stop():
+                stopped_by = "signal"
+                break
+            if stop_on_error and sender.failed:
+                stopped_by = "errors"
+                break
         kind = kinds[i]
         topic = INBOUND_TOPIC if kind == "payment" else LABELS_TOPIC
         key, value, timestamp_ms = next(payments) if kind == "payment" else next(label_rows)

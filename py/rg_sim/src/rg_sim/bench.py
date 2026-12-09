@@ -230,25 +230,41 @@ def target_rate(profile: Profile, elapsed_s: float) -> float:
 def _verdict(
     profile: Profile, sent: Mapping[str, Any], summary: Mapping[str, Any]
 ) -> tuple[bool, str]:
-    """driver_limited, and D6's stop_reason: p99, driver, errors, max_rate or end.
+    """driver_limited, and D6's stop_reason, naming what stopped the run first: p99, driver,
+    errors, max_rate or end. Errors that came after a failed step stay in errors and dlq_total.
 
     A replayer more than 1% of step_s behind leaves that much of a step unsent when the step is
     judged, which fails the step on p99 before replay's own 2 s limit stops it, so that failure is
-    the driver's (Review Focus 1). max_behind_s stays in the results to show smaller lags.
+    the driver's (Review Focus 1). max_behind_s is the worst lag over the whole run, and stays in
+    the results to show smaller lags.
     """
+    stopped = sent["stopped_by"]
     failed = any(step["verdict"] == "failed" for step in summary["steps"])
     behind = profile.step_s is not None and sent["max_behind_s"] > 0.01 * profile.step_s
-    driver = sent["stopped_by"] == "driver" or (failed and behind)
+    driver = stopped == "driver" or (stopped != "errors" and failed and behind)
     limited = driver or sent["achieved_rate"] < 0.98 * target_rate(profile, sent["elapsed_s"])
     if driver:
         return limited, "driver"
-    if sent["errors"] or summary["dlq_total"]:
+    if stopped == "errors":  # replay stopped on a failed delivery
         return limited, "errors"
     if failed:
         return limited, "p99"
-    if sent["stopped_by"] == "duration" and profile.rate_step is not None:
+    if stopped == "signal":  # the collector stopped it, and not for a step: a DLQ record
+        return limited, "errors"
+    if stopped == "duration" and profile.rate_step is not None:
         return limited, "max_rate"
     return limited, "end"
+
+
+def _power(allow_battery: bool) -> str | None:
+    """pmset's power source, refusing battery unless allowed (plan D10); None if unknown."""
+    source = power_source()
+    if source == "Battery Power" and not allow_battery:
+        raise Refused(
+            "rg-load run won't start a run on battery power (plan D10). Plug the laptop in, or"
+            " pass --allow-battery for runs you won't log."
+        )
+    return source
 
 
 def run_profile(
@@ -259,13 +275,14 @@ def run_profile(
     bootstrap: str,
     prometheus: str = "http://127.0.0.1:9090",
     push_url: str | None = "127.0.0.1:9091",
+    allow_battery: bool = False,
     n: int = 1,
 ) -> dict[str, Any]:
     """Repetition n of profile, on the cursor's next days (plan D4-D6, D10)."""
+    power, thermal_before = _power(allow_battery), thermal()
     from_day, to_day = cursor.take(needed_payments(profile))
     run = load_run(world, from_day, to_day)
     run_id = f"{run.run_id}-{profile.name}-{n}"
-    power, thermal_before = power_source(), thermal()
     with LiveCollector(
         bootstrap,
         run_id,
@@ -288,9 +305,11 @@ def run_profile(
             stop=collector.should_stop,
             on_start=collector.mark_start,
             labels=False,
+            stop_on_error=profile.stop_p99_ms is not None,  # the step test stops on any error
         )
         # Only a replay stopped early leaves a step partial; after a full one every step is judged.
-        cut_at_ms = _now_ms() if sent["stopped_by"] in ("signal", "driver") else None
+        stopped_early = sent["stopped_by"] in ("signal", "driver", "errors")
+        cut_at_ms = _now_ms() if stopped_early else None
         # Decisions trail a replay the scorer can't keep up with; a backlog drains in at most
         # about as long as it took to build.
         summary = collector.finish(
@@ -304,7 +323,8 @@ def run_profile(
         summary
         | sent
         | {"from_day": from_day, "to_day": to_day}
-        | {"power_source": power, "thermal_before": thermal_before, "thermal_after": thermal()}
+        | {"power_source": power, "power_source_after": power_source()}
+        | {"thermal_before": thermal_before, "thermal_after": thermal()}
         | prometheus_snapshot(prometheus, sent["started_wall_ms"], end_ms)
         | {"driver_limited": driver_limited, "stop_reason": stop_reason}
     )
@@ -345,9 +365,9 @@ def results_path(out: Path, profile: str, commit: str, day: date) -> Path:
 
 
 def _shown(path: Path) -> str:
-    """The path from the working folder, or only its name: an absolute path names the user."""
+    """The path from the repo root, or only its name: an absolute path names the user."""
     try:
-        return str(path.resolve().relative_to(Path.cwd().resolve()))
+        return str(path.resolve().relative_to(REPO))
     except ValueError:
         return path.name
 
@@ -363,14 +383,12 @@ def run_bench(
 ) -> list[dict[str, Any]]:
     """Each profile's runs in turn on one day cursor, and a results file per profile.
 
-    Refuses before running anything on battery power (D10) or when the world can't give every run
-    its days, counting each run as using all the days it may need.
+    Refuses before running anything on battery power (D10), when the world can't give every run
+    its days (counting each run as using all the days it may need), or when a results file it
+    would write already exists. Each run checks the power source again before it starts. The
+    results file is rewritten after each run, so a later failure keeps the runs already done.
     """
-    if power_source() == "Battery Power" and not allow_battery:
-        raise Refused(
-            "rg-load run won't start on battery power (plan D10). Plug the laptop in, or pass"
-            " --allow-battery for a run you won't log."
-        )
+    _power(allow_battery)
     counts = day_counts(world)
     trial = DayCursor(counts, from_day)
     for profile in profiles:
@@ -378,6 +396,15 @@ def run_bench(
             trial.advance_past(trial.take(needed_payments(profile))[1])
     cursor = DayCursor(counts, from_day)
     commit, dirty = git_state()
+    day = date.today()
+    paths = [results_path(out, profile.name, commit, day) for profile in profiles]
+    for profile, path in zip(profiles, paths, strict=True):
+        if paths.count(path) > 1:
+            raise Refused(f"--profile {profile.name} is given twice; its runs would share a file.")
+        if path.exists():
+            raise Refused(
+                f"{path} already exists. Move it away first: results are never overwritten."
+            )
     machine = {
         "hardware": hwinfo(),
         "world": {
@@ -389,12 +416,13 @@ def run_bench(
     }
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    for profile in profiles:
-        day = date.today()
-        runs = []
+    for profile, path in zip(profiles, paths, strict=True):
+        runs: list[dict[str, Any]] = []
         for n in range(1, profile.repeat + 1):
             print(f"{profile.name}: run {n} of {profile.repeat}", file=sys.stderr, flush=True)
-            run = run_profile(profile, world, cursor, bootstrap=bootstrap, n=n)
+            run = run_profile(
+                profile, world, cursor, bootstrap=bootstrap, allow_battery=allow_battery, n=n
+            )
             print(
                 f"  {run['run_id']}: produced {run['produced']:,}, lost {run['lost']:,},"
                 f" p99 {run['latency_ms']['p99']} ms, stop {run['stop_reason']}",
@@ -402,21 +430,22 @@ def run_bench(
                 flush=True,
             )
             runs.append(run)
-        results = (
-            {
-                "synthetic_data": SYNTHETIC_DATA,
-                "profile": asdict(profile),
-                "commit": commit,
-                "dirty": dirty,
-                "date": day.isoformat(),
-            }
-            | machine
-            | {"runs": runs, "median_run": median_run(profile, runs)}
-            | {"spread": spread(profile, runs)}
-        )
-        path = results_path(out, profile.name, commit, day)
-        path.write_text(json.dumps(results, indent=2) + "\n")
-        print(f"wrote {path}", file=sys.stderr, flush=True)
+            results = (
+                {
+                    "synthetic_data": SYNTHETIC_DATA,
+                    "profile": asdict(profile),
+                    "commit": commit,
+                    "dirty": dirty,
+                    "date": day.isoformat(),
+                }
+                | machine
+                | {"runs": runs, "median_run": median_run(profile, runs)}
+                | {"spread": spread(profile, runs)}
+            )
+            partial = path.with_suffix(".tmp")  # renamed over path: an interrupt never truncates it
+            partial.write_text(json.dumps(results, indent=2) + "\n")
+            partial.replace(path)
+            print(f"wrote {path}", file=sys.stderr, flush=True)
         written.append(results)
     return written
 
@@ -450,6 +479,7 @@ COLUMNS = (
     "Achieved/s",
     "Knee/s",
     "Stop",
+    "Max behind s",
     "Driver-limited",
 )
 
@@ -484,6 +514,7 @@ def render_table(results: Sequence[Mapping[str, Any]]) -> str:
             _cell(median["achieved_rate"], "{:,.0f}"),
             _cell(median["knee_rate"], "{:,.0f}"),
             median["stop_reason"],
+            _cell(median["max_behind_s"], "{:.3f}"),
             f"{sum(bool(run['driver_limited']) for run in runs)} of {len(runs)}",
         ]
         lines.append("| " + " | ".join(row) + " |")

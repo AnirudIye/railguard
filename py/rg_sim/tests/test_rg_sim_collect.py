@@ -203,6 +203,24 @@ def test_the_child_skips_other_runs_counts_the_dlq_and_stops_on_a_failed_step() 
     assert failed.is_set()
 
 
+@pytest.mark.parametrize(("stop_p99_ms", "stops"), [(250, True), (None, False)])
+def test_a_dlq_record_stops_a_step_run(stop_p99_ms: float | None, stops: bool) -> None:
+    start = time.time_ns() // 1_000_000 - 500  # inside step 0 of 1 s: no step is judged yet
+    messages = [
+        _Message(DECISIONS_TOPIC, _decision("a"), sent=start + 10),
+        _Message(DLQ_TOPIC, {"error_code": "PARSE_ERROR"}),
+    ]
+    summary, failed = _collect(
+        messages,
+        start_ms=start,
+        expect=1,
+        book=LatencyBook(step_s=1.0, step_rates=[10]),
+        stop_p99_ms=stop_p99_ms,
+    )
+    assert summary["dlq_total"] == 1 and summary["steps"][0]["verdict"] == "unjudged"
+    assert failed.is_set() is stops
+
+
 def test_push_failure_does_not_stop_collection(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

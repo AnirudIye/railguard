@@ -300,15 +300,19 @@ def test_step_schedule_needs_max_speed() -> None:
 
 class FakeSender:
     delay = 0.0
+    fail_after: int | None = None  # sends after which a delivery has failed
     instances: list["FakeSender"] = []
 
     def __init__(self, bootstrap: str, run_id: str) -> None:
         self.run_id = run_id
         self.topics: Counter[str] = Counter()
+        self.failed = 0
         FakeSender.instances.append(self)
 
     def send(self, topic: str, key: str, value: bytes, timestamp_ms: int) -> None:
         self.topics[topic] += 1
+        if self.fail_after is not None and self.topics.total() >= self.fail_after:
+            self.failed = 1
         if self.delay:
             time.sleep(self.delay)
 
@@ -323,6 +327,7 @@ class FakeSender:
 @pytest.fixture
 def fake_sender(monkeypatch: pytest.MonkeyPatch) -> type[FakeSender]:
     FakeSender.delay = 0.0
+    FakeSender.fail_after = None
     FakeSender.instances = []
     monkeypatch.setattr(replay_module, "Sender", FakeSender)
     return FakeSender
@@ -358,6 +363,16 @@ def test_stop_signal_ends_the_replay(fake_sender: type[FakeSender], run: replay_
     calls = iter(range(10**9))
     result = replay(run, "x", speed=None, rate=None, stop=lambda: next(calls) >= 1)
     assert result["stopped_by"] == "signal" and result["produced"] <= 512
+
+
+def test_a_producer_error_stops_the_replay_only_when_asked(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    fake_sender.fail_after = 300
+    stopped = replay(run, "x", speed=None, rate=None, labels=False, stop_on_error=True)
+    assert stopped["stopped_by"] == "errors" and 300 <= stopped["produced"] <= 512
+    carried_on = replay(run, "x", speed=None, rate=None, labels=False)
+    assert carried_on["stopped_by"] == "end" and carried_on["produced"] == carried_on["selected"]
 
 
 def test_falling_behind_stops_the_replay(

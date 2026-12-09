@@ -25,6 +25,7 @@ from rg_sim.bench import (
     SYNTHETIC_DATA,
     DayCursor,
     Profile,
+    Refused,
     WorldTooSmall,
     median_run,
     needed_payments,
@@ -103,6 +104,7 @@ class FakeCollector:
     """LiveCollector without Kafka: a real LatencyBook, judged at finish the way the child does."""
 
     made: list["FakeCollector"] = []
+    dlq_total = 0  # DLQ records finish reports
 
     def __init__(
         self,
@@ -148,8 +150,8 @@ class FakeCollector:
             self.book.judge(k, 2**62, self.stop_p99_ms or 250)
         summary = self.book.summary()
         return summary | {
-            "dlq_total": 0,
-            "dlq_by_code": {},
+            "dlq_total": self.dlq_total,
+            "dlq_by_code": {"PARSE_ERROR": self.dlq_total} if self.dlq_total else {},
             "lost": expect - summary["unique_uetrs"],
             "timed_out": False,
         }
@@ -189,6 +191,7 @@ class FakeReplay:
 def fake_replay(monkeypatch: pytest.MonkeyPatch) -> FakeReplay:
     fake = FakeReplay()
     FakeCollector.made = []
+    FakeCollector.dlq_total = 0
 
     def snapshot(url: str, start_ms: int, end_ms: int) -> dict[str, Any]:
         fake.windows.append((start_ms, end_ms))
@@ -263,6 +266,75 @@ def test_a_full_steady_run_is_judged_in_full_and_flags_a_slow_driver(
     assert start == result["started_wall_ms"] and end >= start + 2_000
 
 
+@pytest.mark.parametrize(
+    ("stopped_by", "dlq", "slow_step", "reason", "knee"),
+    [
+        ("errors", 0, None, "errors", 30),  # a producer error stopped the replay in step 4
+        ("signal", 1, None, "errors", 30),  # a DLQ record made the collector stop it in step 4
+        ("signal", 1, 2, "p99", 20),  # step 3 failed first; a DLQ record came after
+    ],
+)
+def test_an_error_stops_a_step_run_and_keeps_later_steps_out_of_the_knee(
+    fake_replay: FakeReplay,
+    stopped_by: str,
+    dlq: int,
+    slow_step: int | None,
+    reason: str,
+    knee: int,
+) -> None:
+    fake_replay.full_steps, fake_replay.slow_step = 3, slow_step
+    fake_replay.pacing = {"elapsed_s": 3.5, "achieved_rate": 30.0, "max_behind_s": 0.001}
+    fake_replay.pacing["stopped_by"] = stopped_by
+    FakeCollector.dlq_total = dlq
+    cursor = DayCursor({d: 1_000 for d in range(1, 6)})
+    result = run_profile(TINY_STEP, Path("w"), cursor, bootstrap="b", push_url=None)
+    assert fake_replay.calls[0]["stop_on_error"] is True
+    assert FakeCollector.made[0].finished["cut_at_ms"] is not None
+    assert result["steps"][3]["verdict"] == "partial"
+    assert (result["stop_reason"], result["knee_rate"]) == (reason, knee)
+    assert result["dlq_total"] == dlq  # still shown when a p99 failure came first
+
+
+def test_a_step_run_that_reaches_the_cap_stops_on_max_rate(fake_replay: FakeReplay) -> None:
+    fake_replay.full_steps = 20
+    fake_replay.pacing = {"elapsed_s": 20.0, "achieved_rate": 105.0, "max_behind_s": 0.001}
+    fake_replay.pacing["stopped_by"] = "duration"
+    cursor = DayCursor({d: 1_000 for d in range(1, 6)})
+    result = run_profile(TINY_STEP, Path("w"), cursor, bootstrap="b", push_url=None)
+    assert FakeCollector.made[0].finished["cut_at_ms"] is None
+    assert (result["stop_reason"], result["knee_rate"], result["driver_limited"]) == (
+        "max_rate",
+        200,
+        False,
+    )
+
+
+def test_each_run_checks_and_records_the_power_source(
+    fake_replay: FakeReplay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_replay.pacing = {"elapsed_s": 2.0, "achieved_rate": 1000.0, "max_behind_s": 0.01}
+    fake_replay.pacing["stopped_by"] = "duration"
+    steady = Profile("steady-1000", rate=1000, duration_s=2, repeat=1)
+
+    def run(allow_battery: bool = False) -> dict[str, Any]:
+        cursor = DayCursor({1: 5_000})
+        return run_profile(
+            steady, Path("w"), cursor, bootstrap="b", push_url=None, allow_battery=allow_battery
+        )
+
+    monkeypatch.setattr(bench, "power_source", lambda: "Battery Power")
+    with pytest.raises(Refused, match="battery"):
+        run()
+    assert fake_replay.calls == []
+    assert run(allow_battery=True)["power_source"] == "Battery Power"
+    readings = iter(["AC Power", "Battery Power"])
+    monkeypatch.setattr(bench, "power_source", lambda: next(readings))
+    result = run()
+    assert (result["power_source"], result["power_source_after"]) == ("AC Power", "Battery Power")
+    monkeypatch.setattr(bench, "power_source", lambda: None)  # pmset failed: unknown, so it runs
+    assert run()["power_source"] is None
+
+
 def test_prometheus_window_is_exactly_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[dict[str, list[str]]] = []
 
@@ -326,6 +398,16 @@ def test_settings_are_the_scorers_effective_values(monkeypatch: pytest.MonkeyPat
     }
 
 
+def test_the_world_path_is_recorded_from_the_repo_root_or_as_a_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    full = Path("data", "runs", "full")
+    assert bench._shown(bench.REPO / full) == str(full)
+    monkeypatch.chdir("/")  # from here, a path into the repo starts with Users/<name>
+    assert bench._shown(Path(*bench.REPO.parts[1:]) / full) == str(full)
+    assert bench._shown(tmp_path / "elsewhere" / "world") == "world"
+
+
 def test_results_file_name() -> None:
     assert (
         results_path(Path("b"), "steady-1000", "abc1234def", date(2026, 12, 9)).name
@@ -354,8 +436,11 @@ def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
         bootstrap: str,
         prometheus: str = "",
         push_url: str | None = None,
+        allow_battery: bool = False,
         n: int = 1,
     ) -> dict[str, Any]:
+        if state.fail_at == (profile.name, n):
+            raise RuntimeError("the collector failed")
         from_day, to_day = cursor.take(needed_payments(profile))
         cursor.advance_past(to_day)
         calls.append((profile.name, n, from_day, to_day))
@@ -370,6 +455,7 @@ def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
             "achieved_rate": 999.9,
             "knee_rate": None,
             "stop_reason": "end",
+            "max_behind_s": 0.004,
             "driver_limited": False,
         }
 
@@ -380,7 +466,9 @@ def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
     monkeypatch.setattr(bench, "git_state", lambda: ("abc1234def5678", True))
     settings = {"partitions": 6, "stream_threads": 3, "commit_interval_ms": 10}
     monkeypatch.setattr(bench, "scorer_settings", lambda bootstrap: settings)
-    return SimpleNamespace(world=world, out=tmp_path / "out", calls=calls, settings=settings)
+    state = SimpleNamespace(world=world, out=tmp_path / "out", calls=calls, settings=settings)
+    state.fail_at = None  # (profile, n) of a run that raises
+    return state
 
 
 def _invoke(fake_run: SimpleNamespace, *args: str) -> Any:
@@ -452,6 +540,28 @@ def test_refuses_on_battery_unless_allowed(
     assert json.loads(path.read_text())["allow_battery"] is True
 
 
+def test_completed_runs_are_kept_when_a_later_run_fails(fake_run: SimpleNamespace) -> None:
+    fake_run.fail_at = ("demo", 2)
+    result = _invoke(fake_run, "--profile", "demo", "--repeat", "3")
+    assert isinstance(result.exception, RuntimeError)
+    (path,) = fake_run.out.glob("*.json")
+    saved = json.loads(path.read_text())
+    assert [run["run_id"] for run in saved["runs"]] == ["w1-demo-1"]
+    assert saved["median_run"] == 0 and saved["spread"]["p99_ms"] == [81, 81]
+
+
+def test_an_existing_results_file_is_never_overwritten(fake_run: SimpleNamespace) -> None:
+    fake_run.out.mkdir()
+    logged = fake_run.out / f"{date.today().isoformat()}-abc1234-demo.json"
+    logged.write_text("a logged result\n")
+    result = _invoke(fake_run, "--profile", "sweep", "--profile", "demo")
+    assert result.exit_code == 1 and "already exists" in result.stderr
+    assert logged.read_text() == "a logged result\n"
+    twice = _invoke(fake_run, "--profile", "sweep", "--profile", "sweep")
+    assert twice.exit_code == 1 and "twice" in twice.stderr
+    assert fake_run.calls == [] and list(fake_run.out.iterdir()) == [logged]
+
+
 def test_unknown_profile_is_refused(fake_run: SimpleNamespace) -> None:
     result = _invoke(fake_run, "--profile", "steady-2000")
     assert result.exit_code == 2
@@ -473,6 +583,7 @@ def test_readme_table_is_replaced_between_markers(
     assert text.endswith("<!-- results:end -->\nOutro.\n")
     assert "old table" not in text
     assert "| demo |" in text and "abc1234 (dirty)" in text and "Test CPU" in text
+    assert "| Stop | Max behind s | Driver-limited |" in text and "| end | 0.004 | 0 of 1 |" in text
 
 
 def test_update_readme_needs_both_markers(tmp_path: Path) -> None:

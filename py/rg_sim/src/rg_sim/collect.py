@@ -257,6 +257,8 @@ def _collect(
                 value = json.loads(raw)
                 if message.topic() == DLQ_TOPIC:
                     dlq[value["error_code"]] += 1
+                    if stop_p99_ms is not None:  # a step test stops at any DLQ record (plan D5)
+                        failed.set()
                     continue
                 sent_ms = int(headers["rg-sent-at"])
                 label = str(value["model_version"]) if value["mode"] == "MODEL" else "rules_only"
@@ -407,6 +409,7 @@ class LiveCollector:
         self._conn.send(("start", wall_ms))
 
     def should_stop(self) -> bool:
+        """True once a step failed or, in a step test, a DLQ record arrived."""
         return self._failed.is_set()
 
     def finish(
@@ -414,9 +417,9 @@ class LiveCollector:
     ) -> dict[str, Any]:
         """Collects until expect decisions are in and none came for idle_s, or for timeout_s.
 
-        cut_at_ms is the host wall ms at which the replay was stopped early (stopped_by "signal"
-        or "driver"): a step that ends after it is partial. Leave it None when the replay sent
-        its whole schedule ("end" or "duration"), so every step is judged in full; its last
+        cut_at_ms is the host wall ms at which the replay was stopped early (stopped_by "signal",
+        "driver" or "errors"): a step that ends after it is partial. Leave it None when the replay
+        sent its whole schedule ("end" or "duration"), so every step is judged in full; its last
         send comes 1/rate before the step's end, which finish's own clock can't tell apart.
         """
         self._conn.send(("finish", cut_at_ms, expect, idle_s, timeout_s))

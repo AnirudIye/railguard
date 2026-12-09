@@ -20,7 +20,7 @@ The targets from spec 9.7 are an in-service p99 of 5 ms or less, an end-to-end p
 
 Plug the laptop in, close other work and run `caffeinate -i make load`, which takes about 3 hours. The target empties Kafka and the scorer's state with `make kafka-reset` but keeps the inventory, so the champion model stays deployed. It generates `data/runs/full` if that world is missing, runs `steady-500`, `steady-1000` and `step` three times each, and then writes the table below with `rg-load summary`.
 
-`rg-load run` refuses to start on battery power. `--allow-battery` overrides that refusal for trial runs, and the results file records the flag; logged results never use it.
+`rg-load run` refuses to start on battery power and checks again before each run, so unplugging the laptop partway through stops the benchmark before its next run. `--allow-battery` overrides the refusal for trial runs, and the results file records the flag; logged results never use it.
 
 All runs of one `rg-load run` share a day cursor: each run takes the next unused sim-days of the world, so no payment is sent twice and event time only moves forward. The runner checks before it starts that the world holds enough days for every run, counting each run as using all the days it might need.
 
@@ -32,15 +32,15 @@ In-service latency is the scorer's `decide` stage, from the feature vector to th
 
 ## How the step test stops
 
-Each step lasts 120 s. Payments belong to the step their `rg-sent-at` falls in, and a step is judged 250 ms after it ends; any payment not yet decided by then counts as slower than 250 ms. The test stops at the first step whose p99 passes 250 ms, when the replayer falls more than 2 s behind its schedule, or at the end of the 5,000/s step. The knee is the highest rate whose step passed before the first failure.
+Each step lasts 120 s. Payments belong to the step their `rg-sent-at` falls in, and a step is judged 250 ms after it ends; any payment not yet decided by then counts as slower than 250 ms. The test stops at the first step whose p99 passes 250 ms, at the first producer error or DLQ record, when the replayer falls more than 2 s behind its schedule, or at the end of the 5,000/s step. The knee is the highest rate whose step passed before the first failure; the step a run stopped inside never counts toward it.
 
-Each run's `stop_reason` names what ended it: `p99`, `driver`, `max_rate`, `end` (a steady run that ran its full length), or `errors`. A producer error or DLQ record doesn't stop the replay early; it marks the run `errors`, ahead of `p99` and `max_rate`.
+Each run's `stop_reason` names what stopped it first: `p99`, `driver`, `errors`, `max_rate`, or `end` (a steady run that ran its full length). Steady runs don't stop on errors. Their producer errors and DLQ records show in the results file's `errors` and `dlq_total` fields, as do any that reach a step test after a failed step has already stopped it.
 
-When the replayer can't hold a step's rate, the step test reports the driver as the limit and not the scorer. A steady run that achieves less than 98% of its rate is flagged `driver_limited`, and so is a step test whose replayer fell more than 1.2 s (1% of a step) behind before a step failed.
+When the replayer can't hold a step's rate, the step test reports the driver as the limit and not the scorer. A run is flagged `driver_limited` when it achieves less than 98% of the rate its schedule asked for, when the replayer fell more than 2 s behind and stopped, or when a step failed and the replayer's worst lag over the whole run passed 1.2 s (1% of a step). The table's Max behind column shows the median run's worst lag, including lags too small to flag, and each run's `max_behind_s` is in the results file.
 
 ## Results files
 
-Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds the profile, the commit and whether the working tree had changes, the hardware (CPU, cores, memory, OS, Docker's CPUs and memory, the scorer's Java version, the power source and macOS's thermal notes), the scorer's settings and partitions, and every run. The `median_run` field points at the run with the middle p99, or for `step` the middle knee; `spread` gives the lowest and highest value across the runs. Files record no hostname, user name or serial number.
+Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds the profile, the commit and whether the working tree had changes, the hardware (CPU, cores, memory, OS, Docker's CPUs and memory, the scorer's Java version, the power source and macOS's thermal notes), the scorer's settings and partitions, and every run with its power source and thermal notes from before and after it. The file is rewritten after each run, so a failure keeps the runs already done, and an existing file is never overwritten: `rg-load run` refuses to start instead. The `median_run` field points at the run with the middle p99, or for `step` the middle knee; `spread` gives the lowest and highest value across the runs. Files record no hostname, user name or serial number.
 
 The table shows each profile's median run. Lost and duplicate decisions add up all of its runs.
 
