@@ -1,14 +1,17 @@
 """Command-line entry points: rg-sim (simulator) and rg-load (collector). Synthetic data only."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from rg_sim import bench
 from rg_sim.collect import collect
 from rg_sim.config import load_config
 from rg_sim.generate import generate
+from rg_sim.hwinfo import hwinfo
 from rg_sim.inject import inject
 from rg_sim.replay import load_run, replay
 from rg_sim.report import build_report, render
@@ -133,6 +136,65 @@ def collect_cmd(
 ) -> None:
     """Count decisions, duplicates, losses and DLQ records for one run (no latency)."""
     typer.echo(json.dumps(collect(bootstrap, run_id, expect, idle, timeout), indent=2))
+
+
+@load_app.command("run")
+def run_cmd(
+    world: Annotated[Path, typer.Option("--world", exists=True, file_okay=False)],
+    profile: Annotated[
+        list[str], typer.Option("--profile", help=f"One of {', '.join(bench.PROFILES)}; repeatable")
+    ],
+    repeat: Annotated[int | None, typer.Option(min=1, help="Runs per profile")] = None,
+    from_day: Annotated[int, typer.Option("--from-day", min=1, help="First sim-day")] = 1,
+    out: Annotated[Path, typer.Option("--out")] = Path("bench/results"),
+    allow_battery: Annotated[
+        bool, typer.Option("--allow-battery", help="Run on battery, for runs you won't log")
+    ] = False,
+    bootstrap: Bootstrap = "127.0.0.1:9094",
+) -> None:
+    """Run load profiles on one day cursor and write a results file per profile (synthetic data)."""
+    unknown = [name for name in profile if name not in bench.PROFILES]
+    if unknown:
+        raise typer.BadParameter(
+            f"{unknown[0]} isn't one of {', '.join(bench.PROFILES)}", param_hint="--profile"
+        )
+    chosen = [bench.PROFILES[name] for name in profile]
+    if repeat is not None:
+        chosen = [replace(p, repeat=repeat) for p in chosen]
+    try:
+        results = bench.run_bench(
+            world,
+            chosen,
+            from_day=from_day,
+            out=out,
+            allow_battery=allow_battery,
+            bootstrap=bootstrap,
+        )
+    except bench.Refused as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(bench.render_table(results))
+
+
+@load_app.command("summary")
+def summary_cmd(
+    results: Annotated[Path, typer.Option("--results", exists=True, file_okay=False)] = Path(
+        "bench/results"
+    ),
+    readme: Annotated[Path, typer.Option("--readme", exists=True, dir_okay=False)] = Path(
+        "bench/README.md"
+    ),
+) -> None:
+    """Put every results file's median run into the README's results table."""
+    table = bench.render_table([json.loads(p.read_text()) for p in sorted(results.glob("*.json"))])
+    bench.update_readme(readme, table)
+    typer.echo(table)
+
+
+@load_app.command("hwinfo")
+def hwinfo_cmd() -> None:
+    """Print what a results file records about this machine: no hostname, user or serial."""
+    typer.echo(json.dumps(hwinfo(), indent=2))
 
 
 @sim_app.command("report")

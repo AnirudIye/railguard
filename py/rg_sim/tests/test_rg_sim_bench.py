@@ -1,0 +1,482 @@
+"""rg-load run: the profiles, the day cursor, the runner's verdicts and the results files (plan
+D4-D6, D10). Replay, the collector, Prometheus and pmset are fakes here; the demo run is live."""
+
+import getpass
+import io
+import json
+import socket
+import time
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace, TracebackType
+from typing import Any
+from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from rg_common.contracts import CONTRACTS_DIR
+from rg_sim import bench
+from rg_sim.bench import (
+    PROFILES,
+    SYNTHETIC_DATA,
+    DayCursor,
+    Profile,
+    WorldTooSmall,
+    median_run,
+    needed_payments,
+    prometheus_snapshot,
+    results_path,
+    run_profile,
+    scorer_settings,
+    spread,
+    update_readme,
+)
+from rg_sim.cli import load_app
+from rg_sim.collect import LatencyBook
+
+runner = CliRunner()
+
+
+def test_cursor_hands_out_consecutive_days() -> None:
+    cursor = DayCursor({1: 100, 2: 100, 3: 100, 4: 100})
+    assert cursor.take(150) == (1, 2)
+    cursor.advance_past(2)
+    assert cursor.take(50) == (3, 3)
+
+
+def test_day_cursor_never_reuses_a_day() -> None:
+    cursor = DayCursor({1: 100, 2: 100, 3: 100, 4: 100})
+    cursor.advance_past(2)
+    cursor.advance_past(1)  # an earlier day never moves it back
+    assert all(cursor.take(n)[0] >= 3 for n in (1, 100, 200))
+
+
+def test_refuses_a_world_too_small_for_the_profiles() -> None:
+    with pytest.raises(WorldTooSmall):
+        DayCursor({1: 100}).take(101)
+
+
+def test_needed_payments_for_the_step_profile() -> None:
+    assert needed_payments(PROFILES["step"]) == 250 * 120 * sum(range(1, 21))  # 6,300,000
+
+
+def _run(p50: int, p99: int, rate: float, knee: float | None = None) -> dict[str, Any]:
+    return {"latency_ms": {"p50": p50, "p99": p99}, "achieved_rate": rate, "knee_rate": knee}
+
+
+def test_steady_median_is_the_middle_p99_and_spread_is_min_max() -> None:
+    runs = [_run(40, 120, 999.0), _run(35, 90, 1000.0), _run(60, 300, 990.0)]
+    assert median_run(PROFILES["steady-1000"], runs) == 0
+    assert spread(PROFILES["steady-1000"], runs) == {
+        "p50_ms": [35, 60],
+        "p99_ms": [90, 300],
+        "achieved_rate": [990.0, 1000.0],
+    }
+
+
+def test_step_median_is_the_middle_knee() -> None:
+    # By p99 the middle run would be the third; by knee it is the first.
+    runs = [_run(40, 300, 900.0, 2000), _run(35, 100, 800.0, 1500), _run(60, 200, 950.0, 2500)]
+    assert median_run(PROFILES["step"], runs) == 0
+    assert spread(PROFILES["step"], runs)["knee_rate"] == [1500, 2500]
+
+
+# A step test in miniature: 1 s steps of 10, 20, ... 200 payments.
+TINY_STEP = Profile(
+    "step",
+    rate=10,
+    duration_s=20,
+    rate_step=10,
+    step_s=1,
+    max_rate=200,
+    stop_p99_ms=250,
+    max_behind_s=2,
+    repeat=1,
+)
+
+
+class FakeCollector:
+    """LiveCollector without Kafka: a real LatencyBook, judged at finish the way the child does."""
+
+    made: list["FakeCollector"] = []
+
+    def __init__(
+        self,
+        bootstrap: str,
+        run_id: str,
+        *,
+        step_s: float | None = None,
+        step_rates: list[float] | tuple[float, ...] = (),
+        stop_p99_ms: float | None = None,
+        push_url: str | None = None,
+    ) -> None:
+        self.run_id = run_id
+        self.book = LatencyBook(step_s, step_rates)
+        self.stop_p99_ms = stop_p99_ms
+        self.finished: dict[str, Any] = {}
+        FakeCollector.made.append(self)
+
+    def __enter__(self) -> "FakeCollector":
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        return None
+
+    def mark_start(self, wall_ms: int) -> None:
+        self.book.start(wall_ms)
+
+    def should_stop(self) -> bool:
+        return False
+
+    def finish(
+        self, expect: int, idle_s: float, timeout_s: float, *, cut_at_ms: int | None = None
+    ) -> dict[str, Any]:
+        self.finished = {"expect": expect, "idle_s": idle_s, "timeout_s": timeout_s}
+        self.finished["cut_at_ms"] = cut_at_ms
+        if cut_at_ms is not None:
+            self.book.end(cut_at_ms)
+        for k in range(len(self.book.step_rates)):
+            self.book.judge(k, 2**62, self.stop_p99_ms or 250)
+        summary = self.book.summary()
+        return summary | {
+            "dlq_total": 0,
+            "dlq_by_code": {},
+            "lost": expect - summary["unique_uetrs"],
+            "timed_out": False,
+        }
+
+
+class FakeReplay:
+    """Sends nothing: it feeds the collector's book the decisions of the first `full_steps` steps
+    (latency 20 ms, or 400 ms for `slow_step`) and reports `pacing`, started `elapsed_s` ago."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.full_steps = 0
+        self.slow_step: int | None = None
+        self.pacing: dict[str, Any] = {}
+        self.windows: list[tuple[int, int]] = []  # Prometheus windows asked for
+
+    def __call__(self, run: Any, bootstrap: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        start = time.time_ns() // 1_000_000 - int(self.pacing["elapsed_s"] * 1000)
+        kwargs["on_start"](start)
+        book = FakeCollector.made[-1].book
+        for k in range(self.full_steps):
+            latency = 400 if k == self.slow_step else 20
+            for i in range(int(book.step_rates[k])):
+                sent = start + k * 1000 + i
+                book.add(f"u{k}-{i}", sent, sent + latency, "rules_only")
+        return {
+            "run_id": kwargs["run_id"],
+            "produced": book.decisions,
+            "errors": 0,
+            "started_wall_ms": start,
+            "last_day": 3,
+        } | self.pacing
+
+
+@pytest.fixture
+def fake_replay(monkeypatch: pytest.MonkeyPatch) -> FakeReplay:
+    fake = FakeReplay()
+    FakeCollector.made = []
+
+    def snapshot(url: str, start_ms: int, end_ms: int) -> dict[str, Any]:
+        fake.windows.append((start_ms, end_ms))
+        return {"in_service_p99_ms": 0.012}
+
+    monkeypatch.setattr(bench, "replay", fake)
+    monkeypatch.setattr(bench, "load_run", lambda world, f, t: SimpleNamespace(run_id="w1"))
+    monkeypatch.setattr(bench, "LiveCollector", FakeCollector)
+    monkeypatch.setattr(bench, "prometheus_snapshot", snapshot)
+    monkeypatch.setattr(bench, "power_source", lambda: "AC Power")
+    monkeypatch.setattr(bench, "thermal", lambda: "Note: no thermal warning")
+    return fake
+
+
+def test_runner_names_the_driver_limit(fake_replay: FakeReplay) -> None:
+    # Steps 1 to 8 pass; the replayer falls 2 s behind 0.5 s into step 9 and stops.
+    fake_replay.full_steps = 8
+    fake_replay.pacing = {"elapsed_s": 8.5, "achieved_rate": 40.0, "max_behind_s": 2.1}
+    fake_replay.pacing["stopped_by"] = "driver"
+    cursor = DayCursor({d: 1_000 for d in range(1, 6)})
+    result = run_profile(TINY_STEP, Path("w"), cursor, bootstrap="b", push_url=None)
+    assert (result["stop_reason"], result["driver_limited"]) == ("driver", True)
+    assert result["knee_rate"] == 80  # step 8's rate
+    assert result["steps"][8]["verdict"] == "partial"
+    assert FakeCollector.made[0].finished["cut_at_ms"] is not None
+    call = fake_replay.calls[0]
+    assert call["labels"] is False and call["speed"] is None
+    assert call["stop"] == FakeCollector.made[0].should_stop
+    assert call["on_start"] == FakeCollector.made[0].mark_start
+    assert call["run_id"] == "w1-step-1"
+    assert (call["rate"], call["rate_step"], call["step_s"], call["max_rate"]) == (10, 10, 1, 200)
+    assert (call["duration_s"], call["max_behind_s"]) == (20, 2)
+    assert (result["from_day"], result["to_day"]) == (1, 3)  # 2,100 payments at 1,000 a day
+    assert cursor.take(1) == (4, 4)  # advanced past the replay's last day
+
+
+@pytest.mark.parametrize(
+    ("behind_s", "reason", "limited"), [(0.05, "driver", True), (0.005, "p99", False)]
+)
+def test_a_p99_failure_with_the_replayer_behind_names_the_driver(
+    fake_replay: FakeReplay, behind_s: float, reason: str, limited: bool
+) -> None:
+    # Step 8 fails its p99 and the collector stops the replay inside step 9. A replayer more than
+    # 1% of step_s behind left that much of step 8 unsent, so the driver failed it (plan D6).
+    fake_replay.full_steps, fake_replay.slow_step = 8, 7
+    fake_replay.pacing = {"elapsed_s": 8.5, "achieved_rate": 47.6, "max_behind_s": behind_s}
+    fake_replay.pacing["stopped_by"] = "signal"
+    cursor = DayCursor({d: 1_000 for d in range(1, 6)})
+    result = run_profile(TINY_STEP, Path("w"), cursor, bootstrap="b", push_url=None)
+    assert (result["stop_reason"], result["driver_limited"]) == (reason, limited)
+    assert result["max_behind_s"] == behind_s
+    assert result["knee_rate"] == 70
+    assert result["steps"][7]["verdict"] == "failed"
+
+
+@pytest.mark.parametrize(("achieved", "limited"), [(999.5, False), (970.0, True)])
+def test_a_full_steady_run_is_judged_in_full_and_flags_a_slow_driver(
+    fake_replay: FakeReplay, achieved: float, limited: bool
+) -> None:
+    fake_replay.pacing = {"elapsed_s": 2.0, "achieved_rate": achieved, "max_behind_s": 0.01}
+    fake_replay.pacing["stopped_by"] = "duration"
+    steady = Profile("steady-1000", rate=1000, duration_s=2, repeat=1)
+    cursor = DayCursor({1: 5_000})
+    result = run_profile(steady, Path("w"), cursor, bootstrap="b", push_url=None, n=2)
+    assert (result["stop_reason"], result["driver_limited"]) == ("end", limited)
+    assert FakeCollector.made[0].finished["cut_at_ms"] is None
+    assert FakeCollector.made[0].run_id == "w1-steady-1000-2"
+    assert result["in_service_p99_ms"] == 0.012
+    assert result["power_source"] == "AC Power"
+    assert result["thermal_before"] and result["thermal_after"]
+    ((start, end),) = fake_replay.windows
+    assert start == result["started_wall_ms"] and end >= start + 2_000
+
+
+def test_prometheus_window_is_exactly_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[dict[str, list[str]]] = []
+
+    def answer(expr: str) -> list[dict[str, Any]]:
+        if "by (le, stage)" in expr:
+            return [
+                {"metric": {"stage": "decide"}, "value": [0, "0.000012"]},
+                {"metric": {"stage": "score"}, "value": [0, "NaN"]},
+            ]
+        values = {
+            "histogram_quantile(0.99, sum by (le) (increase(railguard_dedupe": "0.03",
+            "histogram_quantile(1, ": "0.0447",
+            "_count": "6.2",
+            "railguard_dedupe_entries": "247532",
+            "records_lag_max": "15",
+        }
+        value = next(v for key, v in values.items() if key in expr)
+        return [{"metric": {}, "value": [0, value]}]
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        query = parse_qs(urlsplit(url).query)
+        asked.append(query)
+        body = {"status": "success", "data": {"result": answer(query["query"][0])}}
+        return io.BytesIO(json.dumps(body).encode())
+
+    monkeypatch.setattr(bench, "urlopen", urlopen)
+    snapshot = prometheus_snapshot("http://prom", start_ms=1_000_000, end_ms=1_600_500)
+    assert all(q["time"] == ["1600.500"] for q in asked)
+    assert all("[600500ms]" in q["query"][0] for q in asked if "[" in q["query"][0])
+    assert snapshot == {
+        "in_service_p99_ms": 0.012,
+        "stage_p99_ms": {"decide": 0.012, "score": None},
+        "dedupe": {"eviction_p99_ms": 30.0, "eviction_max_ms": 44.7, "scans": 6, "entries": 247532},
+        "consumer_lag_max": 15,
+    }
+
+
+def test_an_unreachable_prometheus_leaves_the_snapshot_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(url: str, timeout: float) -> io.BytesIO:
+        raise URLError("connection refused")
+
+    monkeypatch.setattr(bench, "urlopen", refuse)
+    snapshot = prometheus_snapshot("http://prom", start_ms=0, end_ms=1_000)
+    assert snapshot["in_service_p99_ms"] is None and snapshot["consumer_lag_max"] is None
+
+
+def test_settings_are_the_scorers_effective_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "inbound_partitions", lambda bootstrap: 6)
+    env = {"SCORER_STREAMS_COMMITINTERVALMS": "100", "SCORER_REGISTRY_URL": "http://r"}
+    monkeypatch.setattr(bench, "scorer_env", lambda: env)
+    yml = CONTRACTS_DIR.parent / "java" / "scorer" / "src" / "main" / "resources"
+    scorer = yaml.safe_load((yml / "application.yml").read_text())["scorer"]
+    assert scorer_settings("b") == {
+        "partitions": 6,
+        "stream_threads": scorer["streams"]["threads"],
+        "commit_interval_ms": 100,  # compose's override, not the file's value
+        "reorder_grace_ms": scorer["reorder"]["grace-ms"],
+        "fetch_max_wait_ms": scorer["streams"]["fetch-max-wait-ms"],
+    }
+
+
+def test_results_file_name() -> None:
+    assert (
+        results_path(Path("b"), "steady-1000", "abc1234def", date(2026, 12, 9)).name
+        == "2026-12-09-abc1234-steady-1000.json"
+    )
+
+
+HARDWARE = {
+    "cpu_model": "Test CPU",
+    "docker": {"ncpu": 8, "mem_bytes": 8 * 2**30, "server_version": "29"},
+}
+
+
+@pytest.fixture
+def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
+    world = tmp_path / "world"
+    world.mkdir()
+    (world / "manifest.json").write_text(json.dumps({"run_id": "w1"}))
+    calls: list[tuple[str, int, int, int]] = []
+
+    def run(
+        profile: Profile,
+        world: Path,
+        cursor: DayCursor,
+        *,
+        bootstrap: str,
+        prometheus: str = "",
+        push_url: str | None = None,
+        n: int = 1,
+    ) -> dict[str, Any]:
+        from_day, to_day = cursor.take(needed_payments(profile))
+        cursor.advance_past(to_day)
+        calls.append((profile.name, n, from_day, to_day))
+        latency = {"p50": 30 + n, "p90": 50, "p99": 80 + n, "p999": 95, "max": 120}
+        return {
+            "run_id": f"w1-{profile.name}-{n}",
+            "produced": 120_000,
+            "lost": 0,
+            "duplicate_decisions": 0,
+            "latency_ms": latency,
+            "in_service_p99_ms": 0.012,
+            "achieved_rate": 999.9,
+            "knee_rate": None,
+            "stop_reason": "end",
+            "driver_limited": False,
+        }
+
+    monkeypatch.setattr(bench, "run_profile", run)
+    monkeypatch.setattr(bench, "day_counts", lambda world: {d: 100_000 for d in range(1, 31)})
+    monkeypatch.setattr(bench, "power_source", lambda: "AC Power")
+    monkeypatch.setattr(bench, "hwinfo", lambda: HARDWARE)
+    monkeypatch.setattr(bench, "git_state", lambda: ("abc1234def5678", True))
+    settings = {"partitions": 6, "stream_threads": 3, "commit_interval_ms": 10}
+    monkeypatch.setattr(bench, "scorer_settings", lambda bootstrap: settings)
+    return SimpleNamespace(world=world, out=tmp_path / "out", calls=calls, settings=settings)
+
+
+def _invoke(fake_run: SimpleNamespace, *args: str) -> Any:
+    return runner.invoke(
+        load_app, ["run", "--world", str(fake_run.world), "--out", str(fake_run.out), *args]
+    )
+
+
+def test_results_name_hardware_profile_and_commit(fake_run: SimpleNamespace) -> None:
+    result = _invoke(fake_run, "--profile", "demo")
+    assert result.exit_code == 0, result.output
+    path = fake_run.out / f"{date.today().isoformat()}-abc1234-demo.json"
+    text = path.read_text()
+    saved = json.loads(text)
+    assert saved["synthetic_data"] == SYNTHETIC_DATA
+    assert SYNTHETIC_DATA == "Synthetic data. Measured on one laptop; not a production claim."
+    assert saved["profile"] == asdict(PROFILES["demo"])
+    assert (saved["commit"], saved["dirty"], saved["date"]) == (
+        "abc1234def5678",
+        True,
+        date.today().isoformat(),
+    )
+    assert saved["hardware"] == HARDWARE
+    assert saved["world"] == {"run_id": "w1", "path": "world"}  # never an absolute path
+    assert saved["settings"] == fake_run.settings
+    assert saved["allow_battery"] is False
+    assert [run["run_id"] for run in saved["runs"]] == ["w1-demo-1"]
+    assert saved["median_run"] == 0
+    assert saved["spread"]["p99_ms"] == [81, 81]
+    assert socket.gethostname() not in text and getpass.getuser() not in text
+    assert "120,000" in result.stdout and "Synthetic data" in result.stdout
+
+
+def test_one_cursor_runs_through_every_profile(fake_run: SimpleNamespace) -> None:
+    result = _invoke(fake_run, "--profile", "demo", "--profile", "sweep", "--repeat", "2")
+    assert result.exit_code == 0, result.output
+    # 120,000 and 180,000 payments at 100,000 a day; each run starts after the last one's days.
+    assert fake_run.calls == [
+        ("demo", 1, 1, 2),
+        ("demo", 2, 3, 4),
+        ("sweep", 1, 5, 6),
+        ("sweep", 2, 7, 8),
+    ]
+    sweep = json.loads(next(fake_run.out.glob("*-sweep.json")).read_text())
+    assert sweep["profile"]["repeat"] == 2
+
+
+def test_run_refuses_a_world_too_small_before_running(
+    fake_run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bench, "day_counts", lambda world: {d: 100_000 for d in range(1, 4)})
+    result = _invoke(fake_run, "--profile", "demo", "--profile", "sweep")  # needs 4 days
+    assert result.exit_code == 1
+    assert "too small" in result.stderr
+    assert fake_run.calls == []
+
+
+def test_refuses_on_battery_unless_allowed(
+    fake_run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bench, "power_source", lambda: "Battery Power")
+    refused = _invoke(fake_run, "--profile", "demo")
+    assert refused.exit_code == 1
+    assert "battery" in refused.stderr
+    assert fake_run.calls == [] and not fake_run.out.exists()
+    allowed = _invoke(fake_run, "--profile", "demo", "--allow-battery")
+    assert allowed.exit_code == 0, allowed.output
+    (path,) = fake_run.out.glob("*.json")
+    assert json.loads(path.read_text())["allow_battery"] is True
+
+
+def test_unknown_profile_is_refused(fake_run: SimpleNamespace) -> None:
+    result = _invoke(fake_run, "--profile", "steady-2000")
+    assert result.exit_code == 2
+    assert fake_run.calls == []
+
+
+def test_readme_table_is_replaced_between_markers(
+    fake_run: SimpleNamespace, tmp_path: Path
+) -> None:
+    assert _invoke(fake_run, "--profile", "demo").exit_code == 0
+    readme = tmp_path / "README.md"
+    readme.write_text("Intro.\n<!-- results:start -->\nold table\n<!-- results:end -->\nOutro.\n")
+    result = runner.invoke(
+        load_app, ["summary", "--results", str(fake_run.out), "--readme", str(readme)]
+    )
+    assert result.exit_code == 0, result.output
+    text = readme.read_text()
+    assert text.startswith("Intro.\n<!-- results:start -->\n")
+    assert text.endswith("<!-- results:end -->\nOutro.\n")
+    assert "old table" not in text
+    assert "| demo |" in text and "abc1234 (dirty)" in text and "Test CPU" in text
+
+
+def test_update_readme_needs_both_markers(tmp_path: Path) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text("No markers here.\n")
+    with pytest.raises(ValueError, match="results:start"):
+        update_readme(readme, "| table |")
