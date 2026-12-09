@@ -1,27 +1,18 @@
 package com.railguard.scorer.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
-import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.features.FeatureSpec;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 /** The champion and shadow slots, swaps with a drain, and the rules-only fallback (spec 9.4). */
 class ModelHolderTest {
 
   static final FeatureSpec SPEC = FeatureSpec.load();
-  @TempDir Path tmp;
-
-  static ScorerProperties.Model config(String dir, boolean require) {
-    return new ScorerProperties.Model(
-        dir, "", Duration.ofMillis(100), require, Duration.ofSeconds(30));
-  }
 
   @Test
   void aSwapServesTheNewModelAtOnceAndClosesTheOldOneAfterTheDrain() throws Exception {
@@ -54,32 +45,23 @@ class ModelHolderTest {
   }
 
   @Test
-  void withNoModelTheSourceLeavesTheHolderEmpty() {
-    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofMillis(100));
-    try (FileModelSource source =
-        new FileModelSource(holder, config(tmp.resolve("none").toString(), false), SPEC)) {
-      source.start();
-      assertThat(holder.champion()).isEmpty();
+  void aModelThatLeavesBothSlotsDrainsFromTheLastRemoval() throws Exception { // spec 9.4
+    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(3));
+    LoadedModel model = LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC);
+    holder.swapChampion(model);
+    holder.setShadow(model);
+    holder.setShadow(null); // leaves the shadow slot
+    Thread.sleep(1500);
+    holder.swapChampion(LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC)); // and the champion
+    Thread.sleep(2100); // past a drain from the first removal, not from the second
+    assertThat(model.isClosed()).isFalse();
+    List<Double> golden = model.meta().goldenVectors().get(0).features();
+    float[] features = new float[golden.size()];
+    for (int i = 0; i < features.length; i++) {
+      features[i] = golden.get(i).floatValue();
     }
-  }
-
-  @Test
-  void requireModelRefusesToStartWithoutOne() {
-    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofMillis(100));
-    try (FileModelSource source =
-        new FileModelSource(holder, config(tmp.resolve("none").toString(), true), SPEC)) {
-      assertThatThrownBy(source::start).isInstanceOf(IllegalStateException.class);
-    }
-  }
-
-  @Test
-  void theSourceLoadsTheConfiguredFolder() {
-    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofMillis(100));
-    try (FileModelSource source =
-        new FileModelSource(holder, config(LoadedModelTest.TEST_MODEL.toString(), true), SPEC)) {
-      source.start();
-      assertThat(holder.champion()).isPresent();
-    }
+    assertThat(model.raw(features)).isBetween(0.0, 1.0); // an in-flight call still scores
+    await().atMost(Duration.ofSeconds(5)).until(model::isClosed);
     holder.close();
   }
 }

@@ -60,8 +60,35 @@ public final class LoadedModel implements AutoCloseable {
       throw new ModelLoadException(dir + " needs model.onnx and model_meta.json");
     }
     try {
-      byte[] bytes = Files.readAllBytes(onnx);
-      ModelMeta meta = JSON.readValue(Files.readString(metaFile), ModelMeta.class);
+      return load(
+          Files.readAllBytes(onnx),
+          Files.readAllBytes(metaFile),
+          spec,
+          goldenSmokeTest,
+          dir.toString());
+    } catch (IOException e) {
+      throw new ModelLoadException("can't load " + dir + ": " + e.getMessage(), e);
+    }
+  }
+
+  /** As the path overload, from bytes already in memory (the registry's download). */
+  public static LoadedModel load(byte[] onnx, byte[] metaJson, FeatureSpec spec)
+      throws ModelLoadException {
+    return load(onnx, metaJson, spec, true);
+  }
+
+  /** As above; false skips only the golden vectors, for a caller that runs them itself. */
+  public static LoadedModel load(
+      byte[] onnx, byte[] metaJson, FeatureSpec spec, boolean goldenSmokeTest)
+      throws ModelLoadException {
+    return load(onnx, metaJson, spec, goldenSmokeTest, "model");
+  }
+
+  private static LoadedModel load(
+      byte[] bytes, byte[] metaJson, FeatureSpec spec, boolean goldenSmokeTest, String what)
+      throws ModelLoadException {
+    try {
+      ModelMeta meta = JSON.readValue(metaJson, ModelMeta.class);
       check(meta, bytes, spec);
       OrtEnvironment env = OrtEnvironment.getEnvironment();
       try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
@@ -78,8 +105,8 @@ public final class LoadedModel implements AutoCloseable {
         }
         return model;
       }
-    } catch (IOException | JacksonException | OrtException e) {
-      throw new ModelLoadException("can't load " + dir + ": " + e.getMessage(), e);
+    } catch (JacksonException | OrtException e) {
+      throw new ModelLoadException("can't load " + what + ": " + e.getMessage(), e);
     }
   }
 

@@ -9,4 +9,4 @@ COPY py/ ./py/
 RUN uv sync --frozen --no-dev --package registry-api
 USER app
 EXPOSE 8081
-CMD ["/app/.venv/bin/uvicorn", "registry_api.app:app", "--host", "0.0.0.0", "--port", "8081"]
+CMD ["/app/.venv/bin/uvicorn", "--factory", "registry_api.app:create_app", "--host", "0.0.0.0", "--port", "8081"]

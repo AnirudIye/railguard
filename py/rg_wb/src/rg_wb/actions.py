@@ -11,16 +11,21 @@ from sqlalchemy.orm import Session
 from rg_common.inventory import (
     Approval,
     ApprovalDecision,
+    Deployment,
+    DeploymentMode,
     Finding,
     FindingSource,
     FindingStatus,
     Level,
+    LifecycleAction,
     Model,
     ModelVersion,
     Severity,
+    ShadowComparison,
     Status,
     ValidationRun,
     audit,
+    lifecycle_event,
     transition,
 )
 from rg_common.objectstore import get_verified, parse_s3_uri, put_bytes, s3_uri
@@ -250,3 +255,178 @@ def _decide(
                  "revalidate_by_sim_day": approval.revalidate_by_sim_day},
     )  # fmt: skip
     return approval
+
+
+def current_deployment(session: Session, model: Model, mode: DeploymentMode) -> Deployment | None:
+    return session.scalar(
+        select(Deployment)
+        .join(ModelVersion, ModelVersion.id == Deployment.version_id)
+        .where(
+            ModelVersion.model_id == model.id,
+            Deployment.mode == mode,
+            Deployment.ended_at.is_(None),
+        )
+    )
+
+
+def _find(session: Session, name: str, number: int) -> tuple[Model, ModelVersion]:
+    found = session.execute(
+        select(Model, ModelVersion)
+        .join(ModelVersion, ModelVersion.model_id == Model.id)
+        .where(Model.name == name, ModelVersion.version == number)
+    ).one_or_none()
+    if found is None:
+        raise ActionError(f"{name} has no version {number}")
+    return found[0], found[1]
+
+
+def _start(session: Session, mv: ModelVersion, mode: DeploymentMode, actor: str) -> Deployment:
+    dep = Deployment(version_id=mv.id, mode=mode, promoted_by=actor)
+    session.add(dep)
+    session.flush()
+    audit(session, actor=actor, action="deployment.start", entity="deployment", entity_id=dep.id,
+          payload={"version_id": mv.id, "mode": mode.value})  # fmt: skip
+    return dep
+
+
+def _end(session: Session, dep: Deployment, actor: str) -> None:
+    dep.ended_at = datetime.now(UTC)
+    session.flush()
+    audit(session, actor=actor, action="deployment.end", entity="deployment", entity_id=dep.id,
+          payload={"version_id": dep.version_id, "mode": dep.mode.value})  # fmt: skip
+
+
+def promote(
+    session: Session, *, name: str, version: int, actor: str, mode: DeploymentMode
+) -> Deployment:
+    """Promotion under spec 4.3 step 4 and plan D5-D7; one transaction the caller commits."""
+    model, mv = _find(session, name, version)
+    refuse_developer(actor, mv.developer, "promote", what="promotion")
+    label = f"{name} v{version}"
+    shadow = current_deployment(session, model, DeploymentMode.SHADOW)
+    is_shadow = shadow is not None and shadow.version_id == mv.id
+    first = False
+    need = TIER_RULES[model.risk_tier].shadow_days
+    if mode is DeploymentMode.SHADOW:
+        if mv.status is not Status.APPROVED:
+            raise ActionError(
+                f"cannot promote {label} to shadow: status is {mv.status.value}, not APPROVED"
+            )
+        if shadow is not None:
+            other = session.get_one(ModelVersion, shadow.version_id).version
+            raise ActionError(
+                f"cannot promote {label} to shadow: {name} v{other} is already the shadow; "
+                "retire it first"
+            )
+    elif is_shadow:
+        if mv.status is not Status.DEPLOYED:  # defensive: a bypassed write could leave this
+            raise ActionError(
+                f"cannot promote {label} to champion: it is the shadow but its status is "
+                f"{mv.status.value}, not DEPLOYED"
+            )
+    else:
+        if mv.status is not Status.APPROVED:
+            raise ActionError(
+                f"cannot promote {label} to champion: it is not the current shadow "
+                f"(status is {mv.status.value})"
+            )
+        if shadow is not None:
+            other = session.get_one(ModelVersion, shadow.version_id).version
+            raise ActionError(
+                f"cannot promote {label} to champion: {name} v{other} is the shadow; "
+                "promote it or retire it first"
+            )
+        had_champion = session.scalar(
+            select(Deployment.id)
+            .join(ModelVersion, ModelVersion.id == Deployment.version_id)
+            .where(ModelVersion.model_id == model.id, Deployment.mode == DeploymentMode.CHAMPION)
+            .limit(1)
+        )
+        if had_champion and need > 0:
+            raise ActionError(
+                f"cannot promote {label} to champion: {name} has had a champion, so there is "
+                "no second exemption; shadow it first"
+            )
+        first = need > 0
+    high = session.scalars(
+        select(Finding.id).where(
+            Finding.version_id == mv.id,
+            Finding.severity == Severity.HIGH,
+            Finding.status == FindingStatus.OPEN,
+        ).order_by(Finding.id)
+    ).all()  # fmt: skip
+    if high:
+        raise ActionError(
+            f"cannot promote {label}: open HIGH findings "
+            + ", ".join(f"#{i}" for i in high)
+            + "; close them first"
+        )
+    old = current_deployment(session, model, DeploymentMode.CHAMPION)
+    if mode is DeploymentMode.CHAMPION and not first and need > 0:
+        # With no champion, a comparison with the scorer's rules-only decisions (NULL) counts.
+        against = ShadowComparison.champion_version_id.is_(None) if old is None else (
+            ShadowComparison.champion_version_id == old.version_id)  # fmt: skip
+        cmp = session.scalar(
+            select(ShadowComparison)
+            .where(ShadowComparison.version_id == mv.id, against)
+            .order_by(ShadowComparison.id.desc())
+        )
+        if cmp is None:
+            raise ActionError(
+                f"cannot promote {label} to champion: it has no shadow comparison against "
+                + ("the current champion" if old else "the scorer's rules-only decisions")
+            )
+        if cmp.sim_days < need:
+            raise ActionError(
+                f"cannot promote {label} to champion: its latest comparison covers "
+                f"{cmp.sim_days} of {need} sim-days"
+            )
+
+    def event(v: ModelVersion, action: LifecycleAction) -> None:
+        lifecycle_event(session, version=v, action=action, actor=actor)
+
+    if mode is DeploymentMode.SHADOW:
+        transition(session, mv, Status.DEPLOYED, actor=actor, payload={"mode": "SHADOW"})
+        dep = _start(session, mv, mode, actor)
+        event(mv, LifecycleAction.PROMOTED_SHADOW)
+        return dep
+    if not is_shadow:
+        transition(session, mv, Status.DEPLOYED, actor=actor, payload={"mode": "CHAMPION"})
+    if first:
+        audit(session, actor=actor, action="promotion.first_model_exemption",
+              entity="model_version", entity_id=mv.id, payload={"model": name})  # fmt: skip
+    if need == 0:
+        audit(session, actor=actor, action="promotion.no_shadow_required",
+              entity="model_version", entity_id=mv.id,
+              payload={"tier": model.risk_tier})  # fmt: skip
+    if is_shadow:
+        assert shadow is not None
+        _end(session, shadow, actor)
+        event(mv, LifecycleAction.SHADOW_ENDED)
+    dep = _start(session, mv, mode, actor)
+    event(mv, LifecycleAction.PROMOTED_CHAMPION)
+    if old is not None:
+        old_mv = session.get_one(ModelVersion, old.version_id)
+        _end(session, old, actor)
+        transition(session, old_mv, Status.RETIRED, actor=actor, payload={"replaced_by": version})
+        event(old_mv, LifecycleAction.RETIRED)
+    return dep
+
+
+def retire(session: Session, *, name: str, version: int, actor: str) -> ModelVersion:
+    """Retire an approved or deployed version, ending its open deployments. Retiring the champion
+    with no successor leaves the scorer rules-only (ADR-012)."""
+    _, mv = _find(session, name, version)
+    refuse_developer(actor, mv.developer, "retire", what="retirement")
+    if mv.status not in (Status.APPROVED, Status.DEPLOYED):
+        raise ActionError(
+            f"cannot retire {name} v{version}: status is {mv.status.value}, "
+            "not APPROVED or DEPLOYED"
+        )
+    for dep in session.scalars(
+        select(Deployment).where(Deployment.version_id == mv.id, Deployment.ended_at.is_(None))
+    ).all():
+        _end(session, dep, actor)
+    transition(session, mv, Status.RETIRED, actor=actor)
+    lifecycle_event(session, version=mv, action=LifecycleAction.RETIRED, actor=actor)
+    return mv

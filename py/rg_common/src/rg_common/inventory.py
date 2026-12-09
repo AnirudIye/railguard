@@ -4,8 +4,9 @@ Callers own the transaction; `audit` only adds its row to the session.
 """
 
 import enum
+import uuid
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -74,6 +75,18 @@ class FindingStatus(enum.Enum):
 class ApprovalDecision(enum.Enum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
+
+
+class DeploymentMode(enum.Enum):
+    CHAMPION = "CHAMPION"
+    SHADOW = "SHADOW"
+
+
+class LifecycleAction(enum.Enum):
+    PROMOTED_SHADOW = "PROMOTED_SHADOW"
+    PROMOTED_CHAMPION = "PROMOTED_CHAMPION"
+    RETIRED = "RETIRED"
+    SHADOW_ENDED = "SHADOW_ENDED"
 
 
 def _enum(cls: type[enum.Enum]) -> Enum:
@@ -189,6 +202,43 @@ class AuditLog(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(_JSONB)
 
 
+class Deployment(Base):
+    __tablename__ = "deployments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
+    mode: Mapped[DeploymentMode] = mapped_column(_enum(DeploymentMode))
+    started_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
+    ended_at: Mapped[datetime | None] = mapped_column(_TS)
+    promoted_by: Mapped[str] = mapped_column(String)
+
+
+class LifecycleEvent(Base):
+    """The outbox: registry-api publishes unpublished rows in id order, then sets published_at."""
+
+    __tablename__ = "lifecycle_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event: Mapped[dict[str, Any]] = mapped_column(_JSONB)
+    created_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
+    published_at: Mapped[datetime | None] = mapped_column(_TS)
+
+
+class ShadowComparison(Base):
+    __tablename__ = "shadow_comparisons"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
+    # NULL: compared with the scorer's rules-only decisions, when the model has no champion
+    champion_version_id: Mapped[int | None] = mapped_column(ForeignKey("model_versions.id"))
+    sim_days: Mapped[int]
+    metrics: Mapped[dict[str, Any]] = mapped_column(_JSONB)
+    report_uri: Mapped[str] = mapped_column(String)
+    report_sha256: Mapped[str] = mapped_column(String)
+    created_by: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
+
+
 def make_engine(url: str) -> Engine:
     return create_engine(url)
 
@@ -244,3 +294,22 @@ def transition(
         entity_id=version.id,
         payload={"from": start.value, "to": to.value, **(payload or {})},
     )
+
+
+def lifecycle_event(
+    session: Session, *, version: ModelVersion, action: LifecycleAction, actor: str
+) -> dict[str, Any]:
+    """Add a lifecycle_event.v1 to the outbox and return it. Flushes; does not commit."""
+    name = session.get_one(Model, version.model_id).name
+    event = {
+        "event_id": str(uuid.uuid4()),
+        "model_name": name,
+        "model_version": version.version,
+        "action": action.value,
+        "artifact_sha256": version.artifact_sha256,
+        "at_wall": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "actor": actor,
+    }
+    session.add(LifecycleEvent(event=event))
+    session.flush()
+    return event

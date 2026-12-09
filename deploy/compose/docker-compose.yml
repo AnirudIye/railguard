@@ -132,8 +132,22 @@ services:
     image: railguard/registry-api:dev
     ports:
       - "127.0.0.1:8081:8081"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_HOST: postgres
+      S3_ENDPOINT: http://objectstore:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
+      RG_PUBLISHER: "1"
+      RG_KAFKA_BOOTSTRAP: kafka:9092
     depends_on:
+      postgres:
+        condition: service_healthy
       objectstore-init:
+        condition: service_completed_successfully
+      kafka-init:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz')"]
@@ -156,17 +170,17 @@ services:
       SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-10}
       # How long each hop waits for earlier payments before computing features (ADR-010).
       SCORER_REORDER_GRACEMS: ${SCORER_REORDER_GRACE_MS:-100}
-      # STUB until M6: a model folder under /models (artifacts/ mounted read-only); empty means
-      # rules only, which e2e and demo-m2 use.
-      SCORER_MODEL_DIR: ${SCORER_MODEL_DIR:-}
+      # The champion and shadow; with none deployed the scorer is rules only (e2e, demo-m2).
+      SCORER_REGISTRY_URL: http://registry-api:8081
     volumes:
       - scorer-state:/var/lib/railguard/streams
-      - ../../artifacts:/models:ro
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
       kafka-init:
         condition: service_completed_successfully
+      registry-api:
+        condition: service_healthy
     healthcheck:
       # The JRE image has no curl; bash's /dev/tcp is enough for an HTTP probe.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]

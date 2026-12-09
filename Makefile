@@ -6,7 +6,7 @@ GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve demo-m5
+	validate approve promote retire demo-m5 demo-m6 inventory-reset
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -27,17 +27,27 @@ java-test:
 
 test: py-test java-test
 
+# The inventory is migrated before registry-api and the scorer start: registry-api answers 503 on an
+# unmigrated schema, and a fresh scorer would spend its whole startup retry budget on it.
 up:
-	mkdir -p artifacts # the scorer mounts it read-only for model folders
 	cd java && $(GRADLE) :scorer:bootJar
-	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) up -d --wait postgres
 	uv run rg-wb db upgrade
+	$(COMPOSE) up -d --build --wait
 
 down:
 	$(COMPOSE) down
 
 reset:
 	$(COMPOSE) down -v
+
+# Empties the inventory (M5 plan D13): deletes only the Postgres and object-store volumes. The
+# scorer and registry-api go too, so neither keeps a champion or a connection from the old
+# inventory. Run make up after it.
+inventory-reset:
+	@echo "Deleting the inventory: the Postgres and object-store volumes of compose project railguard, shared by every clone on this machine."
+	$(COMPOSE) rm --stop --force postgres objectstore objectstore-init registry-api scorer
+	docker volume rm --force railguard_postgres-data railguard_objectstore-data
 
 demo-m0: up
 	scripts/demo-m0.sh
@@ -54,13 +64,15 @@ tail:
 report:
 	uv run rg-sim report --run data/runs/dev --open
 
-e2e: up
+# From an empty inventory: a champion left by a demo would make the scorer decide with a model.
+e2e: inventory-reset up
 	scripts/e2e.sh
 
 demo-m1: up
 	scripts/demo-m1.sh
 
-demo-m2: up
+# From an empty inventory too: the demo is rules only.
+demo-m2: inventory-reset up
 	scripts/demo-m2.sh
 
 train:
@@ -85,8 +97,22 @@ approve:
 	$(if $(VERSION),,$(error set VERSION, for example make approve VERSION=6 CONDITIONS="..."))
 	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$(CONDITIONS)"
 
+# Also as the validator (M6 plan D7): make promote VERSION=6 MODE=shadow, then MODE=champion once a
+# shadow comparison covers the tier's shadow days. make retire VERSION=6 ends its deployment.
+promote:
+	$(if $(VERSION),,$(error set VERSION and MODE, for example make promote VERSION=6 MODE=shadow))
+	$(if $(MODE),,$(error set MODE to shadow or champion))
+	uv run rg-wb --as "$$($(VALIDATOR))" promote $(MODEL) $(VERSION) --mode $(MODE)
+
+retire:
+	$(if $(VERSION),,$(error set VERSION, for example make retire VERSION=6))
+	uv run rg-wb --as "$$($(VALIDATOR))" retire $(MODEL) $(VERSION)
+
 demo-m5:
 	scripts/demo-m5.sh
+
+demo-m6:
+	scripts/demo-m6.sh
 
 # The committed parity fixture the Java tests hold the topology to (M4 plan D3).
 # Regenerates its dev world each time, so a stale data/runs/dev can't leak in.

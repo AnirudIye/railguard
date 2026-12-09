@@ -28,8 +28,7 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 ## Stubs in place
 
-- The scorer loads its model, and optionally a shadow model, from local folders (`FileModelSource`, `scorer.model.dir` and `scorer.model.shadow-dir`, mounted from `artifacts/`). Replaced by the registry client and its hash gate in M6.
-- registry-api is a health-only FastAPI stub. Replaced in M6.
+None. M6 replaced the scorer's file model source with the registry client and its hash gate, and the health-only registry-api stub with the real service.
 
 ## Open
 
@@ -44,7 +43,7 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 9. End-to-end latency misses spec §9.7 (p99 at most 100 ms at 1,000 payments a second): M4 measured p99 between 795 and 1,371 ms with the defaults across runs, and 594 ms with no reorder buffer at all (ADR-010). M7's load test must measure it properly and decide what to change: fewer exactly-once sub-topologies, at-least-once hops, or a revised target.
 10. At max-speed replay the scorer decided 3,445 payments a second end to end with the reorder buffer and 10 ms commits. Replaying the full world's 23 million payments to warm a scorer (gap G1) would take about 1.9 hours at that rate. M7 measures the sustained rate, and M8 decides how the full-world demo warms up.
 11. Validation reports are HTML only. WeasyPrint needs pango, which isn't on this laptop, and Homebrew is outside the allowed sources (spec §2.4), so installing it waits for Anirud's OK. Spec §16.1 allows HTML only; the PDF path renders wherever pango loads.
-12. `rg-wb promote`, `retire` and `compare-shadow` wait for M6 and M8, and `rg-wb due` for M8, because it needs the monitor's current sim-day (M5 plan D13).
+12. Closed in M6 for `rg-wb promote`, `retire` and `compare-shadow`, though `compare-shadow`'s early recall waits for M8 (item 17). `rg-wb due` waits for M8, because it needs the monitor's current sim-day (M5 plan D13).
 13. The full-world validation of v6 warns on STAB-002, ROB-001, ROB-002 and EXPL-002 (see the M5 entry). The warnings don't block approval, but two are large: the reason codes' agreement with each held payment's top 3 SHAP features (EXPL-002) is 12.8%, against the 60% the spec asks for, and flipping `is_round_amount` changes the held status of 65.9 times as many payments as were held. A later model version, or a decision about the reason codes, should address them; the thresholds stay as they are (spec §2.6).
 14. Minor notes from M5's code reviews. The task reviews and the final review raised these, and the final review judged that none had to be fixed before the merge.
     - Settings, storage and schema: `Settings.database_url` doesn't URL-encode the user or password, so a password containing `@` or `/` breaks it, and `.env` is found only from the repo root. `parse_s3_uri` accepts any string. The evidence code reads `settings.s3_bucket` rather than the bucket in `artifact_uri`, and it checks `model.onnx` and `model.joblib` against the hashes in `model_versions`, which can be edited, rather than the append-only `version.submit` audit row that `eval.json` is now checked against. `risk_tier` has no 1-to-3 check constraint, migration 0001's `downgrade()` is untested, `migrations/env.py` has no offline mode, and the `pg_template` fixture changes `os.environ` without restoring it.
@@ -55,6 +54,18 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
     - Demo and docs: `demo-m5` prints the audit trail without checking it, and the approval's audit action is `approval.APPROVE` where the plan says `approval.decide`. The demo works out the revalidation day itself and never compares it with the stored one. `make approve` breaks on a `CONDITIONS` containing `"` or `$`, accepts an empty one, and picks up a `MODEL` environment variable. Nobody has explained why validation peaked at 9.20 GB here but at most 7.30 GB in the clean clone, and the README's "runs the second line on the full world" uses a term it doesn't define.
     - Tidying: `TIER_RULES` is a mutable dict, the session-scoped `small_evidence` fixture shares mutable arrays between tests, `rg_wb` declares `onnxruntime` without importing it, `expl.py` imports the `sample` helper from `rob.py`, STAB-002 filters the frame twice, `validate_cmd` builds `Settings()` twice, and `objectstore.IntegrityError` shares its name with SQLAlchemy's. An empty test split would give a NaN hold rate, though `rg_train` fails before that.
 15. A version whose files or world fail on every `validate` run stays `IN_VALIDATION` for good: a changed artifact, a missing world folder, or data that `build_dataset` refuses. It can't be failed or rejected, and an integrity failure writes no audit row. The same refusal in `build_dataset` means DATA-002 to DATA-005 can't report a FAIL through `validate`, because the run stops first. Review Focus 3 asked for exactly this end state, so changing it needs a new status path and Anirud's decision.
+16. Champion promotion doesn't close the monitoring finding that led to it (spec §11.4 step 4), because no monitor opens findings yet. M8's monitor adds that, with the link to the promotion (M6 plan D7).
+17. `rg-wb compare-shadow` reports early recall as null, "waits for M8's label log". Recall on labels received so far needs the decision log M8 adds.
+18. Minor notes that M6's task reviews deferred:
+    - Inventory: no index on open deployments, unpublished outbox rows or the latest comparison. Nothing in the database stops two open champion deployments or two promotions running at once; `promote` and `plant-version.py` keep the invariant, and the CLI has one user. The `lifecycle_event.v1` samples have no invalid case for a bad `event_id` or `at_wall`.
+    - `compare-shadow` imports the private `actions._find`, decodes headers with its own copy of `rg_sim.collect`'s code, inserts its row and then sets the report URI, and reads `event_time[:10]` as a UTC date because every event time ends in `Z`. Its Kafka read loop has no automated test; `make demo-m6` runs it on real Kafka.
+    - registry-api: a version number past the int4 range gives 503 instead of 404; two open deployments of one mode would return an arbitrary one, since the query has no `ORDER BY`; without `pool_pre_ping` the first request after a Postgres restart gets a 503; a pool timeout or a malformed `artifact_uri` gives 500; the unreachable-database and unreachable-store 503s have no tests.
+    - The publisher: an outbox row without `model_name` would block every later row; the delivery-callback and flush-timeout paths have no tests; with Kafka down it queues the same rows again each second, so they arrive as a burst of duplicates on recovery; it logs a traceback every second until the schema exists; `stop()` can block for 15 s; `RG_PUBLISHER` is read from the environment rather than `Settings`; and a `live_check` key from Task 5's live test stays on the compacted lifecycle topic of this laptop's Kafka volume.
+    - The scorer doesn't check that a response's model name and version match what it asked for, compares hashes case-sensitively, and has a public `load` overload that can skip the smoke test. No test asserts that a refused model's session is closed. `ModelHolder.closeIfDrained` closes the session while holding the holder's lock, the comment at `ModelHolder.java:48` misstates what protects the swap, `ModelHolderTest` has about 300 ms of margin on a 1 s drain, and shutdown can log a spurious ERROR when a sync reaches `swapChampion` after `ModelHolder.close()`. A refused champion is downloaded again on every sync.
+    - `rg-load collect`'s `version_switches` is noisy with 6 partitions, because versions interleave for a moment around a swap; ties keep arrival order, and a model decision with a null version would count as a version named `None`. The helpers that read Prometheus and the two volume names are copied between the demo scripts, `serve-model.sh` reads any `version list` failure as "not registered", and `plant-version.py` raises a bare `KeyError` on a malformed meta.
+
+19. D5 counts the distinct UTC dates of a shadow's records, so about 26 hours of records that span 3 dates count as 3 sim-days, and Tier 1's "3 sim-days minimum" can be met with little more than one day of shadow. `make demo-m6` replays three full days. M8, which gives the workbench a sim clock, should count elapsed sim time or whole days.
+20. On a refused promotion the scorer keeps both its slots as they were (plan Review Focus 3), so a shadow slot can keep scoring a version the inventory has since retired. It never affects decisions.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -606,3 +617,292 @@ M5 demo passed.
 - Open: items 11 to 15 are new in M5.
 - Next: M6, the approval gate and registry. Its detailed plan comes first.
 - Commit: 7316062 (`make demo-m5`; the clean clone ran on it). The runs on this checkout, `make check test` included, used b3265f8 with this task's Makefile and `demo-m5.sh` not yet committed; 7316062 adds only the `latest()` fix on top.
+
+## 2026-12-08 · M6 Approval gate and registry
+
+- Done:
+  - Migration 0002 adds `deployments`, `lifecycle_events` (the outbox) and `shadow_comparisons`, with their ORM in `rg_common.inventory`. The `lifecycle_event.v1` contract has its JSON Schema, samples, a Pydantic model and a Java record, all in the shared round-trip tests.
+  - `rg-wb promote --mode shadow|champion` and `rg-wb retire` with the rules of D7, each writing its deployment change, audit rows and outbox event in one transaction. `rg-wb version show` adds the open deployment and the latest shadow comparison.
+  - `rg-wb compare-shadow <name> <version> --run-id <id>` reads one replay run's shadow records and decisions from Kafka and reports agreement, each model's hold rate, score PSI, the 20 largest disagreements and early recall (null until M8). It stores the report as JSON in the object store and a `shadow_comparisons` row, and refuses a read with no records.
+  - registry-api: `GET /healthz`, `/models/{name}/champion`, `/shadow`, `/versions/{v}/meta` and `/versions/{v}/artifact`. A 404 means none, and a 503 means the database, the object store or the schema isn't ready. A publisher thread moves the outbox to `models.lifecycle.v1` once a second (ADR-007).
+  - The scorer: `RegistryClient` (the whole exchange bounded by a 10 s timeout, the model name URL-encoded), `ArtifactVerifier` (status, sha256 against both inventory hashes, metadata, the 100 golden vectors; `railguard_model_refused_total{reason}` and one WARN line per refusal), `ModelSync` (6 startup attempts, then a sync every 30 s and on each event; a refusal keeps the slot's current model), and `LifecycleListener` (no consumer group, partition 0 from its end). A model leaving both slots closes 30 s after it left the last one. `FileModelSource` and its settings are gone (ADR-012).
+  - `rg-load collect` reports `gaps`: decisions per model version, rules-only decisions between the first and last model decision, the longest pause between decisions, and version switches (roadmap G10).
+  - `scripts/plant-version.py` (D10) and `scripts/serve-model.sh` (D8). `make e2e` now plants a tampered artifact and an unapproved version and checks that the scorer refuses both. `make demo-m4` serves its model through the gate. `make inventory-reset` empties the inventory, and `make up` migrates it before registry-api and the scorer start.
+  - `make promote VERSION=<n> MODE=shadow|champion`, `make retire VERSION=<n>` and `make demo-m6`, ADR-007 and ADR-012. ADR-001 records that M6 adds no versions.
+- Decisions from the plan (D1 to D12 in `docs/superpowers/plans/2026-12-07-railguard-m6.md`):
+  - D1. Lifecycle events go through an outbox. `rg-wb promote` and `retire` insert a `lifecycle_events` row in the same transaction as the deployment change, and a publisher thread in registry-api sends unpublished rows to `models.lifecycle.v1` in id order, then marks them. An event exists exactly when its change committed, delivery is at least once, and `rg-wb` needs no Kafka producer. Spec §10.3 has no such table, so this is a deliberate deviation (ADR-007).
+  - D2. Shadow comparisons get their own table, `shadow_comparisons` (version, champion version, sim-days, metrics as jsonb, report URI and sha256, author, time), with the report itself as JSON in the object store; §10.3 doesn't list this table either.
+  - D3. registry-api passes artifact bytes through unverified, and the scorer is the gate: it recomputes the sha256 and compares it with the inventory's. One place decides, and the demo can show the scorer refusing a tampered artifact (ADR-007).
+  - D4. Events trigger a sync and carry no state. On a lifecycle event, at startup and every 30 s, the scorer asks registry-api for the champion and the shadow and makes its two slots match, so event order and duplicates don't matter and a lost event costs at most 30 s. The spec asks for the 30 s retry only while rules-only; running it always also covers lost events.
+  - D5. Shadow time is counted in sim-days of shadow records: `compare-shadow` counts the distinct UTC dates of the challenger's `event_time`s in one replay run, and champion promotion needs a comparison covering the tier's `shadow_days` (3, 1 or 0). `deployments.started_at` stays a wall-clock time, because the workbench has no sim clock until M8.
+  - D6. One shadow at a time. `promote --mode shadow` refuses while the model has a shadow and names it.
+  - D7. Promotion and retirement rules. Shadow: `APPROVED`, no open HIGH finding, no current shadow. Champion: the version is the current shadow, its latest comparison against the current champion covers the tier's shadow days, and it has no open HIGH finding; the shadow deployment ends, the old champion's ends and it moves to `RETIRED`. The first model may go from `APPROVED` straight to champion, only if the model has never had a champion, and the audit row `promotion.first_model_exemption` records it. `retire` works from `APPROVED` or `DEPLOYED` and ends any open deployment. Every check refuses the version's developer. Closing the monitoring finding on promotion (§11.4 step 4) waits for M8's monitor.
+  - D8. Every demo serves models through the gate. `scripts/serve-model.sh <N>` registers `fraud_gbm` if needed, submits `artifacts/v<N>`, validates and approves it as the validator and promotes it with the first-model exemption. `demo-m4` uses it, so it now includes a full-world validation; `demo-m2` and `e2e` run with no champion and stay rules-only.
+  - D9. Migrations still run from the host (M5 D12). Until the schema exists registry-api answers 503 on the model endpoints and the publisher retries, and the scorer reads 503 as "registry unavailable", never as "no champion".
+  - D10. `scripts/plant-version.py` simulates a write that skipped the workbench. It inserts a version, its deployment and its outbox event directly, can flip one byte of the uploaded `model.onnx`, and writes the audit row `test.plant_version`, so the bypass shows in the trail. Only `make e2e` and `make demo-m6` use it.
+  - D11. The demo's shadow lasts 3 sim-days. Spec §14's demo text says 1, but Tier 1 requires 3 (§10.5), and changing that would be a threshold change (roadmap G3).
+  - D12. The demo's v1b retrains the full world with a different seed. v1 is the newest `artifacts/v<N>` with `model.joblib`; v1b is `rg-train run` on the same `run_id` and as-of day with the seed one higher, or an existing artifact with the same dataset and another seed.
+- Rulings during the build (from the execution ledger, which isn't committed):
+  - registry-api's tests build their inventory with direct inserts (the model, its versions and deployments, and the ONNX uploaded to the S3 mock) instead of through `rg_wb`'s validate and approve fixtures. registry-api only reads that state, and those fixtures live in `rg_wb`'s conftest (R1).
+  - Task 7 removed the file model source before Task 9 served `demo-m4` through the gate, so `demo-m4` couldn't run between the two. Task 7 was checked with `make check test`, `demo-m2` and `e2e` (R2).
+  - `plant-version.py` ends any open deployment of the same mode before inserting its own, so registry-api never sees two open champions (R3).
+  - With no current champion, the current shadow can still become champion: its comparison is against the scorer's rules-only decisions (`champion_version_id` NULL) and must cover the same sim-days. Without the ruling, a model whose champion was retired, or whose first version went to shadow first, had no way back to a champion, and the alternative was waiving §4.3's shadow period and comparison report. Migration 0002 was edited in place, because the branch wasn't merged (R4).
+  - A tier with `shadow_days` 0 (Tier 3, "none" in §10.5) promotes to champion from `APPROVED` or the shadow with no comparison, and the audit row `promotion.no_shadow_required` records it (R5). The demo exercises neither R4 nor R5: v1 takes the first-model exemption, and v1b is compared against v1.
+  - Retiring the shadow emits only `RETIRED`, not `SHADOW_ENDED` as well, because the scorer syncs from the registry whatever the event says (D4).
+  - The scorer tries registry-api 6 times at startup, one try and 5 retries, because spec §9.4 says "unreachable after 5 retries". The plan said 5 attempts, and its Task 7 text still does; the spec wins. The waits double from 1 s to 16 s, about 31 s in all.
+  - `make up` runs `rg-wb db upgrade` once Postgres is healthy and before registry-api and the scorer start. Before that, on a fresh volume, registry-api answered 503 until the migration ran, and the scorer used up its whole 31 s startup budget on it (R6).
+  - `rg-load collect` counts a rules-only decision as a gap only when it falls strictly between the first and the last model decision. A fallback during a swap always falls inside those bounds, while an inclusive bound would count the edge of every clean start.
+  - `make e2e`, `make demo-m2` and `make demo-m4` empty the inventory first (`make inventory-reset`, the two volumes of M5 D13). A champion left by an earlier demo would otherwise make the scorer decide with a model where `e2e` and `demo-m2` expect rules only, and planted rows would clash with `serve-model.sh`. The reset also stops the scorer and registry-api, so neither keeps a champion or a database connection from the old inventory, and `e2e` ends with another reset so no planted champion stays open (R7, extended to `demo-m2` in Task 9's review).
+- Tests (`make check test` on 8 Dec 2026): ruff, ruff format and mypy clean (127 source files), Spotless and the Java compile clean. Python: 561 passed in 275 s, 558 of them before this task's three publisher tests (below). Java: 191 passed. Gradle reported the test task up to date, because no Java input has changed since 2d6fdc0, whose run wrote the reports.
+- Line coverage (pytest-cov, spec §13.1 target 85%): rg_wb 95.8% (1,244 of 1,299 lines), rg_common 99.0% (474 of 479), rg_train 98.3% (709 of 721), registry_api 97.7% (128 of 131), rg_features 94.3% (248 of 263), rg_sim 88.6% (911 of 1,028). registry_api read 74.0% (97 of 131) in the first run: nothing tested the real publisher thread or the app starting it, so Task 10 added three tests with a fake Kafka producer (a delivery marks the row; a failed delivery marks nothing, is logged and is sent again; `RG_PUBLISHER=1` runs the publisher in the app's lifespan). Scorer (JaCoCo): 94.3% of lines (1,480 of 1,570) and 84.3% of branches (473 of 561).
+- Results (Apple M5 Pro, 24 GB; synthetic data; `make demo-m6` on this checkout, dev-world seed 1796759022, v1 = model v6, v1b = model v7):
+  - Model v7 is `rg-train run --run data/runs/full --as-of-day 85 --seed 20270105`, which took 6.5 minutes. Same dataset as v6 (sha256 4a21b2f5...), `model.onnx` sha256 d771db40.... On the test days: PR-AUC 0.446 [0.330, 0.497] against v6's 0.440 [0.319, 0.487], recall at its hold threshold 98.10% against 95.72%, precision 9.59% against 13.69%, PAR-001 1.00e-6.
+  - Validation run 2 (v7, Tier 1): PASS, 17 PASS, 4 WARN, 1 NA, in 184 s like v6's run 1 in the same demo. The same four tests warn: STAB-002 8.179 (the same `cdt_age_days` drift), ROB-001 134.8 (v6: 65.91), ROB-002 3 features (v6: 6) and EXPL-002 0.1335 (v6: 0.128). PERF-001 0.3296, PERF-002 0.9952, PERF-004 0.6667, CAL-001 0.9974, STAB-001 0.0233, OPS-001 p99 0.0248 ms.
+  - Days 1 to 3 (v6 champion): 56,770 decisions for 56,770 payments, all from v6.
+  - Days 4 to 6 (v7 in shadow): 54,950 decisions, all from v6. `compare-shadow` paired all 54,950 shadow records over 3 sim-days: agreement 92.0%, hold rate 27.1% for v6 and 22.3% for v7, score PSI 1.76. Its three largest disagreements are payments v6 held at 0.42 to 0.43 and v7 would block at 1.0. The scorer logged "shadow is now fraud_gbm v7" about a second after the promotion's audit row.
+  - Days 7 to 9 at 1,000 payments a second, v7 promoted to champion 10 s in: 52,774 decisions for 52,774 payments, 0 lost, 0 duplicates, v6 13,778 then v7 38,996. Gap report: `rules_only_between_models` 0, `max_gap_ms` 29, `version_switches` 1. End-to-end latency p50 194 ms, p99 215 ms, max 264 ms. Promotion audit row 19:59:16 UTC, scorer log "champion is now fraud_gbm v7" at 19:59:17.2 and "shadow is now none" in the same millisecond.
+  - The planted copy v8 (one byte of `model.onnx` flipped): "refused fraud_gbm v8: sha256: artifact hashes to 4fc64576..., inventory says d771db40... and d771db40...", one second after the plant. `railguard_model_refused_total{reason="sha256"}` went from 0 to 1, `railguard_rules_only` stayed 0, and the scorer's last champion line was still v7. The validator then retired v8.
+  - Rules-only: the scorer's sync on v8's retirement found registry-api already stopped and logged "registry-api unavailable, keeping the current models" (Review Focus 2). The restarted scorer's 6 attempts ran from 20:00:28.6 to 20:00:59.6, 31 s, and it decided by rules only 35 s after the restart. Day 10: 18,718 decisions, all `RULES_ONLY`, 0 lost, ALLOW 14,997 and HOLD 3,721 (19.9%). R005 held all 3,240 payments of $3,000 or more and fired on none below; days 7 to 9 had held 13.7% with a model.
+  - Recovery: the scorer's first sync after `docker compose start registry-api` came before registry-api answered and failed, and the next, 30 s later, loaded v7, 33 s after the start command.
+  - Timings: 1,111.6 s (18.5 minutes) for the make target, of which 6.5 minutes trained v7, 6.1 minutes validated both versions, and 4.6 minutes ran from v7's approval to "M6 demo passed". Peak RSS 6.91 GB, from `/usr/bin/time -l`, which reports the largest single process.
+- Notes:
+  - `make demo-m6` picks and, if needed, trains its two models before it empties the inventory, rather than after as the plan's step list has it. A failed training then leaves the inventory alone, and in a fresh clone the two trainings run with no stack up.
+  - Each step replays its sim-days from its own folder, `data/runs/demo-m6-<seed>-<step>`, generated from the same seed, so every step is the same world and `rg-load collect` and `compare-shadow` select a step's records by its run id. The dev world takes about 2 s to generate, and the scorer drops no payment as a duplicate, because no UETR is sent twice.
+  - The spec's demo text asks for a 1-sim-day shadow; the demo uses Tier 1's 3 (D11). Spec §9.4 asks for "5 retries", which the scorer does as 6 attempts; the plan's Task 7 text still says 5 attempts.
+  - `rg-train run` needs `.env` since M5 (it reads `RG_DEVELOPER_IDENTITY` through `Settings`), so the demo's retrain does too; `make bootstrap` creates it.
+  - After the run above, step 9 changed from `docker compose start registry-api`, which also re-ran the two init containers, to `docker compose up -d --no-deps registry-api`. The clean clone below ran the changed script.
+  - `version_switches` read 1 here; with 6 partitions it can read more, because the two versions interleave for a moment around a swap (Open 18).
+- MVP demo: `make down` here first, then `git clone /Users/anirud/railguard /Users/anirud/railguard-m6-clean` (commit fa7d85b) and `make bootstrap demo-m6` there under `caffeinate -i /usr/bin/time -l`: exit 0 in 1,593.2 s (26.6 minutes), 6.63 GB peak RSS, against the plan's estimate of about 40 minutes and 9 GB.
+  - The clone sits under `$HOME` rather than the session's scratch folder, because `make up` starts kafka-init, Prometheus and Grafana, and Colima mounts nothing outside the home folder (Open 1). A test bind mount of a file from the scratch folder came up as an empty directory, so `create-topics.sh` would have been missing. The folder is still there, with its 1.1 GB world.
+  - The clone had no world and no artifacts. It generated the full world, trained `artifacts/v1` and `v2` with the same `model.onnx` sha256 as v6 and v7 here (89bce92e... and d771db40...), and validated both with the same 22 results as here apart from OPS-001's p99.
+  - With dev-world seed 1796760884: days 1 to 3, 56,997 decisions, all from v1. Days 4 to 6, 55,460 decisions from v1, and the comparison paired all 55,460 over 3 sim-days, agreement 90.3%. The swap: 52,207 decisions, v1 14,360 then v2 37,847, no rules-only decision between them, the longest pause 36 ms. The planted v3 was refused on its sha256. Day 10: 18,995 decisions by rules only, with R005 holding all 3,053 payments of $3,000 or more. The scorer served v2 again 31 s after registry-api started.
+  - Afterwards the clone's stack was stopped (`make down`) and its two inventory volumes deleted. Both folders use the compose project `railguard`, so these are the volumes this checkout uses too, and `make up` or any demo recreates them.
+  - Output (package install, Gradle, compose container and image build lines left out):
+
+```text
+Synthetic data. Portfolio project. Not a real bank model.
+
+== 1. The models: v1 is the newest artifacts/v<N> with model.joblib, v1b a retrain of its data
+None yet, so train one first (make demo-m3, without opening its report).
+All data in this demo is synthetic. Railguard never sees real bank data.
+
+== 1. Generate the full world: 120 sim-days, about 105,000 accounts and 23 million payments
+{"run_id": "full", "counts": {"accounts": 104800, "accounts_by_type": {"retail": 94800, "business": 10000}, "payments": 23089767, "labels": 8310}}
+
+== 2. Train and evaluate the fraud model as of sim-day 85 (train days 15-41, validation 42-48, test 49-55)
+A 30-trial seeded search, then both baselines and the evaluation. This takes a while.
+Synthetic data. Portfolio project. Not a real bank model.
+Out-of-time test split, days [49, 55]:
+model                PR-AUC [95% CI]              recall  precision  value det.
+champion             0.440 [0.319, 0.487]         95.72%     13.69%      95.19%
+logistic_regression  0.096 [0.018, 0.219]         80.76%      9.02%      86.06%
+rules_only           0.000 [0.000, 0.004]          7.36%      0.24%       8.74%
+PAR-001: max |onnx - sklearn| = 1.55e-06 (limit 1e-5)
+artifacts: artifacts/v1
+
+== 3. Check the newest model version: PAR-001 and the model_meta.json fields (DOC-001)
+artifacts/v1: PAR-001 max difference 1.55e-06, missing metadata fields: none
+M3 demo passed.
+No retrain of v1's data yet, so train one with seed 20270105. This takes a while.
+Synthetic data. Portfolio project. Not a real bank model.
+Out-of-time test split, days [49, 55]:
+model                PR-AUC [95% CI]              recall  precision  value det.
+champion             0.446 [0.330, 0.497]         98.10%      9.59%      98.52%
+logistic_regression  0.096 [0.020, 0.217]         80.76%      9.02%      86.06%
+rules_only           0.000 [0.000, 0.005]          7.36%      0.24%       8.74%
+PAR-001: max |onnx - sklearn| = 1e-06 (limit 1e-5)
+artifacts: artifacts/v2
+v1: dataset 4a21b2f57dd8..., seed 20270104, model.onnx 89bce92e3565...
+v2: dataset 4a21b2f57dd8..., seed 20270105, model.onnx d771db405748...
+
+== 2. Empty the inventory, start the stack and serve v1 through the gate
+No stopped containers
+railguard_postgres-data
+railguard_objectstore-data
+
+-- As anirud.dev: register fraud_gbm if needed, and submit v1
+registered fraud_gbm: Tier 1
+fraud_gbm v1 SUBMITTED
+s3://railguard/models/fraud_gbm/1/
+-- As anirud.validator: validate v1 on the full world, approve it, promote it to champion
+Synthetic data. Portfolio project. Not a real bank model.
+DATA-001  PASS  0           every rate in its declared range
+DATA-002  PASS  0           no row created after as-of minus maturity
+DATA-003  PASS  0           windows disjoint and in time order
+DATA-004  PASS  0           no duplicate UETR
+DATA-005  PASS  0           no ground-truth reference
+PERF-001  PASS  0.3191      > rules-only PR-AUC 0.0004594
+PERF-002  PASS  0.9905      >= rules-only recall 0.0736342 at the same hold rate
+PERF-003  PASS  0.4869      >= logistic PR-AUC 0.0961787
+PERF-004  PASS  0.5         >= 0.5 x mean daily recall (0.433819)
+CAL-001   PASS  0.9973      slope in [0.8, 1.2] and |intercept| <= 0.5
+CAL-002   PASS  0.0001968   <= logistic Brier 0.000278009
+STAB-001  PASS  0.01657     PASS < 0.1, WARN to 0.25, FAIL above
+STAB-002  WARN  8.179       WARN on any CSI > 0.25
+ROB-001   WARN  65.91       WARN if any feature changes > 0.05 of HOLD decisions
+ROB-002   WARN  6           WARN on any partial dependence against expected_direction
+EXPL-001  PASS  0.2525      always produced
+EXPL-002  WARN  0.128       WARN below 0.6
+PAR-001   PASS  1.552e-06   FAIL above 1e-05
+PAR-002   PASS  0           FAIL above 1e-05
+OPS-001   PASS  0.01492     WARN above 2.0 ms
+FAIR-001  NA                
+DOC-001   PASS  0           every model_meta.json field present and non-empty
+result: PASS
+report: s3://railguard/reports/fraud_gbm/1/run-1/report.html (sha256 6b4261c34db22c1aa0e83e3ae6653f1a3dd9797ea44c3d2c2d34aba0ca3bec93)
+validated in 187 s
+approved fraud_gbm v1; revalidate by sim-day 175
+promoted fraud_gbm v1 to champion
+-- The scorer: waiting up to 60 s for it to verify and load v1
+serving fraud_gbm v1
+
+== 3. As anirud.dev, submit v2. As anirud.validator, validate it on the full world and approve it.
+fraud_gbm v2 SUBMITTED
+s3://railguard/models/fraud_gbm/2/
+Synthetic data. Portfolio project. Not a real bank model.
+DATA-001  PASS  0           every rate in its declared range
+DATA-002  PASS  0           no row created after as-of minus maturity
+DATA-003  PASS  0           windows disjoint and in time order
+DATA-004  PASS  0           no duplicate UETR
+DATA-005  PASS  0           no ground-truth reference
+PERF-001  PASS  0.3296      > rules-only PR-AUC 0.0004594
+PERF-002  PASS  0.9952      >= rules-only recall 0.0736342 at the same hold rate
+PERF-003  PASS  0.497       >= logistic PR-AUC 0.0961787
+PERF-004  PASS  0.6667      >= 0.5 x mean daily recall (0.46572)
+CAL-001   PASS  0.9974      slope in [0.8, 1.2] and |intercept| <= 0.5
+CAL-002   PASS  0.0001936   <= logistic Brier 0.000278009
+STAB-001  PASS  0.02326     PASS < 0.1, WARN to 0.25, FAIL above
+STAB-002  WARN  8.179       WARN on any CSI > 0.25
+ROB-001   WARN  134.8       WARN if any feature changes > 0.05 of HOLD decisions
+ROB-002   WARN  3           WARN on any partial dependence against expected_direction
+EXPL-001  PASS  0.3589      always produced
+EXPL-002  WARN  0.1335      WARN below 0.6
+PAR-001   PASS  1.003e-06   FAIL above 1e-05
+PAR-002   PASS  0           FAIL above 1e-05
+OPS-001   PASS  0.01233     WARN above 2.0 ms
+FAIR-001  NA                
+DOC-001   PASS  0           every model_meta.json field present and non-empty
+result: PASS
+report: s3://railguard/reports/fraud_gbm/2/run-2/report.html (sha256 9dd28cd6f8a1d651c8560adf384eed61fcec048541029b74c122852dac36c794)
+validated in 188 s
+approved fraud_gbm v2; revalidate by sim-day 175
+
+== 4. Dev world (seed 1796760884): the scorer decides sim-days 1 to 3 with v1
+decisions: 56997 for 56997 payments, lost 0, duplicates 0, by model version {'1': 56997}
+
+== 5. As anirud.validator: promote v2 to shadow, replay days 4 to 6 and compare (Tier 1: 3 sim-days)
+promoted fraud_gbm v2 to shadow
+scorer log: shadow is now fraud_gbm v2
+decisions: 55460 for 55460 payments, lost 0, duplicates 0, by model version {'1': 55460}
+{
+  "payments": 55460,
+  "sim_days": 3,
+  "agreement": 0.9031554273350162,
+  "hold_rate": {
+    "champion": 0.3315542733501623,
+    "challenger": 0.2848719798052651
+  },
+  "score_psi": {
+    "value": 1.6532478990313944,
+    "reason": null
+  },
+  "early_recall": {
+    "value": null,
+    "reason": "waits for M8's label log"
+  }
+}
+top_disagreements: 20 listed, the largest score gap first:
+  {"uetr": "004a51d0-aa67-4216-a1aa-3843edd3841c", "champion_score": 0.42144638403990026, "challenger_score": 1.0, "champion_decision": "HOLD", "challenger_decision": "BLOCK"}
+  {"uetr": "e640ea98-b10f-4e75-9525-b93b6af5ed81", "champion_score": 0.42144638403990026, "challenger_score": 1.0, "champion_decision": "HOLD", "challenger_decision": "BLOCK"}
+  {"uetr": "3b23d721-1de1-4b54-ad29-614ed4e48efe", "champion_score": 0.42144638403990026, "challenger_score": 1.0, "champion_decision": "HOLD", "challenger_decision": "BLOCK"}
+report: s3://railguard/reports/fraud_gbm/2/shadow-1.json
+
+== 6. Replay days 7 to 9 at 1,000 payments a second; promote v2 to champion 10 s in
+promoted fraud_gbm v2 to champion
+scorer log: champion is now fraud_gbm v2
+decisions: 52207 for 52207 payments, lost 0, duplicates 0, by model version {'1': 14360, '2': 37847}
+The gap report (rg-load collect, decided_at_wall order):
+{
+  "by_model_version": {
+    "1": 14360,
+    "2": 37847
+  },
+  "rules_only_between_models": 0,
+  "max_gap_ms": 36,
+  "version_switches": 1
+}
+
+== 7. Plant a copy of v2 with one corrupted byte as an approved shadow (plan D10)
+WARNING: plant-version skips the workbench (no validation, approval or promotion checks) and exists only for gate tests.
+{"planted": "fraud_gbm v3", "version": 3, "status": "APPROVED", "mode": "SHADOW", "artifact_sha256": "d771db40574859e066bf7544485cf390210aae75dfb4c1de85565f4a3edfa45f", "corrupt_byte": true, "deployment_id": 4, "ended_deployment_id": null}
+scorer log: refused fraud_gbm v3: sha256: artifact hashes to 4fc64576e55bd48b4f5e8a1128568488655ef590e809b9bc395d6639faacea36, inventory says d771db40574859e066bf7544485cf390210aae75dfb4c1de85565f4a3edfa45f and d771db40574859e066bf7544485cf390210aae75dfb4c1de85565f4a3edfa45f
+railguard_model_refused_total{reason="sha256"} 0 -> 1
+railguard_rules_only 0
+The last champion the scorer took: champion is now fraud_gbm v2
+-- As anirud.validator: retire the planted copy, so the scorer stops downloading it
+retired fraud_gbm v3
+
+== 8. Stop registry-api and restart the scorer: rules only after its 6 startup attempts
+scorer log: registry-api unavailable after 6 attempts: registry-api unreachable for /models/fraud_gbm/champion
+railguard_rules_only 1
+rules only 35 s after the restart
+decisions: 18995 for 18995 payments, lost 0, duplicates 0, by model version {'rules_only': 18995}
+day 10: 18995 decisions, modes {'RULES_ONLY': 18995}, {'ALLOW': 15526, 'HOLD': 3469}
+R005 held 3053 of the 3053 payments of $3,000 or more, and fired on 0 smaller ones
+
+== 9. Start registry-api again: the scorer's first sync after it answers serves v2
+scorer log: champion is now fraud_gbm v2
+railguard_rules_only 0
+serving v2 again 31 s after registry-api started
+
+== 10. The versions and the audit trail
+fraud_gbm v1  RETIRED
+developer:  anirud.dev
+artifact:   89bce92e356522251bbf49fa14bbcdf8aeee1de515617338a7ff280d650c79b1
+dataset:    4a21b2f57dd84c585eb5be2af5824e006b7d939ea31d947843286a5c896fc127
+git commit: fa7d85bcdf07a30e9c1397453099af3fce42bd11
+latest run: PASS
+open findings: MEDIUM 4
+approval:   APPROVE by anirud.validator
+fraud_gbm v2  DEPLOYED
+developer:  anirud.dev
+artifact:   d771db40574859e066bf7544485cf390210aae75dfb4c1de85565f4a3edfa45f
+dataset:    4a21b2f57dd84c585eb5be2af5824e006b7d939ea31d947843286a5c896fc127
+git commit: fa7d85bcdf07a30e9c1397453099af3fce42bd11
+latest run: PASS
+open findings: MEDIUM 4
+approval:   APPROVE by anirud.validator
+deployment: CHAMPION since 2026-12-08 20:38:18
+shadow comparison: 3 sim-days vs champion v1
+2026-12-08 20:33:10  anirud.validator  version.transition  model_version 1  {'to': 'APPROVED', 'from': 'VALIDATED_PASS', 'run_id': 1}
+2026-12-08 20:33:10  anirud.validator  approval.APPROVE  model_version 1  {'run_id': 1, 'conditions': 'Daily monitoring (Tier 1); revalidate by sim-day 175.', 'approval_id': 1, 'new_report_sha256': 'baf8147906a37c7abc3b1d82f33b9b8eb6d03b55c293f4cf85f29a439956e70c', 'old_report_sha256': '6b4261c34db22c1aa0e83e3ae6653f1a3dd9797ea44c3d2c2d34aba0ca3bec93', 'revalidate_by_sim_day': 175}
+2026-12-08 20:33:14  anirud.validator  version.transition  model_version 1  {'to': 'DEPLOYED', 'from': 'APPROVED', 'mode': 'CHAMPION'}
+2026-12-08 20:33:14  anirud.validator  promotion.first_model_exemption  model_version 1  {'model': 'fraud_gbm'}
+2026-12-08 20:33:14  anirud.validator  deployment.start  deployment 1  {'mode': 'CHAMPION', 'version_id': 1}
+2026-12-08 20:33:19  anirud.dev  version.submit  model_version 2  {'sha256': {'eval.html': 'e767eba0dc6bfca2eced89e45fa73c65cb6928281de0761da9802b0c344c0713', 'eval.json': '48ee6c800de6e67086496180c0410db88a5d96ebcd254bbf900792adea194362', 'model.onnx': 'd771db40574859e066bf7544485cf390210aae75dfb4c1de85565f4a3edfa45f', 'model.joblib': '496809fcac59da4d57db829775772ba74b3ca798d40b7af8d07947d46fbbfcb4', 'model_meta.json': '8c07a6a7c53cfee63975001d607156d87f2b756f6084eb57216347901e62aa7f'}, 'version': 2}
+2026-12-08 20:33:22  anirud.validator  version.transition  model_version 2  {'to': 'IN_VALIDATION', 'from': 'SUBMITTED'}
+2026-12-08 20:33:22  anirud.validator  validation.start  validation_run 2  {'model': 'fraud_gbm', 'version': 2}
+2026-12-08 20:33:22  anirud.validator  finding.open  finding 5  {'title': 'STAB-002 WARN: Per-feature CSI, train against test', 'version': 2, 'severity': 'MEDIUM'}
+2026-12-08 20:33:22  anirud.validator  finding.open  finding 6  {'title': 'ROB-001 WARN: Sensitivity: perturb each feature by ±10% (or flip binaries), measure the share of HOLD decisions that change', 'version': 2, 'severity': 'MEDIUM'}
+2026-12-08 20:33:22  anirud.validator  finding.open  finding 7  {'title': 'ROB-002 WARN: Direction check: partial dependence direction matches `expected_direction`', 'version': 2, 'severity': 'MEDIUM'}
+2026-12-08 20:33:22  anirud.validator  finding.open  finding 8  {'title': 'EXPL-002 WARN: Reason-code agreement with SHAP top-3 on held test payments', 'version': 2, 'severity': 'MEDIUM'}
+2026-12-08 20:33:22  anirud.validator  version.transition  model_version 2  {'to': 'VALIDATED_PASS', 'from': 'IN_VALIDATION', 'result': 'PASS', 'run_id': 2, 'report_sha256': '9dd28cd6f8a1d651c8560adf384eed61fcec048541029b74c122852dac36c794'}
+2026-12-08 20:36:32  anirud.validator  version.transition  model_version 2  {'to': 'APPROVED', 'from': 'VALIDATED_PASS', 'run_id': 2}
+2026-12-08 20:36:32  anirud.validator  approval.APPROVE  model_version 2  {'run_id': 2, 'conditions': 'Daily monitoring (Tier 1); revalidate by sim-day 175.', 'approval_id': 2, 'new_report_sha256': 'd663722dcc12264dc95bd8b7bb91f3307485fe19012f65f8d0b72a25e120bf6d', 'old_report_sha256': '9dd28cd6f8a1d651c8560adf384eed61fcec048541029b74c122852dac36c794', 'revalidate_by_sim_day': 175}
+2026-12-08 20:37:06  anirud.validator  version.transition  model_version 2  {'to': 'DEPLOYED', 'from': 'APPROVED', 'mode': 'SHADOW'}
+2026-12-08 20:37:06  anirud.validator  deployment.start  deployment 2  {'mode': 'SHADOW', 'version_id': 2}
+2026-12-08 20:37:41  anirud.validator  shadow.compare  shadow_comparison 1  {'model': 'fraud_gbm', 'run_id': 'demo-m6-1796760884-shadow', 'version': 2, 'sim_days': 3}
+2026-12-08 20:38:18  anirud.validator  deployment.end  deployment 2  {'mode': 'SHADOW', 'version_id': 2}
+2026-12-08 20:38:18  anirud.validator  deployment.start  deployment 3  {'mode': 'CHAMPION', 'version_id': 2}
+2026-12-08 20:38:18  anirud.validator  deployment.end  deployment 1  {'mode': 'CHAMPION', 'version_id': 1}
+2026-12-08 20:38:18  anirud.validator  version.transition  model_version 1  {'to': 'RETIRED', 'from': 'DEPLOYED', 'replaced_by': 2}
+2026-12-08 20:39:21  plant-version  test.plant_version  model_version 3  {'mode': 'SHADOW', 'status': 'APPROVED', 'version': 3, 'corrupt_byte': True, 'deployment_id': 4, 'artifact_sha256': 'd771db40574859e066bf7544485cf390210aae75dfb4c1de85565f4a3edfa45f', 'ended_deployment_id': None}
+2026-12-08 20:39:26  anirud.validator  deployment.end  deployment 4  {'mode': 'SHADOW', 'version_id': 3}
+2026-12-08 20:39:26  anirud.validator  version.transition  model_version 3  {'to': 'RETIRED', 'from': 'APPROVED'}
+M6 demo passed.
+```
+- Stubs in place: none. The file model source and the registry-api stub are gone.
+- Open: items 16 to 20 are new in M6, and item 12 is closed except for early recall and `rg-wb due`.
+- Final-review fixes (9 Dec 2026): `make check test` Python 562 passed, Java 191 passed; `make demo-m6` on this checkout passed in 739 s (12.3 minutes, reusing artifacts/v6 and v7) with the script's new assertion that v7 is still the scorer's champion after the refused plant.
+- Next: M7, observability and load. Its detailed plan comes first.
+- Commit: fa7d85b (`make demo-m6`; the clean clone ran on it), after 1047ffa (the publisher tests). The demo run on this checkout used the same script before step 9's start command changed (see Notes), and `make check test` ran on the tree those two commits recorded.

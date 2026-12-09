@@ -2,8 +2,9 @@
 # M2 MVP demo (spec 14): the realistic synthetic world. Generates the 30-day dev world, writes and
 # opens its data report, prints the rules-only baseline on matured labels (and, apart from it, the
 # ground-truth numbers a real bank wouldn't have), then replays sim-days 14-15, payments and
-# labels, through the live pipeline. The scorer has no model loaded here, so it decides with the R005
-# fail-safe. Exits non-zero on any failure. Synthetic data only.
+# labels, through the live pipeline. make demo-m2 starts it on an empty inventory (M5 plan D13), so
+# the scorer has no model loaded and decides with the R005 fail-safe: every decision must be
+# RULES_ONLY. Exits non-zero on any failure. Synthetic data only.
 # Set DEMO_SEED to reproduce a run; the default is a fresh seed so earlier runs can't collide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,10 +44,12 @@ uv run rg-load collect --run-id "$run_id" --expect "$payments" --idle 10 --timeo
   > "$run/collect.json"
 decisions=$(field "$run/collect.json" "d['decisions_total']")
 lost=$(field "$run/collect.json" "d['lost']")
+rules_only=$(field "$run/collect.json" "d['gaps']['by_model_version'].get('rules_only', 0)")
 echo "decisions: $decisions for $payments payments, outcomes" \
-  "$(field "$run/collect.json" "d['decisions_by_outcome']"), lost $lost"
+  "$(field "$run/collect.json" "d['decisions_by_outcome']"), lost $lost, rules only $rules_only"
 
-if [ "$decisions" -ne "$payments" ] || [ "$lost" -ne 0 ] || [ "$labels" -le 0 ]; then
+if [ "$decisions" -ne "$payments" ] || [ "$lost" -ne 0 ] || [ "$labels" -le 0 ] \
+  || [ "$rules_only" -ne "$decisions" ]; then
   echo "M2 demo FAILED"
   exit 1
 fi

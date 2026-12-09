@@ -1,0 +1,9 @@
+{
+  "event_id": "3f6c1b0e-7d2a-4e58-9b34-1c0a8d5e2f71",
+  "model_name": "fraud_gbm",
+  "model_version": 1,
+  "action": "RETIRED",
+  "artifact_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "at_wall": "2027-01-04T08:15:02.120Z",
+  "actor": "anirud.validator"
+}

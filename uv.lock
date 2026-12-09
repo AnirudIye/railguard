@@ -1367,13 +1367,17 @@ name = "registry-api"
 version = "0.1.0"
 source = { editable = "py/registry_api" }
 dependencies = [
+    { name = "confluent-kafka" },
     { name = "fastapi" },
+    { name = "rg-common" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "confluent-kafka", specifier = "==2.16.2" },
     { name = "fastapi", specifier = "==0.165.0" },
+    { name = "rg-common", editable = "py/rg_common" },
     { name = "uvicorn", specifier = "==0.55.0" },
 ]
 
@@ -1525,6 +1529,7 @@ version = "0.1.0"
 source = { editable = "py/rg_wb" }
 dependencies = [
     { name = "alembic" },
+    { name = "confluent-kafka" },
     { name = "joblib" },
     { name = "numpy" },
     { name = "onnxruntime" },
@@ -1541,6 +1546,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = "==1.20.1" },
+    { name = "confluent-kafka", specifier = "==2.16.2" },
     { name = "joblib", specifier = "==1.6.0" },
     { name = "numpy", specifier = "==2.5.5" },
     { name = "onnxruntime", specifier = "==1.32.0" },
