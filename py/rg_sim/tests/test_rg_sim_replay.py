@@ -1,6 +1,7 @@
 """Replay pacing, day selection, fault injection, collector summary and tail lines (spec 7.8)."""
 
 import json
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -12,16 +13,19 @@ import yaml
 
 from rg_common.contracts import CONTRACTS_DIR, load_schema
 from rg_common.pacs008 import render_pacs008, xsd_validate
+from rg_sim import replay as replay_module
 from rg_sim.collect import summarise
 from rg_sim.config import SimConfig
 from rg_sim.generate import generate
 from rg_sim.inject import duplicate_messages, malformed_messages
 from rg_sim.replay import (
+    day_counts,
     event_stream,
     label_message,
     load_run,
     payment_messages,
     plan_schedule,
+    replay,
     select_days,
 )
 from rg_sim.tail import format_decision
@@ -275,3 +279,152 @@ def test_format_decision_line_shows_the_model_score_and_version() -> None:
         }
     )
     assert line.split()[-4:] == ["NEW_PAYEE", "0.0731", "fraud_gbm:v4", "MODEL"]
+
+
+# --- Load profiles: stepped rates, duration, stop signals, lazy day loading ------------------
+
+
+def test_step_schedule_adds_rate_every_step() -> None:
+    t = plan_schedule(np.zeros(1500, dtype=np.int64), None, 250, rate_step=250, step_s=2)
+    assert t[499] == pytest.approx(1.996) and t[500] == pytest.approx(2.0)
+    assert t[1499] == pytest.approx(3.998)
+    assert np.allclose(np.diff(t[500:1500]), 1 / 500)
+
+
+def test_step_schedule_caps_at_max_rate() -> None:
+    n = 3000
+    t = plan_schedule(np.zeros(n, dtype=np.int64), None, 250, rate_step=250, step_s=2, max_rate=500)
+    assert np.allclose(np.diff(t[1500:]), 1 / 500)
+
+
+def test_step_schedule_needs_max_speed() -> None:
+    with pytest.raises(ValueError):
+        plan_schedule(np.arange(5, dtype=np.int64), 60.0, 250, rate_step=250, step_s=2)
+
+
+class FakeSender:
+    delay = 0.0
+    instances: list["FakeSender"] = []
+
+    def __init__(self, bootstrap: str, run_id: str) -> None:
+        self.run_id = run_id
+        self.topics: Counter[str] = Counter()
+        FakeSender.instances.append(self)
+
+    def send(self, topic: str, key: str, value: bytes, timestamp_ms: int) -> None:
+        self.topics[topic] += 1
+        if self.delay:
+            time.sleep(self.delay)
+
+    def close(self) -> dict[str, object]:
+        return {
+            "produced_by_topic": dict(self.topics),
+            "errors": 0,
+            "first_error": None,
+        }
+
+
+@pytest.fixture
+def fake_sender(monkeypatch: pytest.MonkeyPatch) -> type[FakeSender]:
+    FakeSender.delay = 0.0
+    FakeSender.instances = []
+    monkeypatch.setattr(replay_module, "Sender", FakeSender)
+    return FakeSender
+
+
+@pytest.fixture
+def slow_fake_sender(fake_sender: type[FakeSender]) -> type[FakeSender]:
+    fake_sender.delay = 0.002
+    return fake_sender
+
+
+@pytest.fixture(scope="module")
+def run(fraud_run_dir: Path) -> replay_module.Run:
+    loaded = load_run(fraud_run_dir)
+    assert loaded.payments.height > 1_000 and loaded.labels.height > 0
+    return loaded
+
+
+def test_duration_stops_sending(fake_sender: type[FakeSender], run: replay_module.Run) -> None:
+    result = replay(run, "x", speed=None, rate=1000, duration_s=0.05)
+    assert result["produced"] == 50 and result["stopped_by"] == "duration"
+
+
+def test_unlimited_replay_ends_with_end(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    result = replay(run, "x", speed=None, rate=None, labels=False)
+    assert result["stopped_by"] == "end" and result["produced"] == result["selected"]
+    assert result["achieved_rate"] > 0 and result["elapsed_s"] >= 0
+
+
+def test_stop_signal_ends_the_replay(fake_sender: type[FakeSender], run: replay_module.Run) -> None:
+    calls = iter(range(10**9))
+    result = replay(run, "x", speed=None, rate=None, stop=lambda: next(calls) >= 1)
+    assert result["stopped_by"] == "signal" and result["produced"] <= 512
+
+
+def test_falling_behind_stops_the_replay(
+    slow_fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    result = replay(run, "x", speed=None, rate=2000, max_behind_s=0.05)
+    assert result["stopped_by"] == "driver" and result["max_behind_s"] > 0.05
+
+
+def test_run_id_overrides_the_header(fake_sender: type[FakeSender], run: replay_module.Run) -> None:
+    replay(run, "x", speed=None, rate=None, duration_s=0.0, run_id="custom")
+    assert fake_sender.instances[-1].run_id == "custom"
+    result = replay(run, "x", speed=None, rate=None, duration_s=0.0)
+    assert result["run_id"] == run.run_id == fake_sender.instances[-1].run_id
+
+
+def test_no_labels_sends_only_payments(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    result = replay(run, "x", speed=None, rate=None, labels=False)
+    assert result["labels_produced"] == 0 and result["produced"] == result["selected"]
+
+
+def test_on_start_gets_the_wall_clock_ms_of_time_zero(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    seen: list[int] = []
+    before = time.time_ns() // 1_000_000
+    result = replay(run, "x", speed=None, rate=None, duration_s=0.0, on_start=seen.append)
+    assert len(seen) == 1 and before <= seen[0] <= time.time_ns() // 1_000_000
+    assert result["started_wall_ms"] == seen[0]
+
+
+def test_last_day_is_the_day_of_the_last_payment_sent(
+    fake_sender: type[FakeSender], run: replay_module.Run
+) -> None:
+    result = replay(run, "x", speed=None, rate=None, from_day=2, to_day=3, labels=False)
+    assert result["last_day"] == 3
+    assert replay(run, "x", speed=None, rate=None, duration_s=0.0)["last_day"] is None
+
+
+def test_load_run_reads_only_the_selected_days(fraud_run_dir: Path) -> None:
+    full = load_run(fraud_run_dir)
+    part = load_run(fraud_run_dir, 4, 5)
+    for whole, sliced in ((full.payments, part.payments), (full.labels, part.labels)):
+        want = select_days(whole, full.start_ms, 4, 5)
+        assert sliced.height == want.height > 0
+        assert sliced["event_ms"].to_list() == want["event_ms"].to_list()
+
+
+def test_day_counts_sum_to_the_manifest(run_dir: Path) -> None:
+    counts = day_counts(run_dir)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert sum(counts.values()) == manifest["counts"]["payments"]
+    assert sorted(counts) == [1, 2, 3]
+
+
+def test_cli_duration_accepts_seconds_and_minutes() -> None:
+    from rg_sim.cli import _seconds
+
+    assert (_seconds("90"), _seconds("120s"), _seconds("10m"), _seconds(None)) == (
+        90,
+        120,
+        600,
+        None,
+    )

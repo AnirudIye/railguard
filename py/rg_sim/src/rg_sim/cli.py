@@ -56,9 +56,20 @@ def replay_cmd(
     from_day: Annotated[int | None, typer.Option("--from-day")] = None,
     to_day: Annotated[int | None, typer.Option("--to-day")] = None,
     validate_fraction: Annotated[float, typer.Option("--validate-fraction")] = 0.01,
+    duration: Annotated[str | None, typer.Option(help="Stop after 90, 120s or 10m")] = None,
+    run_id: Annotated[str | None, typer.Option("--run-id", help="rg-run-id header")] = None,
+    rate_step: Annotated[float | None, typer.Option("--rate-step")] = None,
+    step_every: Annotated[
+        float | None, typer.Option("--step-every", help="Seconds per step")
+    ] = None,
+    max_rate: Annotated[float | None, typer.Option("--max-rate")] = None,
+    max_behind: Annotated[float | None, typer.Option("--max-behind", help="Seconds")] = None,
+    no_labels: Annotated[bool, typer.Option("--no-labels", help="Send payments only")] = False,
     bootstrap: Bootstrap = "127.0.0.1:9094",
 ) -> None:
     """Send a run's payments to payments.inbound.v1 as pacs.008, in event-time order."""
+    if rate_step is not None and speed != "max":
+        raise typer.BadParameter("--rate-step needs --speed max", param_hint="--rate-step")
     result = replay(
         load_run(run),
         bootstrap,
@@ -67,10 +78,24 @@ def replay_cmd(
         from_day=from_day,
         to_day=to_day,
         validate_fraction=validate_fraction,
+        duration_s=_seconds(duration),
+        run_id=run_id,
+        rate_step=rate_step,
+        step_s=step_every,
+        max_rate=max_rate,
+        max_behind_s=max_behind,
+        labels=not no_labels,
     )
     typer.echo(json.dumps(result))
     if result["errors"]:
         raise typer.Exit(1)
+
+
+def _seconds(text: str | None) -> float | None:
+    """'90', '120s' or '10m' as seconds."""
+    if text is None:
+        return None
+    return float(text[:-1]) * 60 if text.endswith("m") else float(text.removesuffix("s"))
 
 
 @sim_app.command("inject")
