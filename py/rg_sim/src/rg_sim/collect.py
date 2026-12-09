@@ -73,7 +73,7 @@ class LatencyBook:
         self._start_ms = wall_ms
 
     def end(self, wall_ms: int) -> None:
-        """The replay stopped sending: a step that ends after this is cut short, never judged."""
+        """The replay was stopped early: a step that ends after wall_ms is partial, never judged."""
         self._end_ms = wall_ms
 
     def add(self, uetr: str, sent_ms: int, receipt_ms: int, label: str) -> None:
@@ -209,7 +209,7 @@ def _collect(
     stop_p99_ms: float | None,
     push_url: str | None,
 ) -> None:
-    """The child's loop. Takes ("start", wall_ms), ("finish", end_wall_ms, expect, idle_s,
+    """The child's loop. Takes ("start", wall_ms), ("finish", cut_at_ms or None, expect, idle_s,
     timeout_s) and ("close",) from conn; answers finish with ("summary", dict)."""
     registry = CollectorRegistry()
     histogram = Histogram(
@@ -236,7 +236,8 @@ def _collect(
                 if command == "start":
                     book.start(args[0])
                 elif command == "finish":
-                    book.end(args[0])
+                    if args[0] is not None:
+                        book.end(args[0])
                     finish = (args[1], args[2], time.monotonic() + args[3])
                 else:
                     return
@@ -408,9 +409,17 @@ class LiveCollector:
     def should_stop(self) -> bool:
         return self._failed.is_set()
 
-    def finish(self, expect: int, idle_s: float, timeout_s: float) -> dict[str, Any]:
-        """Collects until expect decisions are in and none came for idle_s, or for timeout_s."""
-        self._conn.send(("finish", _ms(), expect, idle_s, timeout_s))
+    def finish(
+        self, expect: int, idle_s: float, timeout_s: float, *, cut_at_ms: int | None = None
+    ) -> dict[str, Any]:
+        """Collects until expect decisions are in and none came for idle_s, or for timeout_s.
+
+        cut_at_ms is the host wall ms at which the replay was stopped early (stopped_by "signal"
+        or "driver"): a step that ends after it is partial. Leave it None when the replay sent
+        its whole schedule ("end" or "duration"), so every step is judged in full; its last
+        send comes 1/rate before the step's end, which finish's own clock can't tell apart.
+        """
+        self._conn.send(("finish", cut_at_ms, expect, idle_s, timeout_s))
         (summary,) = self._receive(timeout_s + 60, "summary")
         return dict(summary) | {"lost": expect - summary["unique_uetrs"]}
 

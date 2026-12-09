@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from rg_sim import collect
-from rg_sim.collect import DECISIONS_TOPIC, DLQ_TOPIC, LatencyBook, summarise
+from rg_sim.collect import DECISIONS_TOPIC, DLQ_TOPIC, LatencyBook, LiveCollector, summarise
 
 
 def test_latency_is_receipt_minus_sent() -> None:
@@ -159,7 +159,7 @@ def _collect(
     failed = threading.Event()
     try:
         parent.send(("start", start_ms))
-        parent.send(("finish", time.time_ns() // 1_000_000, expect, 0.0, 30.0))
+        parent.send(("finish", None, expect, 0.0, 30.0))
         collect._collect(
             _Consumer(messages),
             child,
@@ -216,6 +216,53 @@ def test_push_failure_does_not_stop_collection(
         summary, _ = _collect(messages, start_ms=now, expect=50, push_url="127.0.0.1:1")
     assert summary["decisions"] == 50
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+def _finish_through_the_parent(cut_from_now_ms: int | None) -> dict[str, Any]:
+    """LiveCollector.finish against the child's loop on a thread in place of the spawned child.
+
+    One 1 s step at 100/s whose 100 payments all arrive in about 5 ms. The step ends 50 ms after
+    finish is called, as a full replay's last step does: its last send is 1/rate before the end.
+    """
+    now = time.time_ns() // 1_000_000
+    messages = [_Message(DECISIONS_TOPIC, _decision(f"u{i}"), sent=now - 5) for i in range(100)]
+    collector = LiveCollector("127.0.0.1:1", "r", push_url=None)
+    parent, child = multiprocessing.Pipe()
+    collector._conn = parent
+    worker = threading.Thread(
+        target=collect._collect,
+        args=(_Consumer(messages), child, threading.Event()),
+        kwargs={
+            "run_id": "r",
+            "book": LatencyBook(step_s=1.0, step_rates=[100]),
+            "stop_p99_ms": 100,
+            "push_url": None,
+        },
+    )
+    worker.start()
+    try:
+        collector.mark_start(now - 950)
+        cut = {} if cut_from_now_ms is None else {"cut_at_ms": now + cut_from_now_ms}
+        return collector.finish(100, idle_s=0.5, timeout_s=10, **cut)
+    finally:
+        if worker.is_alive():  # finish raised: end the loop instead of hanging the test
+            parent.send(("close",))
+        worker.join()
+        parent.close()
+        child.close()
+
+
+def test_a_full_replay_judges_its_last_step_though_finish_comes_before_its_end() -> None:
+    summary = _finish_through_the_parent(cut_from_now_ms=None)
+    assert summary["steps"][0]["verdict"] == "passed"
+    assert summary["knee_rate"] == 100
+
+
+def test_a_cut_inside_a_step_makes_it_partial_and_keeps_it_out_of_the_knee() -> None:
+    summary = _finish_through_the_parent(cut_from_now_ms=-400)
+    assert summary["steps"][0]["received"] == 100
+    assert summary["steps"][0]["verdict"] == "partial"
+    assert summary["knee_rate"] is None
 
 
 def test_after_the_fact_summary_has_no_latency() -> None:
