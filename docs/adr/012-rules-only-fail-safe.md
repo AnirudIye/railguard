@@ -46,5 +46,6 @@ The M6 plan's Review Focus pins three cases, each with a test:
 
 - In rules-only mode the hold rate rises, because R005 holds every payment of $3,000 or more on top of R001 to R004. In `make demo-m6` on 8 Dec 2026 the scorer held 13.7% of dev-world days 7 to 9 with the model and 19.9% of day 10 by rules only (3,721 of 18,718 payments). R005 held all 3,240 payments of $3,000 or more and fired on none below. The numbers come from synthetic data; the cost falls on reviewers' time, not on customers' money.
 - A scorer started while registry-api is down takes about 31 s longer to start, and then serves rules-only until a sync succeeds. In the same run the 6 attempts spanned 31 s, the scorer decided by rules only 35 s after its restart, and it served the champion again 33 s after registry-api came back.
+- After a promotion whose new champion the scorer refuses, a running scorer keeps serving the previous champion, although the same transaction moved it to RETIRED. A scorer restarted in that state finds no approved champion and decides by rules only.
 - Each refused model is downloaded and counted again on every sync until the validator retires it or promotes another version.
 - Rules-only decisions carry no score, so `rg-wb compare-shadow` against them can compare decisions and the challenger's scores, but not score PSI (plan ruling R4).

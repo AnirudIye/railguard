@@ -64,6 +64,9 @@ None. M6 replaced the scorer's file model source with the registry client and it
     - The scorer doesn't check that a response's model name and version match what it asked for, compares hashes case-sensitively, and has a public `load` overload that can skip the smoke test. No test asserts that a refused model's session is closed. `ModelHolder.closeIfDrained` closes the session while holding the holder's lock, the comment at `ModelHolder.java:48` misstates what protects the swap, `ModelHolderTest` has about 300 ms of margin on a 1 s drain, and shutdown can log a spurious ERROR when a sync reaches `swapChampion` after `ModelHolder.close()`. A refused champion is downloaded again on every sync.
     - `rg-load collect`'s `version_switches` is noisy with 6 partitions, because versions interleave for a moment around a swap; ties keep arrival order, and a model decision with a null version would count as a version named `None`. The helpers that read Prometheus and the two volume names are copied between the demo scripts, `serve-model.sh` reads any `version list` failure as "not registered", and `plant-version.py` raises a bare `KeyError` on a malformed meta.
 
+19. D5 counts the distinct UTC dates of a shadow's records, so about 26 hours of records that span 3 dates count as 3 sim-days, and Tier 1's "3 sim-days minimum" can be met with little more than one day of shadow. `make demo-m6` replays three full days. M8, which gives the workbench a sim clock, should count elapsed sim time or whole days.
+20. On a refused promotion the scorer keeps both its slots as they were (plan Review Focus 3), so a shadow slot can keep scoring a version the inventory has since retired. It never affects decisions.
+
 ## 2026-11-30 · M0 Bootstrap
 
 - Done: repo layout; uv workspace with 7 packages; Gradle 9.9.3 wrapper; Spring Boot 4.2.0 scorer stub (actuator health, Prometheus metrics, Spotless, Error Prone, JaCoCo); FastAPI registry-api stub; compose stack (Kafka 4.4.0 in KRaft mode, Postgres 17.12, SeaweedFS 4.56, Prometheus 3.16.0, Grafana 13.2.7, scorer, registry-api); 6 topics; empty "Railguard runtime" dashboard with the synthetic-data notice; Makefile M0 targets; ADR-001 with the pre-build checklist.
@@ -899,6 +902,7 @@ shadow comparison: 3 sim-days vs champion v1
 M6 demo passed.
 ```
 - Stubs in place: none. The file model source and the registry-api stub are gone.
-- Open: items 16 to 18 are new in M6, and item 12 is closed except for early recall and `rg-wb due`.
+- Open: items 16 to 20 are new in M6, and item 12 is closed except for early recall and `rg-wb due`.
+- Final-review fixes (9 Dec 2026): `make check test` Python 562 passed, Java 191 passed; `make demo-m6` on this checkout passed in 739 s (12.3 minutes, reusing artifacts/v6 and v7) with the script's new assertion that v7 is still the scorer's champion after the refused plant.
 - Next: M7, observability and load. Its detailed plan comes first.
 - Commit: fa7d85b (`make demo-m6`; the clean clone ran on it), after 1047ffa (the publisher tests). The demo run on this checkout used the same script before step 9's start command changed (see Notes), and `make check test` ran on the tree those two commits recorded.

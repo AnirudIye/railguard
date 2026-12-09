@@ -47,6 +47,6 @@ On a lifecycle event keyed by its model name, at startup, and every `scorer.mode
 - One more service runs, and the scorer can't change models while registry-api is down. It keeps serving the champion and shadow it has, and a scorer that starts while registry-api is down decides by rules only (ADR-012).
 - `lifecycle_events` and `shadow_comparisons` (plan D2) are tables that spec §10.3 doesn't list.
 - A promotion reaches the scorer in the outbox's poll interval plus one sync. In `make demo-m6` on 8 Dec 2026 the scorer logged its new shadow, and later its new champion, about a second after each promotion's audit row.
-- registry-api going down doesn't change what the scorer serves. In the same run the scorer's sync on the planted copy's retirement found registry-api already stopped, and it logged "registry-api unavailable, keeping the current models".
+- registry-api going down doesn't change what the scorer serves. The script retires the planted copy and stops registry-api straight after, while the publisher sends once a second, so whether the scorer syncs before the stop is a matter of timing. In the recorded run on 8 Dec 2026 its sync came after the stop and logged "registry-api unavailable, keeping the current models". Review Focus 2 is backed by the test `keepsTheChampionWhileTheRegistryIsDown`, not by the demo.
 - registry-api reads each artifact into memory before sending it. At about 1.4 MB per `model.onnx` that doesn't matter yet.
 - Delivery is at least once. Duplicate events cause extra syncs, which change nothing.

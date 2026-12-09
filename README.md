@@ -13,7 +13,7 @@ make bootstrap
 make demo-m2
 ```
 
-`make demo-m2` takes about a minute once the Docker images are pulled:
+`make demo-m2` takes about a minute once the Docker images are pulled. It starts by emptying the model inventory (every model, validation report, approval and the audit log) in the Postgres and object-store volumes of compose project `railguard`, which every clone on the machine shares:
 
 1. It generates a 30-day synthetic world of 10,000 retail and business accounts, with account takeover, APP scams and mule rings injected, and fraud reports that arrive late or never.
 2. It writes the data report (`report.html`) and opens it.
@@ -37,7 +37,7 @@ On this laptop the demo took 18.5 minutes and 6.9 GB of memory at peak, 6.5 minu
 
 One person plays both roles in this project: Anirud is `anirud.dev`, who trains and submits models, and also `anirud.validator`, who validates and approves them. The point is the mechanism: the code enforces the separation a bank would require. The workbench refuses to validate, approve or reject a version as its developer, or to close a finding on it, and it accepts only the two configured identities, spelled exactly. Every change to the inventory writes a row to an audit log that a Postgres trigger keeps append-only. The workflow is modelled on OSFI E-23's expectations for model risk management; no bank or regulator has reviewed it.
 
-`make demo-m1` replays two sim-days at 600x while decisions print as they arrive, then shows that re-sent payments add no decisions and malformed messages land on the dead-letter topic. `make e2e` runs the end-to-end count checks on a fresh 3-day world, then plants a tampered artifact and an unapproved version as champions and checks that the scorer refuses both. `make down` stops the stack, and `make reset` also deletes its data.
+`make demo-m1` replays two sim-days at 600x while decisions print as they arrive, then shows that re-sent payments add no decisions and malformed messages land on the dead-letter topic. `make e2e` first empties the same inventory, then runs the end-to-end count checks on a fresh 3-day world, then plants a tampered artifact and an unapproved version as champions and checks that the scorer refuses both. `make down` stops the stack, and `make reset` also deletes its data.
 
 ## Status
 
@@ -93,4 +93,4 @@ M6 results, from `make demo-m6` on 8 Dec 2026 (dev-world seed 1796759022). v1 is
 | Days 7 to 9 at 1,000 a second, v7 promoted 10 s in | 52,774 | v6 (13,778), then v7 (38,996) |
 | Day 10, registry-api stopped and the scorer restarted | 18,718 | rules only |
 
-Every step decided every payment exactly once. Across the swap no rules-only decision fell between two model decisions, the longest pause between consecutive decisions was 29 ms, and end-to-end latency was 194 ms at p50 and 264 ms at most. Over the 3 shadow days the two models agreed on 92.0% of payments, and v6 held 27.1% of them against v7's 22.3%. The scorer refused the planted copy, v8, with the log line "refused fraud_gbm v8: sha256: artifact hashes to 4fc64576..., inventory says d771db40...", and `railguard_model_refused_total{reason="sha256"}` went from 0 to 1 while v7 kept deciding. On day 10, rules only, R005 held all 3,240 payments of $3,000 or more and fired on none below, for a hold rate of 19.9%; the scorer took v7 back 33 s after registry-api restarted. The hold rates are high because the dev world is only days old (see the M4 results), and like every number here they describe the simulator, not real payments.
+Every step decided every payment exactly once. Across the swap no rules-only decision fell between two model decisions, the longest pause between consecutive decisions was 29 ms, and end-to-end latency was 194 ms at p50 and 264 ms at most. Over the 3 shadow days the two models agreed on 92.0% of payments, and v6 held 27.1% of them against v7's 22.3%. The scorer refused the planted copy, v8, with the log line "refused fraud_gbm v8: sha256: artifact hashes to 4fc64576..., inventory says d771db40...", and `railguard_model_refused_total{reason="sha256"}` went from 0 to 1 while v7 kept deciding. On day 10, rules only, R005 held all 3,240 payments of $3,000 or more and fired on none below, for a hold rate of 19.9%; in the clean-clone run of the same script the scorer took its model back 31 s after registry-api started again (PROGRESS, M6 entry). The hold rates are high because the dev world is only days old (see the M4 results), and like every number here they describe the simulator, not real payments.

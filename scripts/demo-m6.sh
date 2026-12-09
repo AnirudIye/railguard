@@ -17,7 +17,8 @@ cd "$(dirname "$0")/.."
 seed=${DEMO_SEED:-$(date +%s)}
 compose="docker compose --env-file .env -f deploy/compose/docker-compose.yml"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+replay=
+trap '[ -z "$replay" ] || kill "$replay" 2>/dev/null; rm -rf "$tmp"' EXIT
 fail() { echo "M6 demo FAILED: $1"; exit 1; }
 field() { uv run python -c "import json,sys; d=json.load(open('$1')); print(eval(sys.argv[1]))" "$2"; }
 # With pipefail, ls finding nothing would end the script here instead of training a model.
@@ -185,7 +186,8 @@ before=$(logged "champion is now fraud_gbm v$v1b")
 uv run rg-wb --as "$validator" promote fraud_gbm "$v1b" --mode champion \
   || { kill "$replay"; fail "the champion promotion was refused"; }
 await_log "champion is now fraud_gbm v$v1b" "$before" 30
-wait "$replay"
+wait "$replay" || fail "the replay failed"
+replay=
 check "$swap" "$v1 $v1b"
 echo "The gap report (rg-load collect, decided_at_wall order):"
 field "$swap/collect.json" "json.dumps(d['gaps'], indent=2)"
@@ -202,8 +204,9 @@ after=$(refused sha256)
 echo "railguard_model_refused_total{reason=\"sha256\"} $before -> $after"
 [ "$after" -gt "$before" ] || fail "the refusal was not counted"
 await_gauge 0 5
-echo "The last champion the scorer took: $($compose logs --no-log-prefix scorer \
-  | grep -o "champion is now [^\"]*" | tail -1)"
+last=$($compose logs --no-log-prefix scorer | grep -o "champion is now [^\"]*" | tail -1)
+echo "The last champion the scorer took: $last"
+[ "$last" = "champion is now fraud_gbm v$v1b" ] || fail "v$v1b is not the scorer's champion after the refusal"
 echo "-- As $validator: retire the planted copy, so the scorer stops downloading it"
 uv run rg-wb --as "$validator" retire fraud_gbm "$planted"
 

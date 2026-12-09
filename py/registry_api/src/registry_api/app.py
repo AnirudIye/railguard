@@ -1,6 +1,7 @@
 """Read-only view of the model inventory for the scorer (spec 4.1).
 
-The artifact is streamed as stored: the scorer recomputes the sha256 and is the gate (plan D3).
+The artifact is read fully into memory, then sent as stored: the scorer recomputes the sha256 and
+is the gate (plan D3).
 A database or object store that can't answer, or a schema that isn't migrated yet, is 503 so the
 scorer reads "registry unavailable", never "no champion" (plan D9).
 """

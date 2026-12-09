@@ -295,3 +295,14 @@ def test_retiring_the_shadow_frees_the_slot(
     assert actions_of(session)[-1] == "RETIRED" and champion_version(session) == 1
     model = session.get_one(Model, approved_v2.model_id)
     assert current_deployment(session, model, SHADOW) is None
+
+
+def test_a_shadow_row_on_a_version_that_is_not_deployed_cannot_be_promoted(
+    session: Session, champion_v1: ModelVersion, add_version: Callable[..., ModelVersion]
+) -> None:
+    # What a write that bypassed retire() would leave: an open shadow row on a RETIRED version.
+    v2 = add_version(2, Status.RETIRED)
+    session.add(Deployment(version_id=v2.id, mode=SHADOW, promoted_by="x.val"))
+    session.commit()
+    with pytest.raises(ActionError, match=r"status is RETIRED"):
+        go(session, 2, CHAMPION)

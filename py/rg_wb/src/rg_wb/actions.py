@@ -318,7 +318,13 @@ def promote(
                 f"cannot promote {label} to shadow: {name} v{other} is already the shadow; "
                 "retire it first"
             )
-    elif not is_shadow:
+    elif is_shadow:
+        if mv.status is not Status.DEPLOYED:  # defensive: a bypassed write could leave this
+            raise ActionError(
+                f"cannot promote {label} to champion: it is the shadow but its status is "
+                f"{mv.status.value}, not DEPLOYED"
+            )
+    else:
         if mv.status is not Status.APPROVED:
             raise ActionError(
                 f"cannot promote {label} to champion: it is not the current shadow "

@@ -46,14 +46,14 @@ class ModelHolderTest {
 
   @Test
   void aModelThatLeavesBothSlotsDrainsFromTheLastRemoval() throws Exception { // spec 9.4
-    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1));
+    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(3));
     LoadedModel model = LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC);
     holder.swapChampion(model);
     holder.setShadow(model);
     holder.setShadow(null); // leaves the shadow slot
-    Thread.sleep(500);
+    Thread.sleep(1500);
     holder.swapChampion(LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC)); // and the champion
-    Thread.sleep(700); // past a drain from the first removal, not from the second
+    Thread.sleep(2100); // past a drain from the first removal, not from the second
     assertThat(model.isClosed()).isFalse();
     List<Double> golden = model.meta().goldenVectors().get(0).features();
     float[] features = new float[golden.size()];

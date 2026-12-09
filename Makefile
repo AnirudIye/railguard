@@ -45,6 +45,7 @@ reset:
 # scorer and registry-api go too, so neither keeps a champion or a connection from the old
 # inventory. Run make up after it.
 inventory-reset:
+	@echo "Deleting the inventory: the Postgres and object-store volumes of compose project railguard, shared by every clone on this machine."
 	$(COMPOSE) rm --stop --force postgres objectstore objectstore-init registry-api scorer
 	docker volume rm --force railguard_postgres-data railguard_objectstore-data
 
