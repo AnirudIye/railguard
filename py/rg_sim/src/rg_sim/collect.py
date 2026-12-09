@@ -478,6 +478,8 @@ def _gaps(decisions: Sequence[Record]) -> dict[str, Any]:
         ),
         "max_gap_ms": max((b - a for a, b in zip(times, times[1:], strict=False)), default=None),
         "version_switches": sum(a != b for a, b in zip(labels, labels[1:], strict=False)),
+        "first_decided_at_wall": times[0] if times else None,
+        "last_decided_at_wall": times[-1] if times else None,
     }
 
 

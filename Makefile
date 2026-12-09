@@ -5,7 +5,7 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
 	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load
 
 bootstrap:
@@ -75,6 +75,9 @@ report:
 # From an empty inventory: a champion left by a demo would make the scorer decide with a model.
 e2e: inventory-reset up
 	scripts/e2e.sh
+
+e2e-kill: inventory-reset up
+	scripts/e2e-kill.sh
 
 demo-m1: up
 	scripts/demo-m1.sh

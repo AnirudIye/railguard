@@ -160,7 +160,15 @@ def test_gaps_on_known_decisions() -> None:
         "rules_only_between_models": 0,
         "max_gap_ms": 480,
         "version_switches": 1,
+        "first_decided_at_wall": 1000,
+        "last_decided_at_wall": 1500,
     }
+
+
+def test_gaps_report_the_first_and_last_decision() -> None:
+    ds = [_d(1500, "RULES_ONLY", None), _d(1000, "RULES_ONLY", None), _d(1200, "RULES_ONLY", None)]
+    g = summarise(ds, [], expect_unique=3)["gaps"]
+    assert (g["first_decided_at_wall"], g["last_decided_at_wall"]) == (1000, 1500)
 
 
 def test_rules_only_inside_the_model_window_is_counted() -> None:
@@ -184,6 +192,8 @@ def test_no_decisions_gives_none_not_zero() -> None:
         "rules_only_between_models": 0,
         "max_gap_ms": None,
         "version_switches": 0,
+        "first_decided_at_wall": None,
+        "last_decided_at_wall": None,
     }
 
 

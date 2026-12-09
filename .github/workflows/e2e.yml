@@ -28,6 +28,7 @@ jobs:
       - run: make bootstrap
       - run: make parity # online features on the 50,000-payment slice (spec 8.3)
       - run: make e2e
+      - run: make e2e-kill
       - if: always()
         run: docker compose --env-file .env -f deploy/compose/docker-compose.yml logs --tail 200 scorer kafka
       - if: always()
