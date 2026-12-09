@@ -131,7 +131,7 @@ def collect_cmd(
     timeout: Annotated[float, typer.Option(help="Give up after this many seconds")] = 300,
     bootstrap: Bootstrap = "127.0.0.1:9094",
 ) -> None:
-    """Count decisions, duplicates, losses, DLQ records and latency for one run."""
+    """Count decisions, duplicates, losses and DLQ records for one run (no latency)."""
     typer.echo(json.dumps(collect(bootstrap, run_id, expect, idle, timeout), indent=2))
 
 

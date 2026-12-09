@@ -121,7 +121,7 @@ def _decision(uetr: str, decided_at: int, decision: str = "ALLOW") -> dict[str, 
     }
 
 
-def test_summarise_counts_duplicates_dlq_and_latency() -> None:
+def test_summarise_counts_duplicates_and_dlq() -> None:
     decisions = [
         (_decision("a", 1_010), {"rg-sent-at": "1000"}),
         (_decision("b", 1_020), {"rg-sent-at": "1000"}),
@@ -141,14 +141,10 @@ def test_summarise_counts_duplicates_dlq_and_latency() -> None:
     assert summary["dlq_total"] == 3
     assert summary["dlq_by_code"] == {"PARSE_ERROR": 2, "XSD_INVALID": 1}
     assert summary["decisions_by_outcome"] == {"ALLOW": 4}
-    assert summary["latency_ms"]["count"] == 3
-    assert summary["latency_ms"]["p50"] == pytest.approx(20.0)
-    assert summary["latency_ms"]["p99"] == pytest.approx(29.8)
 
 
-def test_summarise_with_no_latency_headers_reports_none() -> None:
+def test_summarise_with_no_expected_count_reports_no_loss() -> None:
     summary = summarise([(_decision("a", 5), {})], [], expect_unique=None)
-    assert summary["latency_ms"] is None
     assert summary["lost"] is None
 
 
