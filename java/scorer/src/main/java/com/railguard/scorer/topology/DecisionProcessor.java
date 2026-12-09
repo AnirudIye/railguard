@@ -14,10 +14,14 @@ import com.railguard.scorer.model.ReasonCodes;
 import com.railguard.scorer.rules.Rule;
 import com.railguard.scorer.rules.RuleInputs;
 import com.railguard.scorer.rules.RuleSet;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -41,6 +45,9 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
   private final Timer scoreTimer;
   private final Timer rulesTimer;
   private final Timer emitTimer;
+  private final Timer decideTimer;
+  private final Map<Decision.Mode, Map<Outcome, Counter>> decisions =
+      new EnumMap<>(Decision.Mode.class);
   private ProcessorContext<String, byte[]> context;
 
   DecisionProcessor(
@@ -56,6 +63,20 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
     this.scoreTimer = StageTimers.timer(meters, "score");
     this.rulesTimer = StageTimers.timer(meters, "rules");
     this.emitTimer = StageTimers.timer(meters, "emit");
+    this.decideTimer = StageTimers.timer(meters, "decide");
+    for (Decision.Mode m : Decision.Mode.values()) {
+      Map<Outcome, Counter> byOutcome = new EnumMap<>(Outcome.class);
+      for (Outcome o : Outcome.values()) {
+        byOutcome.put(
+            o,
+            Counter.builder("railguard_decisions")
+                .description("Decisions by outcome and mode")
+                .tag("outcome", o.name())
+                .tag("mode", m.name())
+                .register(meters));
+      }
+      decisions.put(m, byOutcome);
+    }
   }
 
   @Override
@@ -67,6 +88,7 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
   public void process(Record<String, FeaturedPayment> record) {
     PaymentEvent event = record.value().event();
     FeatureVector features = record.value().features();
+    long started = System.nanoTime();
     Optional<LoadedModel> champion = holder.champion();
     Decision.Mode mode = champion.isPresent() ? Decision.Mode.MODEL : Decision.Mode.RULES_ONLY;
     List<Rule> fired =
@@ -80,6 +102,8 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
                 () -> withModel(champion.get(), event, features, fired, ruleOutcome))
             : Decision.rulesOnly(
                 event, fired, wallClock.getAsLong(), features.asList(), spec.version());
+    decideTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+    decisions.get(mode).get(decision.decision()).increment();
     emitTimer.record(() -> {
       context.forward(record.withKey(event.uetr()).withValue(Json.bytes(decision)), DECISIONS);
       holder

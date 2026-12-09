@@ -15,6 +15,7 @@ dependencies {
   implementation(libs.kafka.streams)
   implementation(libs.onnxruntime)
   runtimeOnly(libs.micrometer.registry.prometheus)
+  testImplementation(libs.micrometer.registry.prometheus) // tests read the histogram buckets
 
   testImplementation(platform(libs.spring.boot.bom))
   testImplementation(libs.spring.boot.starter.test)

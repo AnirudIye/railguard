@@ -1,7 +1,10 @@
 package com.railguard.scorer.config;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.kafka.KafkaStreamsMetrics;
 import java.time.Duration;
 import java.util.Properties;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.streams.CloseOptions;
 import org.apache.kafka.streams.KafkaStreams;
 import org.apache.kafka.streams.StreamsConfig;
@@ -15,9 +18,16 @@ import org.springframework.context.SmartLifecycle;
 public final class ScorerStreams implements SmartLifecycle {
 
   private final KafkaStreams streams;
+  private final KafkaStreamsMetrics clientMetrics;
   private volatile boolean running;
 
-  public ScorerStreams(ScorerProperties props, Topology topology) {
+  public ScorerStreams(ScorerProperties props, MeterRegistry meters, Topology topology) {
+    this.streams = new KafkaStreams(topology, config(props));
+    this.clientMetrics = new KafkaStreamsMetrics(streams);
+    clientMetrics.bindTo(meters);
+  }
+
+  static Properties config(ScorerProperties props) {
     Properties config = new Properties();
     config.put(StreamsConfig.APPLICATION_ID_CONFIG, props.streams().applicationId());
     config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, props.kafka().bootstrapServers());
@@ -28,7 +38,10 @@ public final class ScorerStreams implements SmartLifecycle {
     // The reorder buffers drain on wall-clock punctuations, which wait for the poll to return.
     config.put(
         StreamsConfig.POLL_MS_CONFIG, Math.min(100L, Math.max(1L, props.reorder().tickMs())));
-    this.streams = new KafkaStreams(topology, config);
+    config.put(
+        StreamsConfig.mainConsumerPrefix(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG),
+        props.streams().fetchMaxWaitMs());
+    return config;
   }
 
   public KafkaStreams.State state() {
@@ -47,6 +60,7 @@ public final class ScorerStreams implements SmartLifecycle {
     streams.close(
         CloseOptions.groupMembershipOperation(CloseOptions.GroupMembershipOperation.LEAVE_GROUP)
             .withTimeout(Duration.ofSeconds(30)));
+    clientMetrics.close();
     running = false;
   }
 

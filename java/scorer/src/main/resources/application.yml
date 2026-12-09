@@ -43,3 +43,4 @@ scorer:
     threads: 3
     commit-interval-ms: 10 # short commits keep the hops' input nearly in order (ADR-010, ADR-008)
     state-dir: ${java.io.tmpdir}/railguard-streams
+    fetch-max-wait-ms: 500 # Kafka's own default, made explicit
