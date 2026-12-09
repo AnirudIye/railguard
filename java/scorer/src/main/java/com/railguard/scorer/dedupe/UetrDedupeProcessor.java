@@ -100,4 +100,11 @@ public final class UetrDedupeProcessor
     lastKept = kept;
     evictionTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
   }
+
+  /** A closed task (rebalance, thread replacement) takes its share out of the gauge. */
+  @Override
+  public void close() {
+    entriesKept.addAndGet(-lastKept);
+    lastKept = 0;
+  }
 }
