@@ -471,6 +471,8 @@ COLUMNS = (
     "Produced",
     "Lost",
     "Duplicates",
+    "DLQ",
+    "Timed out",
     "p50 ms",
     "p99 ms",
     "p99.9 ms",
@@ -485,10 +487,11 @@ COLUMNS = (
 
 
 def render_table(results: Sequence[Mapping[str, Any]]) -> str:
-    """One row per results file, from its median run; lost and duplicates add up every run."""
+    """One row per results file, from its median run; lost, duplicates and DLQ add up every run."""
     lines = [
-        f"{SYNTHETIC_DATA} Each row is a profile's median run (plan D5); lost and duplicates add"
-        " up all of its runs.",
+        f"{SYNTHETIC_DATA} Each row is a profile's median run (plan D5); lost, duplicates and DLQ"
+        " add up all of its runs. Timed out counts runs whose collector stopped waiting, so their"
+        " lost may include late decisions.",
         "",
         "| " + " | ".join(COLUMNS) + " |",
         "|" + "---|" * len(COLUMNS),
@@ -506,6 +509,8 @@ def render_table(results: Sequence[Mapping[str, Any]]) -> str:
             _cell(median["produced"]),
             _cell(sum(run["lost"] for run in runs)),
             _cell(sum(run["duplicate_decisions"] for run in runs)),
+            _cell(sum(run["dlq_total"] for run in runs)),
+            f"{sum(bool(run['timed_out']) for run in runs)} of {len(runs)}",
             _cell(latency["p50"]),
             _cell(latency["p99"]),
             _cell(latency["p999"]),

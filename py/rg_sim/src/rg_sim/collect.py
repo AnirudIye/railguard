@@ -9,6 +9,7 @@ reads a run's decisions and DLQ records later for duplicates, losses and gaps, b
 import json
 import logging
 import multiprocessing
+import subprocess
 import sys
 import threading
 import time
@@ -277,7 +278,8 @@ def _collect(
                 expect, idle_s, deadline = finish
                 idle = time.monotonic() - last_record >= idle_s
                 timed_out = time.monotonic() >= deadline
-                if (book.decisions >= expect and idle) or timed_out:
+                # A DLQ'd payment never gets a decision: it is in expect, reported as DLQ.
+                if (book.decisions + dlq.total() >= expect and idle) or timed_out:
                     extra = {"dlq_total": dlq.total(), "dlq_by_code": dict(dlq)}
                     conn.send(("summary", book.summary() | extra | {"timed_out": timed_out}))
                     return
@@ -415,7 +417,8 @@ class LiveCollector:
     def finish(
         self, expect: int, idle_s: float, timeout_s: float, *, cut_at_ms: int | None = None
     ) -> dict[str, Any]:
-        """Collects until expect decisions are in and none came for idle_s, or for timeout_s.
+        """Collects until expect decisions and DLQ records are in and none came for idle_s, or
+        for timeout_s. Lost counts the payments that got neither.
 
         cut_at_ms is the host wall ms at which the replay was stopped early (stopped_by "signal",
         "driver" or "errors"): a step that ends after it is partial. Leave it None when the replay
@@ -424,7 +427,7 @@ class LiveCollector:
         """
         self._conn.send(("finish", cut_at_ms, expect, idle_s, timeout_s))
         (summary,) = self._receive(timeout_s + 60, "summary")
-        return dict(summary) | {"lost": expect - summary["unique_uetrs"]}
+        return dict(summary) | {"lost": expect - summary["unique_uetrs"] - summary["dlq_total"]}
 
     def _stop(self) -> None:
         try:
@@ -481,6 +484,36 @@ def _gaps(decisions: Sequence[Record]) -> dict[str, Any]:
         "first_decided_at_wall": times[0] if times else None,
         "last_decided_at_wall": times[-1] if times else None,
     }
+
+
+def vm_clock_skew(container: str) -> tuple[int, int]:
+    """Bounds, in ms, on the container's clock (the Colima VM's) minus the host's: the VM's time
+    is read with docker exec between two host readings."""
+    before = _ms()
+    vm = subprocess.run(
+        ["docker", "exec", container, "date", "+%s%3N"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout
+    after = _ms()
+    return int(vm) - after - 1, int(vm) + 1 - before  # both readings are whole ms
+
+
+def decided_around(
+    gaps: Mapping[str, Any], kill_ms: int, restart_ms: int, skew_ms: tuple[int, int]
+) -> tuple[bool, bool]:
+    """Whether decisions exist from before kill_ms and from after restart_ms, both host ms.
+
+    decided_at_wall is on the VM's clock (plan D1), so it is moved to the host's with skew_ms, the
+    bounds vm_clock_skew gives, and each answer must hold at both bounds.
+    """
+    first, last = gaps["first_decided_at_wall"], gaps["last_decided_at_wall"]
+    low, high = skew_ms
+    before = first is not None and first - low < kill_ms
+    after = last is not None and last - high > restart_ms
+    return before, after
 
 
 def summarise(

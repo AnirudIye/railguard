@@ -185,8 +185,10 @@ def summary_cmd(
         "bench/README.md"
     ),
 ) -> None:
-    """Put every results file's median run into the README's results table."""
-    table = bench.render_table([json.loads(p.read_text()) for p in sorted(results.glob("*.json"))])
+    """Put every profile results file's median run into the README's results table."""
+    loaded = [json.loads(p.read_text()) for p in sorted(results.glob("*.json"))]
+    # Latency-sweep files hold rows, not runs; ADR-010 tables them.
+    table = bench.render_table([result for result in loaded if "runs" in result])
     bench.update_readme(readme, table)
     typer.echo(table)
 

@@ -42,7 +42,7 @@ When the replayer can't hold a step's rate, the step test reports the driver as 
 
 Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds the profile, the commit and whether the working tree had changes, the hardware (CPU, cores, memory, OS, Docker's CPUs and memory, the scorer's Java version, the power source and macOS's thermal notes), the scorer's settings and partitions, and every run with its power source and thermal notes from before and after it. The file is rewritten after each run, so a failure keeps the runs already done, and an existing file is never overwritten: `rg-load run` refuses to start instead. The `median_run` field points at the run with the middle p99, or for `step` the middle knee; `spread` gives the lowest and highest value across the runs. Files record no hostname, user name or serial number.
 
-The table shows each profile's median run. Lost and duplicate decisions add up all of its runs.
+The table shows each profile's median run. Lost, duplicate and DLQ counts add up all of its runs. A payment that went to the DLQ counts as DLQ, not lost. Timed out counts the runs whose collector stopped waiting before every decision arrived; their lost count can include decisions that were only late. `rg-load summary` tables only these profile files; the latency sweep's files are tabled in ADR-010.
 
 <!-- results:start -->
 <!-- results:end -->

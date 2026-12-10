@@ -3,14 +3,24 @@
 import json
 import logging
 import multiprocessing
+import subprocess
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from rg_sim import collect
-from rg_sim.collect import DECISIONS_TOPIC, DLQ_TOPIC, LatencyBook, LiveCollector, summarise
+from rg_sim.collect import (
+    DECISIONS_TOPIC,
+    DLQ_TOPIC,
+    LatencyBook,
+    LiveCollector,
+    decided_around,
+    summarise,
+    vm_clock_skew,
+)
 
 
 def test_latency_is_receipt_minus_sent() -> None:
@@ -236,38 +246,63 @@ def test_push_failure_does_not_stop_collection(
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
 
 
-def _finish_through_the_parent(cut_from_now_ms: int | None) -> dict[str, Any]:
-    """LiveCollector.finish against the child's loop on a thread in place of the spawned child.
-
-    One 1 s step at 100/s whose 100 payments all arrive in about 5 ms. The step ends 50 ms after
-    finish is called, as a full replay's last step does: its last send is 1/rate before the end.
-    """
-    now = time.time_ns() // 1_000_000
-    messages = [_Message(DECISIONS_TOPIC, _decision(f"u{i}"), sent=now - 5) for i in range(100)]
+def _finish_in_a_thread(
+    messages: list[_Message],
+    expect: int,
+    *,
+    start_ms: int,
+    book: LatencyBook,
+    stop_p99_ms: float | None = None,
+    timeout_s: float = 10,
+    cut_at_ms: int | None = None,
+) -> dict[str, Any]:
+    """LiveCollector.finish against the child's loop on a thread in place of the spawned child."""
     collector = LiveCollector("127.0.0.1:1", "r", push_url=None)
     parent, child = multiprocessing.Pipe()
     collector._conn = parent
     worker = threading.Thread(
         target=collect._collect,
         args=(_Consumer(messages), child, threading.Event()),
-        kwargs={
-            "run_id": "r",
-            "book": LatencyBook(step_s=1.0, step_rates=[100]),
-            "stop_p99_ms": 100,
-            "push_url": None,
-        },
+        kwargs={"run_id": "r", "book": book, "stop_p99_ms": stop_p99_ms, "push_url": None},
     )
     worker.start()
     try:
-        collector.mark_start(now - 950)
-        cut = {} if cut_from_now_ms is None else {"cut_at_ms": now + cut_from_now_ms}
-        return collector.finish(100, idle_s=0.5, timeout_s=10, **cut)
+        collector.mark_start(start_ms)
+        return collector.finish(expect, idle_s=0.5, timeout_s=timeout_s, cut_at_ms=cut_at_ms)
     finally:
         if worker.is_alive():  # finish raised: end the loop instead of hanging the test
             parent.send(("close",))
         worker.join()
         parent.close()
         child.close()
+
+
+def _finish_through_the_parent(cut_from_now_ms: int | None) -> dict[str, Any]:
+    """One 1 s step at 100/s whose 100 payments all arrive in about 5 ms. The step ends 50 ms after
+    finish is called, as a full replay's last step does: its last send is 1/rate before the end.
+    """
+    now = time.time_ns() // 1_000_000
+    messages = [_Message(DECISIONS_TOPIC, _decision(f"u{i}"), sent=now - 5) for i in range(100)]
+    return _finish_in_a_thread(
+        messages,
+        100,
+        start_ms=now - 950,
+        book=LatencyBook(step_s=1.0, step_rates=[100]),
+        stop_p99_ms=100,
+        cut_at_ms=None if cut_from_now_ms is None else now + cut_from_now_ms,
+    )
+
+
+def test_a_dlq_record_ends_finish_and_is_reported_as_dlq_not_lost() -> None:
+    # Two payments sent: one decided, one sent to the DLQ, which never gets a decision.
+    now = time.time_ns() // 1_000_000
+    messages = [
+        _Message(DECISIONS_TOPIC, _decision("a"), sent=now - 5),
+        _Message(DLQ_TOPIC, {"error_code": "PARSE_ERROR"}),
+    ]
+    summary = _finish_in_a_thread(messages, 2, start_ms=now - 10, book=LatencyBook(), timeout_s=5)
+    assert summary["timed_out"] is False
+    assert (summary["lost"], summary["dlq_total"]) == (0, 1)
 
 
 def test_a_full_replay_judges_its_last_step_though_finish_comes_before_its_end() -> None:
@@ -285,3 +320,43 @@ def test_a_cut_inside_a_step_makes_it_partial_and_keeps_it_out_of_the_knee() -> 
 
 def test_after_the_fact_summary_has_no_latency() -> None:
     assert "latency_ms" not in summarise([], [], None)
+
+
+def _vm(host_ms: int, skew_ms: int) -> int:
+    return host_ms + skew_ms
+
+
+@pytest.mark.parametrize("skew_ms", [20_000, -20_000])
+def test_kill_evidence_puts_the_vm_clock_on_the_host_clock(skew_ms: int) -> None:
+    # decided_at_wall is the VM's clock; the kill and restart are the host's (plan D1). A 20 s skew
+    # must neither fail a good run nor pass one with no decision before the kill or after the
+    # restart.
+    kill, restart = 1_000_000, 1_010_000
+    bounds = (skew_ms - 40, skew_ms + 40)  # a 40 ms docker exec bracket
+    good = {"first_decided_at_wall": _vm(kill - 5_000, skew_ms)}
+    good["last_decided_at_wall"] = _vm(restart + 5_000, skew_ms)
+    assert decided_around(good, kill, restart, bounds) == (True, True)
+    between = {"first_decided_at_wall": _vm(kill + 5_000, skew_ms)}
+    between["last_decided_at_wall"] = _vm(restart - 5_000, skew_ms)
+    assert decided_around(between, kill, restart, bounds) == (False, False)
+    inside_error = {"first_decided_at_wall": _vm(kill - 30, skew_ms)}
+    inside_error["last_decided_at_wall"] = _vm(restart + 30, skew_ms)
+    assert decided_around(inside_error, kill, restart, bounds) == (False, False)
+    none = {"first_decided_at_wall": None, "last_decided_at_wall": None}
+    assert decided_around(none, kill, restart, bounds) == (False, False)
+
+
+def test_vm_clock_skew_is_bounded_by_the_host_readings_around_docker_exec(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    readings = iter([1_000, 1_040])  # host ms before and after docker exec
+    asked: list[list[str]] = []
+
+    def run(cmd: list[str], **kwargs: Any) -> Any:
+        asked.append(cmd)
+        return SimpleNamespace(stdout="21020\n")  # the VM's date +%s%3N
+
+    monkeypatch.setattr(collect, "_ms", lambda: next(readings))
+    monkeypatch.setattr(subprocess, "run", run)
+    assert vm_clock_skew("abc") == (21_020 - 1_040 - 1, 21_020 + 1 - 1_000)
+    assert asked == [["docker", "exec", "abc", "date", "+%s%3N"]]

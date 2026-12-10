@@ -152,7 +152,7 @@ class FakeCollector:
         return summary | {
             "dlq_total": self.dlq_total,
             "dlq_by_code": {"PARSE_ERROR": self.dlq_total} if self.dlq_total else {},
-            "lost": expect - summary["unique_uetrs"],
+            "lost": expect - summary["unique_uetrs"] - self.dlq_total,
             "timed_out": False,
         }
 
@@ -450,6 +450,8 @@ def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
             "produced": 120_000,
             "lost": 0,
             "duplicate_decisions": 0,
+            "dlq_total": 0,
+            "timed_out": False,
             "latency_ms": latency,
             "in_service_p99_ms": 0.012,
             "achieved_rate": 999.9,
@@ -584,6 +586,57 @@ def test_readme_table_is_replaced_between_markers(
     assert "old table" not in text
     assert "| demo |" in text and "abc1234 (dirty)" in text and "Test CPU" in text
     assert "| Stop | Max behind s | Driver-limited |" in text and "| end | 0.004 | 0 of 1 |" in text
+
+
+def test_summary_tables_profile_results_and_skips_a_latency_sweep_file(
+    fake_run: SimpleNamespace, tmp_path: Path
+) -> None:
+    assert _invoke(fake_run, "--profile", "demo").exit_code == 0
+    sweep = {"synthetic_data": SYNTHETIC_DATA, "rows": [{"setting": "A"}], "chosen": "A"}
+    (fake_run.out / "2026-12-09-abc1234-latency-sweep.json").write_text(json.dumps(sweep))
+    readme = tmp_path / "README.md"
+    readme.write_text("<!-- results:start -->\n<!-- results:end -->\n")
+    result = runner.invoke(
+        load_app, ["summary", "--results", str(fake_run.out), "--readme", str(readme)]
+    )
+    assert result.exit_code == 0, result.output
+    rows = [line for line in readme.read_text().splitlines() if line.startswith("| ")]
+    assert [row.split(" | ")[0] for row in rows] == ["| Profile", "| demo"]
+
+
+def _cells(table: str) -> dict[str, str]:
+    header, _, row = table.splitlines()[2:5]
+    names, values = ([c.strip() for c in line.strip("|").split("|")] for line in (header, row))
+    return dict(zip(names, values, strict=True))
+
+
+def test_the_table_counts_dlq_and_flags_runs_whose_collector_timed_out() -> None:
+    late: dict[str, Any] = {
+        "produced": 1_000,
+        "lost": 3,
+        "duplicate_decisions": 0,
+        "dlq_total": 1,
+        "timed_out": True,
+        "latency_ms": {"p50": 30, "p99": 80, "p999": 95, "max": 120},
+        "in_service_p99_ms": 0.012,
+        "achieved_rate": 999.9,
+        "knee_rate": None,
+        "stop_reason": "end",
+        "max_behind_s": 0.004,
+        "driver_limited": False,
+    }
+    on_time = late | {"lost": 0, "dlq_total": 0, "timed_out": False}
+    result = {
+        "profile": {"name": "steady-1000"},
+        "date": "2026-12-10",
+        "commit": "abc1234def",
+        "dirty": False,
+        "hardware": HARDWARE,
+        "runs": [late, on_time],
+        "median_run": 1,
+    }
+    cells = _cells(bench.render_table([result]))
+    assert (cells["Lost"], cells["DLQ"], cells["Timed out"]) == ("3", "1", "1 of 2")
 
 
 def test_update_readme_needs_both_markers(tmp_path: Path) -> None:

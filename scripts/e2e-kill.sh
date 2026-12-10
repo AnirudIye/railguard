@@ -13,12 +13,17 @@ run=data/runs/e2e-kill-$seed
 compose="docker compose --env-file .env -f deploy/compose/docker-compose.yml"
 now_ms() { uv run python -c "import time; print(int(time.time() * 1000))"; }
 started() { docker inspect -f '{{.State.StartedAt}}' "$($compose ps -q scorer)"; }
+# decided_at_wall is the VM's clock, the kill and restart times the host's (plan D1): bound the skew.
+vm_skew() {
+  uv run python -c "from rg_sim.collect import vm_clock_skew; print(*vm_clock_skew('$1'))"
+}
 replay=
 trap '[ -z "$replay" ] || kill "$replay" 2>/dev/null || true' EXIT
 echo "e2e-kill: synthetic data, seed $seed, run folder $run"
 
 uv run rg-sim generate --config sim/configs/dev.yaml --seed "$seed" --out "$run" > /dev/null
 started_before=$(started)
+skew_before=$(vm_skew "$($compose ps -q scorer)")
 uv run rg-sim replay --run "$run" --from-day 1 --to-day 3 --speed max --rate 1000 \
   --run-id "$(basename "$run")" > "$run/replay.json" &
 replay=$!
@@ -39,23 +44,31 @@ produced=$(uv run python -c "import json; print(json.load(open('$run/replay.json
 echo "e2e-kill: replay produced $produced payments; collecting"
 uv run rg-load collect --run-id "$(basename "$run")" --expect "$produced" --idle 20 --timeout 900 \
   > "$run/collect.json"
+skew_after=$(vm_skew "$($compose ps -q scorer)")
 
-uv run python - "$run" "$still_running" "$kill_ms" "$restart_ms" "$started_before" "$started_after" <<'PY'
+# Unquoted: each skew is two numbers, low and high.
+uv run python - "$run" "$still_running" "$kill_ms" "$restart_ms" "$started_before" "$started_after" \
+  $skew_before $skew_after <<'PY'
 import json
 import sys
 from pathlib import Path
 
+from rg_sim.collect import decided_around
+
 run = Path(sys.argv[1])
 running, kill_ms, restart_ms = (int(a) for a in sys.argv[2:5])
 before, after = sys.argv[5:7]
+low1, high1, low2, high2 = (int(a) for a in sys.argv[7:11])
+skew = (min(low1, low2), max(high1, high2))  # VM minus host, ms, over the whole test
 collect = json.loads((run / "collect.json").read_text())
 gaps = collect["gaps"]
-first, last = gaps["first_decided_at_wall"], gaps["last_decided_at_wall"]
+decided_before, decided_after = decided_around(gaps, kill_ms, restart_ms, skew)
+print(f"VM clock minus host clock: {skew[0]} to {skew[1]} ms")
 checks = [
     ("the replay was still running at the kill", running == 1),
     ("the scorer container restarted", before != after),
-    ("decisions exist from before the kill", first is not None and first < kill_ms),
-    ("decisions exist from after the restart", last is not None and last > restart_ms),
+    ("decisions exist from before the kill", decided_before),
+    ("decisions exist from after the restart", decided_after),
     ("no payment lost", collect["lost"] == 0),
     ("no duplicate decision", collect["duplicate_decisions"] == 0),
     ("DLQ is empty", collect["dlq_total"] == 0),
