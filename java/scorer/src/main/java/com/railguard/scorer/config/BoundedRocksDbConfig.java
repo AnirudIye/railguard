@@ -10,13 +10,13 @@ import org.rocksdb.WriteBufferManager;
 
 /**
  * Bounds the off-heap memory of every RocksDB store in the process (Kafka Streams' documented
- * pattern). Budget: heap max ~614 MiB + 256 MiB RocksDB + ~140 MiB JVM nonheap + native headroom
- * stays under the 1536 MiB container limit.
+ * pattern). Budget: heap max ~512 MiB + 512 MiB RocksDB + ~140 nonheap + ~30 direct + ~150 native ≈
+ * 1.35 GiB of the 2 GiB container limit.
  */
 public final class BoundedRocksDbConfig implements RocksDBConfigSetter {
 
-  private static final long CACHE_BYTES = 256L * 1024 * 1024;
-  private static final long WRITE_BUFFER_BYTES = 64L * 1024 * 1024;
+  private static final long CACHE_BYTES = 512L * 1024 * 1024;
+  private static final long WRITE_BUFFER_BYTES = 256L * 1024 * 1024;
 
   // Shared by all stores; never closed, they live as long as the process.
   private static final LRUCache CACHE;

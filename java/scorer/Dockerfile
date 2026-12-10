@@ -5,6 +5,8 @@ RUN useradd --system --uid 10001 scorer \
 WORKDIR /app
 COPY build/libs/scorer.jar /app/scorer.jar
 USER scorer
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=25"
+# glibc keeps freed RocksDB memory in per-thread arenas; two arenas stop it piling up.
+ENV MALLOC_ARENA_MAX=2
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/scorer.jar"]
