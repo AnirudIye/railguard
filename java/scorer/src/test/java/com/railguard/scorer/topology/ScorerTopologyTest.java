@@ -6,6 +6,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.railguard.scorer.config.ScorerProperties;
+import com.railguard.scorer.ingest.ErrorCode;
 import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
@@ -300,6 +301,16 @@ class ScorerTopologyTest {
     send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
     assertThat(decisions.readValuesToList()).hasSize(1);
     assertThat(meters.counter("railguard_duplicates_dropped").count()).isEqualTo(2.0);
+  }
+
+  @Test
+  void registersEveryDlqCodeAtZeroBeforeAnyRecord() {
+    // A series Prometheus first sees at 1 never shows that first record in rate().
+    for (ErrorCode code : ErrorCode.values()) {
+      assertThat(meters.get("railguard_dlq_records").tag("code", code.name()).counter().count())
+          .as(code.name())
+          .isZero();
+    }
   }
 
   @Test

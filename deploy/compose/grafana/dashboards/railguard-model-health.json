@@ -53,7 +53,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(railguard_decisions_total{outcome=\"HOLD\"}[5m])) / sum(rate(railguard_decisions_total[5m]))",
+          "expr": "sum(rate(railguard_decisions_total{outcome=~\"HOLD|BLOCK\"}[5m])) / sum(rate(railguard_decisions_total[5m]))",
           "legendFormat": "hold share"
         }
       ]

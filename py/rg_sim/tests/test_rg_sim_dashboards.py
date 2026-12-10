@@ -97,3 +97,10 @@ def test_dashboard_queries_use_known_metrics(uid: str) -> None:
     for expr in found:
         used = set(re.findall(r"\b(?:railguard|rg_load|kafka)_[a-z0-9_]+", expr))
         assert used and used <= KNOWN, expr
+
+
+def test_hold_rate_counts_block_as_held() -> None:
+    # ADR-005 holds a payment at score >= t_hold, and t_block is above it, so BLOCK is held too.
+    (panel,) = [p for p in panels("railguard-model-health") if p["title"] == "Hold rate"]
+    (target,) = panel["targets"]
+    assert target["expr"].startswith('sum(rate(railguard_decisions_total{outcome=~"HOLD|BLOCK"}')

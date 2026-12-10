@@ -1,6 +1,7 @@
 package com.railguard.scorer.topology;
 
 import com.railguard.scorer.ingest.DlqRecord;
+import com.railguard.scorer.ingest.ErrorCode;
 import com.railguard.scorer.ingest.IngestResult;
 import com.railguard.scorer.ingest.IngestService;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -30,6 +31,10 @@ final class IngestProcessor implements Processor<String, byte[], String, Object>
     this.ingest = ingest;
     this.wallClock = wallClock;
     this.meters = meters;
+    // Every code at 0 from the start: rate() never counts a series' first sample.
+    for (ErrorCode code : ErrorCode.values()) {
+      meters.counter("railguard_dlq_records", "code", code.name());
+    }
   }
 
   @Override

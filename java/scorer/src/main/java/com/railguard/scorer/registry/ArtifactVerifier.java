@@ -29,6 +29,10 @@ public class ArtifactVerifier {
   public ArtifactVerifier(FeatureSpec spec, MeterRegistry meters) {
     this.spec = spec;
     this.meters = meters;
+    // Every reason at 0 from the start: rate() never counts a series' first sample.
+    for (String reason : new String[] {"status", "sha256", "meta", "smoke_test"}) {
+      meters.counter("railguard_model_refused_total", "reason", reason);
+    }
   }
 
   public LoadedModel verify(Deployment d, VersionMeta m, byte[] onnx) throws ModelRefusedException {
