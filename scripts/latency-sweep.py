@@ -9,6 +9,7 @@ bench/results/<date>-<commit7>-latency-sweep.json and leaves the stack on its de
 even after a failure.
 
 Run it plugged in and idle: caffeinate -i uv run python scripts/latency-sweep.py
+--settings A,G,H,I,J runs only the named settings; F runs only when named (or by default).
 --smoke runs one non-default setting with a 20 s load run, on battery too, writing only under
 bench/tmp/. Its numbers are never logged.
 """
@@ -39,13 +40,18 @@ WORLD = Path(f"data/runs/sweep-{SEED}")
 FROM_DAY = 18
 LIMIT = 0.001  # ADR-010: the 6-partition mismatch stays under 0.1%
 # Setting: (grace ms, commit ms, fetch.max.wait.ms). F, the best of B to D at a 50 ms fetch wait,
-# is added once B to D are measured.
+# is derived once the others are measured.
 SETTINGS = {
     "A": (100, 10, 500),
     "B": (50, 10, 500),
     "C": (30, 10, 500),
     "D": (20, 10, 500),
     "E": (0, 10, 500),  # grace 0 bypasses the reorder buffer: no wait at all
+    # The commit interval below 10 ms, and a grace between 50 and 100 ms (D9).
+    "G": (50, 5, 500),
+    "H": (30, 5, 500),
+    "I": (50, 2, 500),
+    "J": (75, 10, 500),
 }
 SMOKE = {"smoke": (30, 20, 50)}  # every knob off its default, so the check proves each override
 
@@ -154,6 +160,10 @@ def measure(
         "slice_payments": parity["payments"],
         "slice_decisions": parity["decisions"],
         "mismatch_by_feature": parity["by_feature"],
+        "slice_send_s": parity["send_s"],
+        "slice_achieved_rate": parity["achieved_rate"],
+        # A slice sent slower than its rate measures the mismatch at a kinder load.
+        "slice_driver_limited": parity["achieved_rate"] < 0.98 * SLICE_RATE,
         "under_limit": parity["mismatch_rate"] is not None
         and parity["mismatch_rate"] < LIMIT
         and parity["decisions"] == parity["payments"],
@@ -161,14 +171,24 @@ def measure(
     } | {key: run[key] for key in keep}
 
 
+def eligible(row: dict[str, Any]) -> bool:
+    """Under the mismatch limit, with no lost, duplicate or DLQ record, and both the load run and
+    the slice sent at 98% of their rate or more."""
+    errors = row["lost"] or row["duplicate_decisions"] or row["dlq_total"]
+    limited = row["driver_limited"] or row["slice_driver_limited"]
+    return bool(row["under_limit"]) and not errors and not limited
+
+
 def best(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The lowest p99 among the settings under the mismatch limit; a tie goes to lower mismatch."""
-    ok = [row for row in rows if row["under_limit"]]
+    """The lowest p99 among the eligible settings; a tie goes to lower mismatch."""
+    ok = [row for row in rows if eligible(row)]
     return min(ok, key=lambda r: (r["latency_ms"]["p99"], r["mismatch_rate"]), default=None)
 
 
-def _row(name: str, p99: int, rate: float, ok: bool = True) -> dict[str, Any]:
-    return {"setting": name, "latency_ms": {"p99": p99}, "mismatch_rate": rate, "under_limit": ok}
+def _row(name: str, p99: int, rate: float, ok: bool = True, **flags: Any) -> dict[str, Any]:
+    row = {"setting": name, "latency_ms": {"p99": p99}, "mismatch_rate": rate, "under_limit": ok}
+    clean = {"lost": 0, "duplicate_decisions": 0, "dlq_total": 0, "driver_limited": False}
+    return row | clean | {"slice_driver_limited": False} | flags
 
 
 # The choice rule, checked on every start.
@@ -177,6 +197,13 @@ assert best([_row("A", 300, 0.0002), _row("B", 200, 0.0005), _row("C", 150, 0.01
 )
 assert best([_row("B", 200, 0.0005), _row("C", 200, 0.0001)]) == _row("C", 200, 0.0001)
 assert best([_row("E", 50, 0.29, False)]) is None
+# A row with lost, duplicate or DLQ records, or a driver that couldn't hold the load run's or the
+# slice's rate, is never chosen, however low its p99.
+_flagged = [{"lost": 1}, {"duplicate_decisions": 1}, {"dlq_total": 1}, {"driver_limited": True}]
+_flagged.append({"slice_driver_limited": True})
+assert best([_row("A", 300, 0.0002)] + [_row("G", 100, 0.0001, **f) for f in _flagged]) == (
+    _row("A", 300, 0.0002)
+)
 assert kafka_client_settings(
     '{"message":"StreamsConfig values: \\n\\tcommit.interval.ms = 10\\n"}\n'
     '{"message":"ConsumerConfig values: \\n\\tauto.commit.interval.ms = 5000\\n'
@@ -189,7 +216,15 @@ assert kafka_client_settings(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--smoke", action="store_true", help="one 20 s trial, never logged")
-    smoke = parser.parse_args().smoke
+    parser.add_argument(
+        "--settings", help=f"a comma-separated subset of {','.join(SETTINGS)},F (default: all)"
+    )
+    args = parser.parse_args()
+    smoke = args.smoke
+    names = args.settings.split(",") if args.settings else [*SETTINGS, "F"]
+    unknown = [name for name in names if name not in SETTINGS and name != "F"]
+    if unknown or len(set(names)) < len(names):
+        sys.exit(f"--settings takes each of {', '.join(SETTINGS)} and F at most once: {names}")
     if not smoke and power_source() == "Battery Power":
         sys.exit("The logged sweep won't start on battery power (plan D10). Plug the laptop in.")
     if not (REPO / SLICE / "events.jsonl").exists():
@@ -224,6 +259,7 @@ def main() -> None:
         "profile": asdict(profile),
         "world": {"path": str(WORLD), "seed": SEED, "from_day": FROM_DAY},
         "slice": {"path": str(SLICE), "rate": SLICE_RATE, "mismatch_limit": LIMIT},
+        "settings": list(SMOKE) if smoke else names,
     }
     rows: list[dict[str, Any]] = []
 
@@ -239,13 +275,15 @@ def main() -> None:
         print(f"wrote {path.relative_to(REPO)}", flush=True)
 
     try:
-        for name, knobs in (SMOKE if smoke else SETTINGS).items():
+        todo = SMOKE if smoke else {name: SETTINGS[name] for name in names if name != "F"}
+        for name, knobs in todo.items():
             save(measure(name, knobs, out, profile, smoke))
-        if not smoke:
-            # F: the best of B to D at a 50 ms fetch wait; A's grace if none is under the limit.
-            pick = best([row for row in rows if row["setting"] in "BCD"]) or rows[0]
-            results["f_from"] = pick["setting"]
-            grace, commit_ms = pick["reorder_grace_ms"], pick["commit_interval_ms"]
+        if not smoke and "F" in names:
+            # F: the best of B to D at a 50 ms fetch wait; A's grace and commit if none of them
+            # ran or is eligible.
+            pick = best([row for row in rows if row["setting"] in ("B", "C", "D")])
+            results["f_from"] = pick["setting"] if pick else "A"
+            grace, commit_ms, _ = SETTINGS[results["f_from"]]
             save(measure("F", (grace, commit_ms, 50), out, profile, smoke))
     finally:
         print("Putting the stack back on its default settings.", flush=True)

@@ -93,6 +93,7 @@ def partitions(fixture: Path, bootstrap: str, timeout: float, rate: float) -> di
             headers=headers,
         )
         producer.poll(0)
+    send_s = time.monotonic() - started  # the paced loop, first send to last
     producer.flush()
     got: dict[str, list[float]] = {}
     scores: dict[str, float | None] = {}
@@ -125,6 +126,8 @@ def partitions(fixture: Path, bootstrap: str, timeout: float, rate: float) -> di
         "mismatched_payments": mismatched,
         "mismatch_rate": mismatched / len(got) if got else None,
         "rate": rate or "burst",
+        "send_s": round(send_s, 3),
+        "achieved_rate": (len(events) - 1) / send_s if send_s > 0 else None,
         "by_feature": dict(sorted(by_feature.items(), key=lambda kv: -kv[1])),
     }
 
