@@ -45,4 +45,11 @@ Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds
 The table shows each profile's median run. Lost, duplicate and DLQ counts add up all of its runs. A payment that went to the DLQ counts as DLQ, not lost. Timed out counts the runs whose collector stopped waiting before every decision arrived; their lost count can include decisions that were only late. Scorer died counts the runs where the scorer's `process_start_time_seconds` changed or it stopped answering after the run; the runner stops the sequence at such a run. A run that died is kept in the results file with `scorer_died: true` but is left out of the median and the spread, so the table's latency comes from runs where the scorer lived. If every run of a profile died, the row's latency cells say n/a. `rg-load summary` tables only these profile files; the latency sweep's files are tabled in ADR-010.
 
 <!-- results:start -->
+Synthetic data. Measured on one laptop; not a production claim. Each row is a profile's median run (plan D5); lost, duplicates and DLQ add up all of its runs, and the median skips runs where the scorer died. Timed out counts runs whose collector stopped waiting, so their lost may include late decisions.
+
+| Profile | Date | Commit | Hardware | Runs | Produced | Lost | Duplicates | DLQ | Timed out | p50 ms | p99 ms | p99.9 ms | Max ms | In-service p99 ms | Achieved/s | Knee/s | Stop | Max behind s | Driver-limited | Scorer died |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| steady-1000 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 600,000 | 0 | 0 | 0 | 0 of 3 | 286 | 4,240 | 5,807 | 6,943 | 0.075 | 1,000 | n/a | end | 0.012 | 0 of 3 | 0 of 3 |
+| steady-500 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 239 | 266 | 558 | 1,127 | 0.083 | 500 | n/a | end | 0.001 | 0 of 3 | 0 of 3 |
+| step | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 30,208 | 0 | 0 | 0 | 0 of 3 | 247 | 440 | 1,254 | 1,433 | 0.092 | 251 | n/a | p99 | 0.002 | 0 of 3 | 0 of 3 |
 <!-- results:end -->
