@@ -53,3 +53,5 @@ Synthetic data. Measured on one laptop; not a production claim. Each row is a pr
 | steady-500 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 239 | 266 | 558 | 1,127 | 0.083 | 500 | n/a | end | 0.001 | 0 of 3 | 0 of 3 |
 | step | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 30,208 | 0 | 0 | 0 | 0 of 3 | 247 | 440 | 1,254 | 1,433 | 0.092 | 251 | n/a | p99 | 0.002 | 0 of 3 | 0 of 3 |
 <!-- results:end -->
+
+The table shows each profile's median run. `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread; see PROGRESS Open 9.
