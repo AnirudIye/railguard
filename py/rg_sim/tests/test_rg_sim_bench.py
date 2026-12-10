@@ -8,6 +8,7 @@ import socket
 import time
 from dataclasses import asdict
 from datetime import date
+from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
 from typing import Any
@@ -729,3 +730,84 @@ def test_the_table_flags_runs_where_the_scorer_died() -> None:
         "median_run": 0,
     }
     assert _cells(bench.render_table([result]))["Scorer died"] == "1 of 2"
+
+
+def test_a_died_run_in_the_middle_does_not_become_the_median() -> None:
+    # Unfiltered, the middle p99 of 100, 150 and 300 is the died run's 150.
+    runs = [
+        _run(30, 100, 1000.0),
+        _run(30, 150, 1000.0) | {"scorer_died": True},
+        _run(30, 300, 1000.0),
+    ]
+    assert median_run(PROFILES["demo"], runs) == 0
+
+
+def test_a_died_run_does_not_widen_the_spread() -> None:
+    runs = [_run(30, 100, 1000.0), _run(5, 10, 10.0) | {"scorer_died": True}, _run(40, 300, 990.0)]
+    assert spread(PROFILES["demo"], runs) == spread(PROFILES["demo"], [runs[0], runs[2]])
+
+
+def test_the_table_publishes_no_latency_when_every_run_died() -> None:
+    died = _run(30, 900, 10.0) | {"scorer_died": True}
+    died["latency_ms"] |= {"p999": 950, "max": 990}
+    died.update(
+        produced=1, lost=0, duplicate_decisions=0, dlq_total=0, timed_out=False,
+        in_service_p99_ms=0.1, knee_rate=None, stop_reason="end", max_behind_s=0.0,
+        driver_limited=False,
+    )  # fmt: skip
+    result = {
+        "profile": {"name": "steady-500"}, "date": "2026-12-10", "commit": "abc1234def",
+        "dirty": False, "hardware": HARDWARE, "runs": [died], "median_run": 0,
+    }  # fmt: skip
+    cells = _cells(bench.render_table([result]))
+    assert cells["Scorer died"] == "1 of 1"
+    assert [cells[c] for c in ("p50 ms", "p99 ms", "p99.9 ms", "Max ms", "In-service p99 ms")] == [
+        "n/a"
+    ] * 5
+
+
+class _Reply:
+    def __init__(self, body: str) -> None:
+        self.body = body.encode()
+
+    def __enter__(self) -> "_Reply":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, replies: list[Any]) -> list[float]:
+    """urlopen gives each reply in turn (an exception is raised); returns the sleeps taken."""
+    sleeps: list[float] = []
+    queue = iter(replies)
+
+    def urlopen(url: str, timeout: float) -> Any:
+        reply = next(queue)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(bench, "urlopen", urlopen)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    return sleeps
+
+
+def test_the_probes_retry_before_giving_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    up = _Reply('{"status": "UP"}')
+    sleeps = _answers(monkeypatch, [TimeoutError(), _Reply('{"status": "DOWN"}'), up])
+    assert bench.scorer_healthy() is True and len(sleeps) == 2
+    metrics = 'x 1\nprocess_start_time_seconds{application="railguard-scorer"} 1.7968E9\n'
+    _answers(monkeypatch, [URLError("refused"), _Reply(metrics)])
+    assert bench.scorer_start_time() == 1.7968e9
+
+
+def test_the_probes_give_up_after_about_thirty_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps = _answers(monkeypatch, [IncompleteRead(b"")] * 100)
+    assert bench.scorer_healthy() is False
+    assert 25 <= sum(sleeps) <= 35
+    sleeps = _answers(monkeypatch, [_Reply("no metric here\n")] * 100)
+    assert bench.scorer_start_time() is None and 25 <= sum(sleeps) <= 35

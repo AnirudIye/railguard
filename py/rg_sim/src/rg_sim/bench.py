@@ -8,9 +8,10 @@ import math
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -196,26 +197,50 @@ def prometheus_snapshot(url: str, start_ms: int, end_ms: int) -> dict[str, Any]:
 SCORER_URL = "http://127.0.0.1:8080"
 
 
+PROBE_FOR_S, PROBE_PAUSE_S = 30.0, 5.0
+
+
+def _until_answered(ask: Callable[[], Any]) -> Any:
+    """ask() until it gives something other than None, for about PROBE_FOR_S: a timeout or a
+    rebalance in progress mustn't stop a healthy run. A changed start time is still definitive."""
+    answer = ask()
+    for _ in range(round(PROBE_FOR_S / PROBE_PAUSE_S)):
+        if answer is not None:
+            break
+        time.sleep(PROBE_PAUSE_S)
+        answer = ask()
+    return answer
+
+
 def scorer_healthy() -> bool:
-    """The scorer's /actuator/health answers status UP."""
-    try:
-        with urlopen(f"{SCORER_URL}/actuator/health", timeout=5) as response:
-            return bool(json.load(response).get("status") == "UP")
-    except (OSError, ValueError):  # refused, timed out, 503 (an HTTPError), or not JSON
-        return False
+    """The scorer's /actuator/health says UP (after retrying for about 30 s)."""
+
+    def ask() -> bool | None:
+        try:
+            with urlopen(f"{SCORER_URL}/actuator/health", timeout=5) as response:
+                return True if json.load(response).get("status") == "UP" else None
+        except (OSError, ValueError, HTTPException):  # refused, timed out, 503, cut off, not JSON
+            return None
+
+    return bool(_until_answered(ask))
 
 
 def scorer_start_time() -> float | None:
-    """process_start_time_seconds from the scorer's /actuator/prometheus; None if it won't say.
-    It changes when the container is restarted, or killed and brought back."""
-    try:
-        with urlopen(f"{SCORER_URL}/actuator/prometheus", timeout=5) as response:
-            for line in response.read().decode().splitlines():
-                if line.startswith("process_start_time_seconds"):
-                    return float(line.rsplit(" ", 1)[1])
-    except (OSError, ValueError):
-        pass
-    return None
+    """process_start_time_seconds from the scorer's /actuator/prometheus; None if it won't say
+    after retrying for about 30 s. It changes when the container is restarted, or killed and
+    brought back."""
+
+    def ask() -> float | None:
+        try:
+            with urlopen(f"{SCORER_URL}/actuator/prometheus", timeout=5) as response:
+                for line in response.read().decode().splitlines():
+                    if line.startswith("process_start_time_seconds"):
+                        return float(line.rsplit(" ", 1)[1])
+        except (OSError, ValueError, HTTPException):
+            pass
+        return None
+
+    return _until_answered(ask)  # type: ignore[no-any-return]
 
 
 def inbound_partitions(bootstrap: str) -> int:
@@ -550,6 +575,9 @@ def render_table(results: Sequence[Mapping[str, Any]]) -> str:
         runs = result["runs"]
         median = runs[result["median_run"]]
         latency = median["latency_ms"]
+        if median.get("scorer_died"):  # every run died: a dead run's latency isn't a result
+            latency = dict.fromkeys(latency)
+            median = median | {"in_service_p99_ms": None}
         row = [
             result["profile"]["name"],
             result["date"],
