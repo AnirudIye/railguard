@@ -202,6 +202,7 @@ def main() -> None:
     if path.exists():
         sys.exit(f"{path} already exists. Move it away first: results are never overwritten.")
     out.mkdir(parents=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
     if not (REPO / WORLD / "manifest.json").exists():
         subprocess.run(
             ["uv", "run", "rg-sim", "generate", "--config", "sim/configs/dev.yaml"]
