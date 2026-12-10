@@ -89,6 +89,7 @@ None. M6 replaced the scorer's file model source with the registry client and it
 
 19. D5 counts the distinct UTC dates of a shadow's records, so about 26 hours of records that span 3 dates count as 3 sim-days, and Tier 1's "3 sim-days minimum" can be met with little more than one day of shadow. `make demo-m6` replays three full days. M8, which gives the workbench a sim clock, should count elapsed sim time or whole days.
 20. On a refused promotion the scorer keeps both its slots as they were (plan Review Focus 3), so a shadow slot can keep scoring a version the inventory has since retired. It never affects decisions.
+21. The model health dashboard has no PSI, CSI or early-recall panels, because they need M8's monitor (M7 plan D8). Its text panel says so. M8 adds them.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -929,3 +930,86 @@ M6 demo passed.
 - Final-review fixes (9 Dec 2026): `make check test` Python 562 passed, Java 191 passed; `make demo-m6` on this checkout passed in 739 s (12.3 minutes, reusing artifacts/v6 and v7) with the script's new assertion that v1b is still the scorer's champion after the refused plant. That run picked v7 as v1 and v6 as v1b, because `latest()` takes the highest artifact number, so a rerun labels the two versions the other way round from the M6 tables above.
 - Next: M7, observability and load. Its detailed plan comes first.
 - Commit: fa7d85b (`make demo-m6`; the clean clone ran on it), after 1047ffa (the publisher tests). The demo run on this checkout used the same script before step 9's start command changed (see Notes), and `make check test` ran on the tree those two commits recorded.
+
+## 2026-12-10 · M7 Load, metrics and dashboards
+- Done: a Pushgateway and 5 s scrapes of every service; scorer metrics for decisions, model versions, the `decide` stage, dedupe eviction and Kafka client lag; registry-api `/metrics`; the runtime and model health Grafana dashboards; `rg-sim replay` with a day cursor, stepped rates and a behind-schedule limit; a live collector that times every decision on the host clock and pushes a histogram; `rg-load run`, `summary` and `hwinfo`, the five load profiles, `make load` and `make kafka-reset`; the kill test (`make e2e-kill`); the latency sweep (ADR-010); bounded RocksDB memory (ADR-010, "Scorer memory"); `make demo-m7`; ADR-013 (how load and latency are measured) and ADR-003, which spec §4.4 lists and was missing.
+- Commands: `make check test`, `make e2e`, `make e2e-kill`, `make demo-m7`, `make demo-m6`, and `caffeinate -i make bootstrap up demo-m7` in a clean clone (output below).
+- Hardware and conditions for every number below: synthetic data, measured on one laptop, an Apple M5 Pro laptop (15 cores, 24 GB, macOS 27.2.1), Colima 8 CPUs and 10 GiB (Docker sees 9.7 GiB), plugged in and otherwise idle. The scorer ran with a 100 ms reorder grace, a 10 ms commit interval and a 500 ms fetch wait, 6 partitions and 3 stream threads, in a container limited to 2 GiB, with RocksDB held to a 512 MiB shared cache and a 256 MiB write budget, `MALLOC_ARENA_MAX=2` and `MaxRAMPercentage=25` (ADR-010, "Scorer memory"). The full world, champion v7.
+- Results, spec §9.7's targets (a results file's name is `bench/results/2026-12-10-2901c1e-<profile>.json`; commit 2901c1e, clean tree):
+  - In-service p99 at most 5 ms: met. The scorer's `decide` stage had a p99 of 0.075 ms at the median `steady-1000` run (runs 0.071 to 0.079 ms), 0.083 ms at the median `steady-500` run (0.083 to 0.092 ms) and 0.092 ms at the median `step` run (0.092 to 0.097 ms), in `steady-1000.json`, `steady-500.json` and `step.json`.
+  - End-to-end p99 at most 100 ms at 1,000 a second for 10 minutes: missed. `steady-1000.json`: the median run's p99 was 4,240 ms (p50 286 ms, p99.9 5,807 ms, max 6,943 ms), and the three runs' p99s were 4,240, 590 and 11,646 ms. At 500 a second (`steady-500.json`) the median run's p99 was 266 ms (260, 266 and 282 ms), so the target is missed there too. Before those runs, the latency sweep's `sweep` profile (1,000 a second for 180 s on the dev world, rules only) gave p99 265 to 279 ms with the defaults (A, three runs: d2faa87, d0e6dcb and f2f6ace; `bench/results/2026-12-09-d2faa87-latency-sweep.json`, `2026-12-10-d0e6dcb-latency-sweep.json` and `2026-12-10-f2f6ace-latency-sweep.json`), and no tested setting reached 100 ms with the 6-partition mismatch under 0.1% (ADR-010).
+  - Zero lost and zero duplicate decisions: met. 0 lost, 0 duplicates and 0 DLQ in all 9 profile runs (`steady-500` 300,000 payments a run, `steady-1000` 600,000, `step` 30,208), none timed out, none was driver-limited (achieved 500.0, 1,000.0 and 250.9 a second) and the scorer never died. `make e2e-kill` (below) held it across a SIGKILL.
+  - `step`: no knee. All three runs stopped at the first step (250 a second) because its p99 (432, 440 and 418 ms; median 440 ms) passed the 250 ms stop limit (`step.json`). The two-hop reorder floor puts p50 at about 240 ms, so that limit is below what any step can pass; the test measures no throughput limit. The step's p99 is also higher than `steady-500`'s at twice the rate, and the cause wasn't investigated.
+  - Dedupe eviction at full-world scale (Open 2): `steady-500` p99 9.7 to 33.0 ms and `steady-1000` 54.4 to 87.2 ms over entries of 0.29 to 1.22 million, in the same files under `dedupe` (read from histogram buckets; see Open 2 for what it doesn't show).
+  - Scorer memory: after bounding RocksDB, container anonymous memory plateaued at 985 to 1,008 MiB in a 30-minute soak at 796af88, and no run of the final profiles was OOM-killed. The original OOM (9555248, 1,536 MiB limit) and two fix attempts are in ADR-010.
+- Checks run on this checkout, 10 Dec 2026, AC power, one job at a time:
+  - `make check test`: ruff, ruff format, mypy and spotless clean; Python 655 passed in 194 s; Java 202 passed, 0 failed (`cleanTest test`). Coverage: `rg_sim` and `registry_api` together 91% of statements (1,850 statements, 162 missed; `rg_sim` alone about 91%, `registry_api` about 98%), against the 85% floor; scorer JaCoCo 94.5% of lines (90 of 1,637 missed), 95% of instructions and 84% of branches, against 80%.
+  - `make e2e`: passed, including the tampered-artifact and unapproved-version refusals.
+  - `make e2e-kill` (seed 1796908329, 56,496 payments, 1,000 a second): the replay was still running at the SIGKILL, the container restarted, decisions exist from before the kill and after the restart, 0 lost, 0 duplicates, DLQ empty, and the longest gap between decisions was 43.3 s (the outage as the decisions show it). The VM clock ran 2 to 52 ms behind the host's. The inventory was empty, so the scorer decided by rules only.
+  - `make demo-m7` (seed 1796908453, 120,000 payments, rules only): 0 lost, 0 duplicates; end-to-end p50 240 ms, p99 267 ms, max 343 ms; in-service p99 0.011 ms; each runtime panel's first query returned data.
+  - `make demo-m6` (dev-world seed 1796908618, about 18 minutes, reusing artifacts v6 and v7): passed. Every step decided every payment once (56,927, 55,163, 52,424 and 18,885 decisions), the swap under load went from v7 to v6 with no rules-only decision between models, and on day 10 R005 held all 3,205 payments of $3,000 or more. Its replay and collector changed in M7, so this is the run that shows they still work.
+- MVP demo: `make demo-m7` ran from a clean clone, `/Users/anirud/railguard-m7-clean` (branch `m7-load` at 63c9b89), after `make down` here. It exited 0 with 0 lost and 0 duplicates. The demo's 120 s run is not one of the logged profiles, and its end-to-end p99 (325 ms, a 120 s run on the dev world) misses the 100 ms target like every other run. The first 359 lines (`uv sync`, the Gradle build and the Docker image build) are left out; the rest follows. The dev laptop's compose volumes are shared by every clone, so Prometheus kept series from earlier runs, so the exempt DLQ panel probably shows records from earlier runs.
+```
+$ caffeinate -i make bootstrap up demo-m7
+== 1. Prometheus and Grafana run this checkout's config
+ Container railguard-prometheus-1 Recreate 
+ Container railguard-prometheus-1 Recreated 
+ Container railguard-grafana-1 Recreate 
+ Container railguard-grafana-1 Recreated 
+ Container railguard-prometheus-1 Starting 
+ Container railguard-prometheus-1 Started 
+ Container railguard-prometheus-1 Waiting 
+ Container railguard-prometheus-1 Healthy 
+ Container railguard-grafana-1 Starting 
+ Container railguard-grafana-1 Started 
+ Container railguard-prometheus-1 Waiting 
+ Container railguard-grafana-1 Waiting 
+ Container railguard-prometheus-1 Healthy 
+ Container railguard-grafana-1 Healthy 
+
+== 2. A fresh dev world (seed 1796909428)
+data/runs/demo-m7-1796909428
+
+== 3. The runtime dashboard
+
+== 4. rg-load run, profile demo: 1,000 payments a second for 120 s
+demo: run 1 of 1
+  demo-m7-1796909428-demo-1: produced 120,000, lost 0, p99 325 ms, stop end
+wrote bench/tmp/demo-m7-1796909428/2026-12-10-63c9b89-demo.json
+Synthetic data. Measured on one laptop; not a production claim. Each row is a profile's median run (plan D5); lost, duplicates and DLQ add up all of its runs, and the median skips runs where the scorer died. Timed out counts runs whose collector stopped waiting, so their lost may include late decisions.
+
+| Profile | Date | Commit | Hardware | Runs | Produced | Lost | Duplicates | DLQ | Timed out | p50 ms | p99 ms | p99.9 ms | Max ms | In-service p99 ms | Achieved/s | Knee/s | Stop | Max behind s | Driver-limited | Scorer died |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| demo | 2026-12-10 | 63c9b89 | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 1 | 120,000 | 0 | 0 | 0 | 0 of 1 | 240 | 325 | 711 | 829 | 0.105 | 1,000 | n/a | end | 0.004 | 0 of 1 | 0 of 1 |
+
+== 5. Latency against spec 9.7's targets, then lost and duplicates
+Synthetic data, measured on one laptop, profile demo, commit 63c9b89
+end-to-end ms: p50 240, p99 325, p99.9 711, max 829 (120000 decisions, 1000/s achieved)
+in-service p99 (decide stage): 0.1046 ms
+in-service p99 <= 5 ms:   met
+end-to-end p99 <= 100 ms: missed (the target is for 1,000/s held for 10 min; this run is 120 s)
+lost 0, duplicates 0, DLQ 0, timed out False, scorer died False
+0 lost and 0 duplicates: met
+
+== 6. Each runtime panel's first query returns data from Prometheus
+Input rate: 1 series, 24 points
+Decisions by outcome: 3 series, 72 points
+End-to-end latency: 1 series, 22 points
+Stage timers (p99): 8 series, 192 points
+DLQ rate: 5 series, 120 points (exempt)
+Duplicates dropped: 1 series, 24 points (exempt)
+Model version in use: 2 series, 48 points
+Rules-only mode: 1 series, 24 points
+Consumer lag: 1 series, 24 points
+
+M7 demo passed.
+EXIT 0
+```
+- Stubs in place: none.
+- Open:
+  - The model health dashboard shows only what exists today (hold rate, open findings by severity, the champion and shadow served, models refused). PSI, CSI and early recall need M8's monitor, so those panels are M8's work (plan D8, and Open 16 and 17).
+  - Open 10: the `step` profile found no knee, because its 250 ms stop limit is below the two-hop reorder floor. The limit is a spec value and stays as written; whether to change it is Anirud's decision.
+  - Open 9: the `steady-1000` tail (p99 590 to 11,646 ms across three runs) is not isolated. One untested follow-up is to keep the reorder stores in memory with changelogs, which is a topology change.
+  - Open 9 and 10 carry the full numbers. The ledger's deferred minor notes are in `.superpowers/sdd/2026-12-08-railguard-m7/progress.md`.
+- Next: M8, the monitoring and retraining loop. Its detailed plan comes first.
+- Commit: 63c9b89 (`make demo-m7` and the ADRs; the clean clone ran on it), after 8eb2a69. The checks above ran on 8eb2a69 plus the files 63c9b89 adds, which change no scorer or Python package code, except `make demo-m6`, which ran on 63c9b89.

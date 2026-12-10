@@ -38,12 +38,12 @@ The step test stops at the first step whose p99 passes 250 ms, at any producer e
 
 ## Alternatives considered
 
-- **Subtract `decided_at_wall`, as §12.4 words it.** It mixes two clocks, so any VM drift lands in the result. M2's negative p50 shows it happening.
-- **An HDR histogram library.** A new dependency to store about 12 MB less, at the price of rounding. Exact values are cheap at this volume.
-- **Prometheus alone, with no Pushgateway.** The collector isn't a long-lived service Prometheus could scrape, and a run lasts minutes. Pushing keeps the dashboard live without writing a scrape target.
-- **A fresh world and an emptied scorer for every run.** It would hide how state growth affects latency and eviction. It would also make `make load` several hours longer.
-- **Judging a step only by the decisions received.** A backlog of undecided payments would flatter the step's p99. D6 counts them as slow.
-- **Trusting that the laptop is idle.** Earlier numbers did, and a thermal limit or an unplugged charger would have been invisible in them. D10 writes the conditions into the file.
+- Subtract `decided_at_wall`, as §12.4 words it. It mixes two clocks, so any VM drift ends up in the result. M2's negative p50 shows it happening.
+- An HDR histogram library. A new dependency to store about 12 MB less, at the price of rounding. Exact values are cheap at this volume.
+- Prometheus alone, with no Pushgateway. The collector isn't a long-lived service Prometheus could scrape, and a run lasts minutes. Pushing keeps the dashboard live without writing a scrape target.
+- A fresh world and an emptied scorer for every run. It would hide how state growth affects latency and eviction. It would also make `make load` several hours longer.
+- Judging a step only by the decisions received. A backlog of undecided payments would flatter the step's p99. D6 counts them as slow.
+- Trusting that the laptop is idle. Earlier numbers did, and a thermal limit or an unplugged charger would have been invisible in them. D10 writes the conditions into the file.
 
 ## Consequences
 

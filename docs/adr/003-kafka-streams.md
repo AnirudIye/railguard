@@ -14,9 +14,9 @@ The scorer is a Spring Boot application that embeds a Kafka Streams topology (`o
 
 ## Alternatives considered
 
-- **Apache Flink.** Flink has richer event-time tooling, savepoints and its own exactly-once sinks. It also needs a JobManager and at least one TaskManager, a job submission step and a second checkpoint store next to Kafka. On one laptop that is two or three more containers to size and keep healthy, for features the scorer doesn't use: its windows are hand-built in the reorder buffer, because simulated timestamps break time-retained changelogs (ADR-002, ADR-010).
-- **A plain Kafka consumer and producer with a local store.** It removes the framework, but then the project owns transactions, changelog restore after a crash, partition rebalancing and store compaction. Those are the parts ADR-008 relies on Kafka Streams to get right.
-- **Spark Structured Streaming.** Micro-batches add latency by design, which fits badly with a target stated in milliseconds (spec §9.7).
+- Apache Flink. Flink has richer event-time tooling, savepoints and its own exactly-once sinks. It also needs a JobManager and at least one TaskManager, a job submission step and a second checkpoint store next to Kafka. On one laptop that is two or three more containers to size and keep healthy, for features the scorer doesn't use: its windows are hand-built in the reorder buffer, because simulated timestamps break time-retained changelogs (ADR-002, ADR-010).
+- A plain Kafka consumer and producer with a local store. It removes the framework, but then the project owns transactions, changelog restore after a crash, partition rebalancing and store compaction. Those are the parts ADR-008 relies on Kafka Streams to get right.
+- Spark Structured Streaming. Micro-batches add latency by design, which fits badly with a target stated in milliseconds (spec §9.7).
 
 ## Consequences
 
