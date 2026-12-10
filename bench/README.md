@@ -53,7 +53,7 @@ These come from spec 15.2 and bind anything written from this folder:
 
 ## Trying the harness
 
-`make demo-m7` runs the `demo` profile (1,000/s for 120 s, a fresh dev world) against the stack that is up, and prints its latency next to the spec 9.7 targets. It is a check that the harness and the dashboard work, and it isn't a logged benchmark: 120 s on the dev world says nothing about the 10-minute full-world profiles.
+`make demo-m7` runs the `demo` profile (1,000/s for 120 s, a fresh dev world) against the stack that is up, and prints its latency next to the spec 9.7 targets. It refuses to start on battery power, like `make load`, and it fails if any decision is lost, duplicated or sent to the DLQ, or if no in-service p99 was measured. It is a check that the harness and the dashboard work, and it isn't a logged benchmark: 120 s on the dev world says nothing about the 10-minute full-world profiles.
 
 ## Results files
 

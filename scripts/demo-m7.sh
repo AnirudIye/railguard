@@ -17,27 +17,32 @@ compose="docker compose --env-file .env -f deploy/compose/docker-compose.yml"
 fail() { echo "M7 demo FAILED: $1"; exit 1; }
 
 echo "Synthetic data. Portfolio project. Measured on one laptop, not a production claim."
-echo
-echo "== 1. Prometheus and Grafana run this checkout's config"
-$compose up -d --force-recreate --no-deps --wait prometheus grafana
-
-echo
-echo "== 2. A fresh dev world (seed $seed)"
-uv run rg-sim generate --config sim/configs/dev.yaml --seed "$seed" --out "$world" > /dev/null
-echo "$world"
-
-echo
-echo "== 3. The runtime dashboard"
-if [ -z "${CI:-}" ]; then
-  open http://127.0.0.1:3000/d/railguard-runtime || echo "(could not open a browser; the URL is above)"
+# DEMO_M7_RESULTS=<file> skips steps 1 to 4 and checks that results file (used to test the checks).
+if [ -n "${DEMO_M7_RESULTS:-}" ]; then
+  results=$DEMO_M7_RESULTS
 else
-  echo "CI is set, so it stays closed: http://127.0.0.1:3000/d/railguard-runtime"
-fi
+  echo
+  echo "== 1. Prometheus and Grafana run this checkout's config"
+  $compose up -d --force-recreate --no-deps --wait prometheus grafana
 
-echo
-echo "== 4. rg-load run, profile demo: 1,000 payments a second for 120 s"
-uv run rg-load run --world "$world" --profile demo --out "$out"
-results=$(ls "$out"/*-demo.json)
+  echo
+  echo "== 2. A fresh dev world (seed $seed)"
+  uv run rg-sim generate --config sim/configs/dev.yaml --seed "$seed" --out "$world" > /dev/null
+  echo "$world"
+
+  echo
+  echo "== 3. The runtime dashboard"
+  if [ -z "${CI:-}" ]; then
+    open http://127.0.0.1:3000/d/railguard-runtime || echo "(could not open a browser; the URL is above)"
+  else
+    echo "CI is set, so it stays closed: http://127.0.0.1:3000/d/railguard-runtime"
+  fi
+
+  echo
+  echo "== 4. rg-load run, profile demo: 1,000 payments a second for 120 s"
+  uv run rg-load run --world "$world" --profile demo --out "$out"
+  results=$(ls "$out"/*-demo.json 2>/dev/null) || fail "rg-load wrote no results file in $out"
+fi
 
 echo
 echo "== 5. Latency against spec 9.7's targets, then lost and duplicates"
@@ -55,7 +60,7 @@ lat = r["latency_ms"]
 print(f"end-to-end ms: p50 {lat['p50']}, p99 {p99}, p99.9 {lat['p999']}, max {lat['max']}"
       f" ({r['decisions']} decisions, {r['achieved_rate']:.0f}/s achieved)")
 print(f"in-service p99 (decide stage): {svc} ms")
-print(f"in-service p99 <= 5 ms:   {'met' if svc is not None and svc <= 5 else 'missed'}")
+print(f"in-service p99 <= 5 ms:   {'no measurement' if svc is None else 'met' if svc <= 5 else 'missed'}")
 print(f"end-to-end p99 <= 100 ms: {'met' if p99 <= 100 else 'missed'}"
       " (the target is for 1,000/s held for 10 min; this run is 120 s)")
 print(f"lost {r['lost']}, duplicates {r['duplicate_decisions']}, DLQ {r['dlq_total']},"
@@ -63,10 +68,12 @@ print(f"lost {r['lost']}, duplicates {r['duplicate_decisions']}, DLQ {r['dlq_tot
 bad = [name for name, ok in {
     "lost decisions": r["lost"] == 0,
     "duplicate decisions": r["duplicate_decisions"] == 0,
+    "DLQ records": r["dlq_total"] == 0,
+    "no in-service p99 measured": svc is not None,
     "the scorer died": not r["scorer_died"],
     "the collector timed out": not r["timed_out"],
 }.items() if not ok]
-sys.exit(f"M7 demo FAILED: {', '.join(bad)}") if bad else print("0 lost and 0 duplicates: met")
+sys.exit(f"M7 demo FAILED: {', '.join(bad)}") if bad else print("0 lost, 0 duplicates and 0 DLQ: met")
 PY
 
 echo
