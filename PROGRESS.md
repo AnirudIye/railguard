@@ -1008,6 +1008,7 @@ M7 demo passed.
 EXIT 0
 ```
 - 10 Dec 2026, final `make demo-m7` on this checkout (commit 7f7a97e, which includes 3a22813's assertions and was run after `make demo-m2` and `make demo-m4` had left champion v7 served): exit 0. Step 5: `end-to-end ms: p50 239, p99 277, p99.9 308, max 342 (120000 decisions, 1000/s achieved)`, `in-service p99 (decide stage): 0.1001 ms`, `lost 0, duplicates 0, DLQ 0, timed out False, scorer died False`, `0 lost, 0 duplicates and 0 DLQ: met`. The 3a22813 script itself also passed once before it was committed (79c2b07 plus its working-tree changes: p99 305 ms, in-service 0.1113 ms, same zero counts). Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, plugged in.
+- Deviation from the spec: §12.1 sets the scorer's limit at 1.5 GB. M7 raised it to 2 GiB in 796af88, where the scorer OOM fix gave RocksDB a bounded 512 MiB cache (ADR-010, "Scorer memory"). Anirud approved the deviation on 10 Dec 2026. The compose limits now total 7.3 GiB of Colima's 10 GiB (Docker sees 9.7 GiB). In the 30-minute soak at 796af88, anonymous memory plateaued at about 1.0 GiB. Every M7 load number was measured at 2 GiB. The M0 check "memory limits match spec §12.1" no longer holds for the scorer; the M0 entry stays as the dated record.
 - Stubs in place: none.
 - Open:
   - The model health dashboard shows only what exists today (hold rate, open findings by severity, the champion and shadow served, models refused). PSI, CSI and early recall need M8's monitor, so those panels are M8's work (plan D8, and Open 16 and 17).

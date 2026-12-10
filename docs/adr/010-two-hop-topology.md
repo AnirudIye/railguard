@@ -119,7 +119,7 @@ These p99s are far lower than M4's for the same settings as A (795 to 1,371 ms).
 
 ## Scorer memory (10 Dec 2026)
 
-Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB).
+Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB). The scorer's 2 GiB limit departs from spec §12.1, which sets "scorer 1.5 GB"; Anirud approved the deviation on 10 Dec 2026.
 
 **The OOM at 9555248.** `make load` ran steady-500, and the scorer container was OOM-killed (exit 137) 222 s into run 3, about 24 minutes and 700,000 payments after it started. The container limit was 1,536 MiB. The JVM was not the cause: heap used about 100 MiB, non-heap about 135 MiB, direct buffers about 1 MiB. The scorer had 72 RocksDB instances (12 stores times 6 partitions) and no RocksDB config setter, so each took Kafka Streams' defaults. Their block-cache capacities summed to 3,600 MiB (50 MiB each), memtables grew from 312 MiB to about 600 MiB, and block-cache usage rose in a line from 0 to 277 MiB over 20 minutes with nothing below 3.6 GiB to stop it. The runner also kept going and ran six more runs against the dead scorer (run 3 itself started with a live one), which M7 now prevents at 27c2201 (`rg-load run` checks `/actuator/health` before each run and the scorer's `process_start_time_seconds` before and after it).
 
