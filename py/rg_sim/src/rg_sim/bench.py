@@ -100,6 +100,10 @@ class WorldTooSmall(Refused):
     pass
 
 
+class ScorerDown(Refused):
+    pass
+
+
 class DayCursor:
     """Hands each run the next unused sim-days (plan D4): a UETR is never sent twice, which the
     scorer would drop as a duplicate, and event time only moves forward."""
@@ -187,6 +191,31 @@ def prometheus_snapshot(url: str, start_ms: int, end_ms: int) -> dict[str, Any]:
         "dedupe": dedupe,
         "consumer_lag_max": _int(lag),
     }
+
+
+SCORER_URL = "http://127.0.0.1:8080"
+
+
+def scorer_healthy() -> bool:
+    """The scorer's /actuator/health answers status UP."""
+    try:
+        with urlopen(f"{SCORER_URL}/actuator/health", timeout=5) as response:
+            return bool(json.load(response).get("status") == "UP")
+    except (OSError, ValueError):  # refused, timed out, 503 (an HTTPError), or not JSON
+        return False
+
+
+def scorer_start_time() -> float | None:
+    """process_start_time_seconds from the scorer's /actuator/prometheus; None if it won't say.
+    It changes when the container is restarted, or killed and brought back."""
+    try:
+        with urlopen(f"{SCORER_URL}/actuator/prometheus", timeout=5) as response:
+            for line in response.read().decode().splitlines():
+                if line.startswith("process_start_time_seconds"):
+                    return float(line.rsplit(" ", 1)[1])
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def inbound_partitions(bootstrap: str) -> int:
@@ -280,6 +309,12 @@ def run_profile(
 ) -> dict[str, Any]:
     """Repetition n of profile, on the cursor's next days (plan D4-D6, D10)."""
     power, thermal_before = _power(allow_battery), thermal()
+    started_at = scorer_start_time()
+    if not scorer_healthy() or started_at is None:
+        raise ScorerDown(
+            f"The scorer isn't healthy: {SCORER_URL}/actuator/health doesn't say UP, or"
+            f" /actuator/prometheus doesn't answer. Stopping before {profile.name} run {n}."
+        )
     from_day, to_day = cursor.take(needed_payments(profile))
     run = load_run(world, from_day, to_day)
     run_id = f"{run.run_id}-{profile.name}-{n}"
@@ -316,6 +351,8 @@ def run_profile(
             sent["produced"], IDLE_S, 120 + sent["elapsed_s"], cut_at_ms=cut_at_ms
         )
     end_ms = _now_ms()
+    # A scorer that restarted (a new start time) or won't answer lost its state or its decisions.
+    scorer_died = scorer_start_time() != started_at
     if sent["last_day"] is not None:
         cursor.advance_past(sent["last_day"])
     driver_limited, stop_reason = _verdict(profile, sent, summary)
@@ -327,11 +364,13 @@ def run_profile(
         | {"thermal_before": thermal_before, "thermal_after": thermal()}
         | prometheus_snapshot(prometheus, sent["started_wall_ms"], end_ms)
         | {"driver_limited": driver_limited, "stop_reason": stop_reason}
+        | {"scorer_died": scorer_died}
     )
 
 
 def median_run(profile: Profile, runs: Sequence[Mapping[str, Any]]) -> int:
-    """D5: the run with the middle p99, or for the step test the middle knee."""
+    """D5: the run with the middle p99, or for the step test the middle knee. Runs where the scorer
+    died don't count, unless every run died."""
 
     def key(i: int) -> float:
         if profile.rate_step is not None:
@@ -340,7 +379,10 @@ def median_run(profile: Profile, runs: Sequence[Mapping[str, Any]]) -> int:
         p99 = runs[i]["latency_ms"]["p99"]
         return math.inf if p99 is None else float(p99)  # nothing received: the slowest
 
-    return sorted(range(len(runs)), key=key)[(len(runs) - 1) // 2]
+    alive = [i for i, run in enumerate(runs) if not run.get("scorer_died")] or list(
+        range(len(runs))
+    )
+    return sorted(alive, key=key)[(len(alive) - 1) // 2]
 
 
 def _min_max(values: Iterable[float | None]) -> list[float] | None:
@@ -349,7 +391,8 @@ def _min_max(values: Iterable[float | None]) -> list[float] | None:
 
 
 def spread(profile: Profile, runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """D5: the lowest and highest value across the runs."""
+    """D5: the lowest and highest value across the runs where the scorer lived."""
+    runs = [run for run in runs if not run.get("scorer_died")] or runs
     result = {
         "p50_ms": _min_max(run["latency_ms"]["p50"] for run in runs),
         "p99_ms": _min_max(run["latency_ms"]["p99"] for run in runs),
@@ -446,6 +489,11 @@ def run_bench(
             partial.write_text(json.dumps(results, indent=2) + "\n")
             partial.replace(path)
             print(f"wrote {path}", file=sys.stderr, flush=True)
+            if run.get("scorer_died"):
+                raise ScorerDown(
+                    f"The scorer died or restarted during {profile.name} run {n}. The run is in"
+                    f" {path} with scorer_died: true, and the sequence stops here."
+                )
         written.append(results)
     return written
 
@@ -483,6 +531,7 @@ COLUMNS = (
     "Stop",
     "Max behind s",
     "Driver-limited",
+    "Scorer died",
 )
 
 
@@ -490,7 +539,8 @@ def render_table(results: Sequence[Mapping[str, Any]]) -> str:
     """One row per results file, from its median run; lost, duplicates and DLQ add up every run."""
     lines = [
         f"{SYNTHETIC_DATA} Each row is a profile's median run (plan D5); lost, duplicates and DLQ"
-        " add up all of its runs. Timed out counts runs whose collector stopped waiting, so their"
+        " add up all of its runs, and the median skips runs where the scorer died."
+        " Timed out counts runs whose collector stopped waiting, so their"
         " lost may include late decisions.",
         "",
         "| " + " | ".join(COLUMNS) + " |",
@@ -521,6 +571,7 @@ def render_table(results: Sequence[Mapping[str, Any]]) -> str:
             median["stop_reason"],
             _cell(median["max_behind_s"], "{:.3f}"),
             f"{sum(bool(run['driver_limited']) for run in runs)} of {len(runs)}",
+            f"{sum(bool(run.get('scorer_died')) for run in runs)} of {len(runs)}",
         ]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines)

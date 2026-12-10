@@ -26,11 +26,13 @@ from rg_sim.bench import (
     DayCursor,
     Profile,
     Refused,
+    ScorerDown,
     WorldTooSmall,
     median_run,
     needed_payments,
     prometheus_snapshot,
     results_path,
+    run_bench,
     run_profile,
     scorer_settings,
     spread,
@@ -167,9 +169,14 @@ class FakeReplay:
         self.slow_step: int | None = None
         self.pacing: dict[str, Any] = {}
         self.windows: list[tuple[int, int]] = []  # Prometheus windows asked for
+        self.healthy = True  # the scorer's /actuator/health says UP
+        self.start_time: float | None = 1000.0  # its process_start_time_seconds; None: no answer
+        self.during_replay: Any = None  # called with the replay's number, to change the scorer
 
     def __call__(self, run: Any, bootstrap: str, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(kwargs)
+        if self.during_replay:
+            self.during_replay(len(self.calls))
         start = time.time_ns() // 1_000_000 - int(self.pacing["elapsed_s"] * 1000)
         kwargs["on_start"](start)
         book = FakeCollector.made[-1].book
@@ -203,6 +210,8 @@ def fake_replay(monkeypatch: pytest.MonkeyPatch) -> FakeReplay:
     monkeypatch.setattr(bench, "prometheus_snapshot", snapshot)
     monkeypatch.setattr(bench, "power_source", lambda: "AC Power")
     monkeypatch.setattr(bench, "thermal", lambda: "Note: no thermal warning")
+    monkeypatch.setattr(bench, "scorer_healthy", lambda: fake.healthy)
+    monkeypatch.setattr(bench, "scorer_start_time", lambda: fake.start_time)
     return fake
 
 
@@ -644,3 +653,79 @@ def test_update_readme_needs_both_markers(tmp_path: Path) -> None:
     readme.write_text("No markers here.\n")
     with pytest.raises(ValueError, match="results:start"):
         update_readme(readme, "| table |")
+
+
+DEMO = Profile("demo", rate=1000, duration_s=2, repeat=3)
+
+
+def _steady_pacing(fake_replay: FakeReplay) -> None:
+    fake_replay.pacing = {"elapsed_s": 2.0, "achieved_rate": 1000.0, "max_behind_s": 0.01}
+    fake_replay.pacing["stopped_by"] = "duration"
+
+
+def test_an_unhealthy_scorer_stops_the_sequence_before_any_replay(
+    fake_replay: FakeReplay,
+) -> None:
+    fake_replay.healthy = False
+    with pytest.raises(ScorerDown, match="scorer"):
+        run_profile(DEMO, Path("w"), DayCursor({1: 5_000}), bootstrap="b", push_url=None)
+    assert fake_replay.calls == []
+
+
+def test_a_scorer_that_restarts_during_run_2_marks_it_and_stops_the_sequence(
+    fake_replay: FakeReplay, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _steady_pacing(fake_replay)
+    world = tmp_path / "world"
+    world.mkdir()
+    (world / "manifest.json").write_text(json.dumps({"run_id": "w1"}))
+    monkeypatch.setattr(bench, "day_counts", lambda w: {d: 5_000 for d in range(1, 10)})
+    monkeypatch.setattr(bench, "hwinfo", lambda: HARDWARE)
+    monkeypatch.setattr(bench, "git_state", lambda: ("abc1234def5678", False))
+    monkeypatch.setattr(bench, "scorer_settings", lambda bootstrap: {})
+
+    def restart_in_run_2(n: int) -> None:
+        if n == 2:
+            fake_replay.start_time = 2000.0  # the scorer came back with a new process
+
+    fake_replay.during_replay = restart_in_run_2
+    out = tmp_path / "out"
+    with pytest.raises(ScorerDown, match="run 2"):
+        run_bench(world, [DEMO], from_day=1, out=out, allow_battery=False, bootstrap="b")
+    assert len(fake_replay.calls) == 2  # run 3 never started
+    (path,) = out.glob("*.json")
+    saved = json.loads(path.read_text())
+    assert [run["scorer_died"] for run in saved["runs"]] == [False, True]
+    assert saved["median_run"] == 0  # run 1 only
+    assert saved["spread"] == spread(DEMO, saved["runs"][:1])
+
+
+def test_a_scorer_that_stops_answering_after_a_run_is_marked_dead(
+    fake_replay: FakeReplay,
+) -> None:
+    _steady_pacing(fake_replay)
+    fake_replay.during_replay = lambda n: setattr(fake_replay, "start_time", None)
+    run = run_profile(DEMO, Path("w"), DayCursor({1: 5_000}), bootstrap="b", push_url=None)
+    assert run["scorer_died"] is True
+
+
+def test_the_table_flags_runs_where_the_scorer_died() -> None:
+    ok = _run(30, 80, 999.9) | {"scorer_died": False}
+    died = _run(30, 900, 10.0) | {"scorer_died": True}
+    for run in (ok, died):
+        run["latency_ms"] |= {"p999": 95, "max": 120}
+        run.update(
+            produced=1, lost=0, duplicate_decisions=0, dlq_total=0, timed_out=False,
+            in_service_p99_ms=None, knee_rate=None, stop_reason="end", max_behind_s=0.0,
+            driver_limited=False,
+        )  # fmt: skip
+    result = {
+        "profile": {"name": "steady-500"},
+        "date": "2026-12-10",
+        "commit": "abc1234def",
+        "dirty": False,
+        "hardware": HARDWARE,
+        "runs": [ok, died],
+        "median_run": 0,
+    }
+    assert _cells(bench.render_table([result]))["Scorer died"] == "1 of 2"
