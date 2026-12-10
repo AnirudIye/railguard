@@ -1,0 +1,46 @@
+package com.railguard.scorer.config;
+
+import java.util.Map;
+import org.apache.kafka.streams.state.RocksDBConfigSetter;
+import org.rocksdb.BlockBasedTableConfig;
+import org.rocksdb.LRUCache;
+import org.rocksdb.Options;
+import org.rocksdb.RocksDB;
+import org.rocksdb.WriteBufferManager;
+
+/**
+ * Bounds the off-heap memory of every RocksDB store in the process (Kafka Streams' documented
+ * pattern). Budget: heap max ~614 MiB + 256 MiB RocksDB + ~140 MiB JVM nonheap + native headroom
+ * stays under the 1536 MiB container limit.
+ */
+public final class BoundedRocksDbConfig implements RocksDBConfigSetter {
+
+  private static final long CACHE_BYTES = 256L * 1024 * 1024;
+  private static final long WRITE_BUFFER_BYTES = 64L * 1024 * 1024;
+
+  // Shared by all stores; never closed, they live as long as the process.
+  private static final LRUCache CACHE;
+  private static final WriteBufferManager WRITE_BUFFERS;
+
+  static {
+    RocksDB.loadLibrary(); // the setter class can load before any store has
+    CACHE = new LRUCache(CACHE_BYTES, -1, false, 0.1);
+    WRITE_BUFFERS = new WriteBufferManager(WRITE_BUFFER_BYTES, CACHE);
+  }
+
+  @Override
+  public void setConfig(String storeName, Options options, Map<String, Object> configs) {
+    BlockBasedTableConfig tableConfig = (BlockBasedTableConfig) options.tableFormatConfig();
+    tableConfig.setBlockCache(CACHE);
+    tableConfig.setCacheIndexAndFilterBlocks(true);
+    tableConfig.setCacheIndexAndFilterBlocksWithHighPriority(true);
+    tableConfig.setPinTopLevelIndexAndFilter(true);
+    options.setWriteBufferManager(WRITE_BUFFERS);
+    options.setTableFormatConfig(tableConfig);
+  }
+
+  @Override
+  public void close(String storeName, Options options) {
+    // Deliberately empty: the cache and write buffer manager are shared by every store.
+  }
+}

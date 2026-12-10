@@ -33,6 +33,12 @@ class ScorerStreamsTest {
   }
 
   @Test
+  void boundsRocksDbMemoryWithTheSharedSetter() {
+    assertThat(ScorerStreams.config(props()).get(StreamsConfig.ROCKSDB_CONFIG_SETTER_CLASS_CONFIG))
+        .isEqualTo(BoundedRocksDbConfig.class);
+  }
+
+  @Test
   void bindsKafkaStreamsClientMetrics() { // constructed, never started
     PrometheusMeterRegistry meters = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
     ScorerStreams streams =

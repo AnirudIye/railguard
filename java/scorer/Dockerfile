@@ -5,6 +5,6 @@ RUN useradd --system --uid 10001 scorer \
 WORKDIR /app
 COPY build/libs/scorer.jar /app/scorer.jar
 USER scorer
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40"
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/scorer.jar"]
