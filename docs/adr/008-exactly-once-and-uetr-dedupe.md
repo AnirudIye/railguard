@@ -78,3 +78,5 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | 100 ms | 245 ms | 686 ms | 1,317 ms | 1,503 ms |
 
   The scorer now defaults to 10 ms, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.
+
+  M7's latency sweep (9 Dec 2026, commit d2faa87, ADR-010) held the commit interval at 10 ms and varied the reorder grace and the fetch wait, and the 10 ms default stays. The sweep used the same laptop, the `sweep` profile (1,000 payments a second for 180 s) and rules-only decisions, on synthetic data. With the default 100 ms grace, p99 was 279 ms. With no grace, the exactly-once path alone gave p50 38 ms and p99 56 ms, but 12.2% of payments had a feature different from the reference.

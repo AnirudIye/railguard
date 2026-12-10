@@ -53,6 +53,47 @@ Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed
 
 **A drain fix found while re-running the earlier demos.** Each drain looked for the earliest waiting record from the store's first key. RocksDB keeps a tombstone for every released record until compaction, so every 10 ms tick walked all of them. An idle scorer whose state had seen a few hundred thousand payments used 2.4 cores, and `make demo-m2` and `make e2e` lost payments to their collectors' timeouts. A drain now seeks from the earliest key still waiting, and an idle scorer uses under a tenth of a core. Both tables were measured after this fix, except the rows without a buffer, which never drain.
 
+## M7 latency sweep (9 Dec 2026)
+
+M7 plan D9 swept the grace, the commit interval and the main consumer's `fetch.max.wait.ms` (Kafka's default, 500 ms, is now an explicit setting). The goal was the lowest end-to-end p99 whose 6-partition mismatch stays under 0.1%, with exactly-once unchanged.
+
+The sweep used synthetic data and was measured on one laptop:
+
+- **Hardware:** Apple M5 Pro (15 cores, 24 GB) with a Colima VM of 8 CPUs and 10 GiB, plugged in. macOS recorded no thermal or performance limit before or after any run.
+- **Run:** commit d2faa87, `scripts/latency-sweep.py`. The results are in `bench/results/2026-12-09-d2faa87-latency-sweep.json`.
+- **Steps for each setting:**
+  1. Empty Kafka and the scorer's state (`make kafka-reset up`).
+  2. Measure the mismatch on the 50,000-payment slice from sim-day 15 above, sent at 1,000 payments a second.
+  3. Run rg-load's `sweep` profile: 1,000 payments a second for 180 s (180,000 payments) from sim-day 18 of a dev world with seed 20270105.
+- **Setup:** 6 partitions and 3 stream threads. The inventory was empty, so every decision was rules only.
+- **Latency:** host-clock receipt minus `rg-sent-at`, exact nearest-rank.
+- **Repeats:** one run per setting.
+
+| Setting | Grace | Commit | Fetch wait | Payments with a feature off | p50 | p95 | p99 | max | Lost | Duplicates | DLQ | Driver-limited |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **A (the defaults)** | **100 ms** | **10 ms** | **500 ms** | **0.012% (6)** | **242 ms** | **260 ms** | **279 ms** | **514 ms** | **0** | **0** | **0** | **no** |
+| B | 50 ms | 10 ms | 500 ms | 0.128% (64) | 141 ms | 159 ms | 170 ms | 717 ms | 0 | 0 | 0 | no |
+| C | 30 ms | 10 ms | 500 ms | 0.326% (163) | 103 ms | 120 ms | 132 ms | 677 ms | 0 | 0 | 0 | no |
+| D | 20 ms | 10 ms | 500 ms | 0.404% (202) | 80 ms | 97 ms | 108 ms | 647 ms | 0 | 0 | 0 | no |
+| E (no wait) | 0 | 10 ms | 500 ms | 12.2% (6,116) | 38 ms | 51 ms | 56 ms | 621 ms | 0 | 0 | 0 | no |
+| F | 100 ms | 10 ms | 50 ms | 0.002% (1) | 242 ms | 258 ms | 268 ms | 816 ms | 0 | 0 | 0 | no |
+
+Every run achieved 1,000 payments a second. In-service p99 (the `decide` stage) was 0.009 to 0.011 ms in every row. At grace 0 the hops skip the reorder buffer entirely, so E is the floor without it: two hops, three exactly-once sub-topologies and the decision commit. Each millisecond of grace added about 2 ms to p50, one for each hop.
+
+**The defaults stay at A: a 100 ms grace, a 10 ms commit interval and a 500 ms fetch wait.**
+
+- **Excluded for lost, duplicate or DLQ records, or a driver-limited run:** none.
+- **Over the 0.1% limit:** B, C, D and E. Even the 50 ms grace leaves 0.128% of payments with a feature different from the reference, and the mismatch rises as the grace shrinks.
+- **Under the limit:** A and F.
+  - F is A with a 50 ms fetch wait. The plan runs F at the best of B to D, but none of them passed, so it ran at A's grace.
+  - F's p99 was 11 ms lower than A's (268 against 279 ms) and its p50 was the same. Its p99.9 and max were higher: 643 and 816 ms, against 399 and 514 ms.
+  - Each figure comes from one run, and an 11 ms gap is inside the run-to-run spread recorded above. The fetch wait therefore stays at Kafka's default.
+  - The results file's `chosen` field applies the lowest-p99 rule alone and names F.
+
+**§9.7's latency target is still missed.** With the defaults, p99 is 279 ms at 1,000 payments a second, and the target is 100 ms. Only two settings come near it: D at 108 ms and E at 56 ms. They leave 0.40% and 12.2% of payments with a feature off, so they break the mismatch limit. The target stays as written (M7 plan D9). The grace that keeps features exact accounts for most of the latency, so reaching the target needs a topology change, not a setting (PROGRESS Open 9).
+
+These p99s are far lower than M4's for the same defaults (795 to 1,371 ms). M4's runs differed in world, length and model, and this sweep didn't isolate the cause.
+
 ## Alternatives considered
 
 - **A GlobalKTable of creditor state that hop 1 updates** (spec §16.1's fallback). Every task reads the same creditor state, but updates still land in an order no task controls, so the busy-creditor reordering stays. It also replicates all creditor state to every instance.
