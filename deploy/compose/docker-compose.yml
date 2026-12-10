@@ -167,9 +167,9 @@ services:
       SCORER_KAFKA_BOOTSTRAPSERVERS: kafka:9092
       SCORER_STREAMS_STATEDIR: /var/lib/railguard/streams
       # G4 measurement knob: exactly-once commit interval (ADR-008).
-      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-5}
+      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-10}
       # How long each hop waits for earlier payments before computing features (ADR-010).
-      SCORER_REORDER_GRACEMS: ${SCORER_REORDER_GRACE_MS:-50}
+      SCORER_REORDER_GRACEMS: ${SCORER_REORDER_GRACE_MS:-100}
       # The champion and shadow; with none deployed the scorer is rules only (e2e, demo-m2).
       SCORER_REGISTRY_URL: http://registry-api:8081
     volumes:

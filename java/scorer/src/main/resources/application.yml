@@ -25,7 +25,7 @@ scorer:
     lifecycle: models.lifecycle.v1
   dedupe-retention: 7d
   reorder: # each hop waits this long for earlier payments before computing features (ADR-010)
-    grace-ms: 50 # the M7 latency sweep's choice with a 5 ms commit (ADR-010)
+    grace-ms: 100
     tick-ms: 10
   registry: # where the champion and shadow come from (spec 4.3 step 5)
     url: ${SCORER_REGISTRY_URL:http://localhost:8081}
@@ -41,6 +41,6 @@ scorer:
     enabled: true
     application-id: railguard-scorer
     threads: 3
-    commit-interval-ms: 5 # short commits keep the hops' input nearly in order (ADR-010, ADR-008)
+    commit-interval-ms: 10 # short commits keep the hops' input nearly in order (ADR-010, ADR-008)
     state-dir: ${java.io.tmpdir}/railguard-streams
     fetch-max-wait-ms: 500 # Kafka's own default, made explicit

@@ -34,7 +34,7 @@ Synthetic data. 50,000 dev-world payments from sim-day 15 on 6 partitions, a fre
 | 100 ms | 100 ms | 1,000/s | 1.41% | 3 payments |
 | 100 ms | 300 ms | 1,000/s | 0 | 0 |
 | 10 ms | 50 ms | 1,000/s | 0.23% | 14 payments |
-| **10 ms** | **100 ms** (M4's defaults) | **1,000/s** | **0.02%** (10 of 50,000) | **0** |
+| **10 ms** | **100 ms** (the defaults) | **1,000/s** | **0.02%** (10 of 50,000) | **0** |
 
 | Commit interval | Reorder grace | p50 | p95 | p99 | max |
 | --- | --- | --- | --- | --- | --- |
@@ -43,9 +43,9 @@ Synthetic data. 50,000 dev-world payments from sim-day 15 on 6 partitions, a fre
 | 100 ms | 300 ms | 726 ms | 849 ms | 1,119 ms | 1,327 ms |
 | 20 ms | 100 ms | 266 ms | 577 ms | 1,251 ms | 1,471 ms |
 | 10 ms | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
-| **10 ms** | **100 ms** (M4's defaults) | **245 ms** | **686 ms** | **1,317 ms** | **1,503 ms** |
+| **10 ms** | **100 ms** (the defaults) | **245 ms** | **686 ms** | **1,317 ms** | **1,503 ms** |
 
-**M4 set the defaults to a 10 ms commit interval and a 100 ms grace; M7's sweeps below changed them.** Two measured settings stay under the 0.1% target at §9.7's 1,000 payments a second: a 300 ms grace at a 100 ms commit, and a 100 ms grace at a 10 ms commit. The second has a third of the first's p50 (245 against 726 ms) and a lower p95. Its p99 was higher in this run (1,317 against 1,119 ms), but each latency row is one run, and p99 at one setting varies widely between runs: the defaults measured 795 ms and 1,371 ms in two earlier runs. The §9.7 latency target (p99 at most 100 ms) is missed with or without the buffer: three exactly-once sub-topologies, plus the decisions commit the reader waits for, cost about 600 ms at p99 with no buffer at all.
+**The defaults are a 10 ms commit interval and a 100 ms grace (M4); M7's sweeps below kept them.** Two measured settings stay under the 0.1% target at §9.7's 1,000 payments a second: a 300 ms grace at a 100 ms commit, and a 100 ms grace at a 10 ms commit. The second has a third of the first's p50 (245 against 726 ms) and a lower p95. Its p99 was higher in this run (1,317 against 1,119 ms), but each latency row is one run, and p99 at one setting varies widely between runs: the defaults measured 795 ms and 1,371 ms in two earlier runs. The §9.7 latency target (p99 at most 100 ms) is missed with or without the buffer: three exactly-once sub-topologies, plus the decisions commit the reader waits for, cost about 600 ms at p99 with no buffer at all.
 
 Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed, and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. M7's 10-minute load test settles whether the scorer sustains 1,000 a second (PROGRESS Open).
 
@@ -55,50 +55,65 @@ Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed
 
 ## M7 latency sweeps (9 and 10 Dec 2026)
 
-M7 plan D9 asks for the lowest end-to-end p99 whose 6-partition mismatch stays under 0.1%, with exactly-once unchanged, over the reorder grace, the commit interval and the main consumer's `fetch.max.wait.ms` (Kafka's default, 500 ms, is now an explicit setting). Two sweeps measured it. The first held the commit interval at 10 ms. The second measured commit intervals below 10 ms and a 75 ms grace, and reran A to show how much a setting moves between runs.
+M7 plan D9 asks for the lowest end-to-end p99 whose 6-partition mismatch stays under 0.1%, with exactly-once unchanged, over the reorder grace, the commit interval and the main consumer's `fetch.max.wait.ms` (Kafka's default, 500 ms, is now an explicit setting). Three runs of the sweep script measured it. The first held the commit interval at 10 ms. The second measured commit intervals below 10 ms and a 75 ms grace, and reran A. The third repeated A and G, because G had won on one run.
 
 Synthetic data, measured on one laptop:
 
 - **Hardware:** Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), plugged in. macOS recorded no thermal or performance limit before or after any run.
-- **Runs:** `scripts/latency-sweep.py` at commit d2faa87 (9 Dec, settings A to F, `bench/results/2026-12-09-d2faa87-latency-sweep.json`) and at commit d0e6dcb (10 Dec, `--settings A,G,H,I,J`, `bench/results/2026-12-10-d0e6dcb-latency-sweep.json`). Both trees were clean.
+- **Runs:** `scripts/latency-sweep.py`, each from a clean tree:
+  - commit d2faa87 (9 Dec, settings A to F): `bench/results/2026-12-09-d2faa87-latency-sweep.json`;
+  - commit d0e6dcb (10 Dec, `--settings A,G,H,I,J`): `bench/results/2026-12-10-d0e6dcb-latency-sweep.json`;
+  - commit f2f6ace (10 Dec, `--settings A,G`): `bench/results/2026-12-10-f2f6ace-latency-sweep.json`.
 - **Steps for each setting:**
   1. Empty Kafka and the scorer's state (`make kafka-reset up`).
-  2. Measure the mismatch on the 50,000-payment slice from sim-day 15 above, sent at 1,000 payments a second. The second sweep recorded the slice's send rate: 1,000 a second for every setting (50,000 payments in 49.999 s). The first sweep didn't record it.
+  2. Measure the mismatch with `measure-m4.py partitions` on the 50,000-payment slice from sim-day 15 above, sent at 1,000 payments a second. The d0e6dcb and f2f6ace runs recorded the slice's send rate: 1,000 a second for every setting (50,000 payments in 49.999 s). The d2faa87 run didn't record it.
   3. Run rg-load's `sweep` profile: 1,000 payments a second for 180 s (180,000 payments) from sim-day 18 of a dev world with seed 20270105.
 - **Setup:** 6 partitions and 3 stream threads. The inventory was empty, so every decision was rules only.
 - **Latency:** host-clock receipt minus `rg-sent-at`, exact nearest-rank, `sweep` profile.
-- **Repeats:** one run per setting, except A, which ran once in each sweep.
+- **Repeats:** one run per setting, except A (three runs) and G (two).
 
 | Setting | Commit of the run | Grace | Commit interval | Fetch wait | Payments with a feature off | p50 | p95 | p99 | p99.9 | max |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A (the old defaults) | d2faa87 | 100 ms | 10 ms | 500 ms | 0.012% (6) | 242 ms | 260 ms | 279 ms | 399 ms | 514 ms |
-| A (the old defaults) | d0e6dcb | 100 ms | 10 ms | 500 ms | 0.040% (20) | 241 ms | 257 ms | 265 ms | 307 ms | 477 ms |
+| **A (the defaults)** | **d2faa87** | **100 ms** | **10 ms** | **500 ms** | **0.012% (6)** | **242 ms** | **260 ms** | **279 ms** | **399 ms** | **514 ms** |
+| **A (the defaults)** | **d0e6dcb** | **100 ms** | **10 ms** | **500 ms** | **0.040% (20)** | **241 ms** | **257 ms** | **265 ms** | **307 ms** | **477 ms** |
+| **A (the defaults)** | **f2f6ace** | **100 ms** | **10 ms** | **500 ms** | **0.008% (4)** | **242 ms** | **259 ms** | **268 ms** | **285 ms** | **326 ms** |
 | B | d2faa87 | 50 ms | 10 ms | 500 ms | 0.128% (64) | 141 ms | 159 ms | 170 ms | 543 ms | 717 ms |
 | C | d2faa87 | 30 ms | 10 ms | 500 ms | 0.326% (163) | 103 ms | 120 ms | 132 ms | 495 ms | 677 ms |
 | D | d2faa87 | 20 ms | 10 ms | 500 ms | 0.404% (202) | 80 ms | 97 ms | 108 ms | 473 ms | 647 ms |
 | E (no wait) | d2faa87 | 0 | 10 ms | 500 ms | 12.2% (6,116) | 38 ms | 51 ms | 56 ms | 429 ms | 621 ms |
 | F | d2faa87 | 100 ms | 10 ms | 50 ms | 0.002% (1) | 242 ms | 258 ms | 268 ms | 643 ms | 816 ms |
-| **G (the new defaults)** | **d0e6dcb** | **50 ms** | **5 ms** | **500 ms** | **0.032% (16)** | **133 ms** | **146 ms** | **156 ms** | **532 ms** | **712 ms** |
+| G | d0e6dcb | 50 ms | 5 ms | 500 ms | 0.032% (16) | 133 ms | 146 ms | 156 ms | 532 ms | 712 ms |
+| G | f2f6ace | 50 ms | 5 ms | 500 ms | 0.198% (99) | 133 ms | 148 ms | 157 ms | 544 ms | 724 ms |
 | H | d0e6dcb | 30 ms | 5 ms | 500 ms | 0.274% (137) | 94 ms | 109 ms | 122 ms | 500 ms | 670 ms |
 | I | d0e6dcb | 50 ms | 2 ms | 500 ms | 0.300% (150) | 129 ms | 140 ms | 152 ms | 533 ms | 713 ms |
 | J | d0e6dcb | 75 ms | 10 ms | 500 ms | 0.032% (16) | 191 ms | 209 ms | 221 ms | 594 ms | 767 ms |
 
-Every row had 0 lost, 0 duplicate and 0 DLQ records, and every load run achieved 1,000 payments a second, so none was driver-limited. In-service p99 (the `decide` stage) was 0.009 to 0.011 ms in every row. At grace 0 the hops skip the reorder buffer entirely, so E is the floor without it: two hops, three exactly-once sub-topologies and the decision commit. At a 10 ms commit, each millisecond of grace added about 2 ms to p50, one for each hop.
+Every row had 0 lost, 0 duplicate and 0 DLQ records, and every load run achieved 1,000 payments a second, so none was driver-limited. In-service p99 (the `decide` stage) was 0.009 to 0.011 ms in every row. At grace 0 the hops skip the reorder buffer entirely, so E is the floor without it: two hops, three exactly-once sub-topologies and the decision commit. At a 10 ms commit, each millisecond of grace added about 2 ms to p50, one for each hop (d2faa87 and d0e6dcb).
 
 What was measured, exactly: graces of 0, 20, 30, 50, 75 and 100 ms at a 10 ms commit; a 5 ms commit at graces of 30 and 50 ms; a 2 ms commit at a 50 ms grace; and a 50 ms fetch wait only at a 100 ms grace and a 10 ms commit. Every other row used a 500 ms fetch wait.
 
-**The defaults are now G: a 50 ms grace, a 5 ms commit interval and a 500 ms fetch wait** (`application.yml` and the compose defaults).
+**The defaults stay at A: a 100 ms grace, a 10 ms commit interval and a 500 ms fetch wait.**
 
-- **Eligible under D9** (under 0.1% mismatch, no lost, duplicate or DLQ record, not driver-limited, slice sent at 98% of its rate or more; the first sweep didn't record the slice rate): G (p99 156 ms), J (221 ms), A (265 and 279 ms) and F (268 ms). B, C, D, E, H and I are over the limit.
-- **Run-to-run drift:** A moved 14 ms at p99 between the two sweeps (279 against 265 ms), 92 ms at p99.9 (399 against 307 ms), and from 6 to 20 payments with a feature off.
-- **Why G:** its p99 is 65 ms below J's and 109 to 123 ms below A's, well outside A's 14 ms drift, so no candidate is within the drift of it. Its tail is worse than A's: p99.9 532 ms and max 712 ms, against 307 to 399 ms and 477 to 514 ms. D9's rule looks at the tail only between candidates within the drift, so it doesn't change the choice here; it is recorded so the steady-1000 runs can be read against it.
-- **A against F:** F's p99 was 11 ms lower than A's in the first sweep (268 against 279 ms). M7 has no repeat of F, and A alone moved 14 ms between sweeps, so that gap is inside the drift measured. F's p99.9 (643 ms) and max (816 ms) were worse than A's (399 and 514 ms), so F wouldn't have replaced A. A 50 ms fetch wait at G's grace and commit wasn't measured.
-- **The margin under the limit is thin.** G left 16 of 50,000 payments with a feature off, and the limit is fewer than 50. A's own count tripled between runs. At a 50 ms grace, the 2 ms commit (I) left 150 payments off, against 16 at 5 ms (G) and 64 at 10 ms (B). With one run each, the sweep doesn't show whether that ordering holds or why.
-- Each results file's `chosen` field applies the rule within that file alone: F in the first, G in the second.
+- **G doesn't hold the limit.** In its first run (d0e6dcb), G (a 50 ms grace with a 5 ms commit) left 16 of 50,000 payments with a feature off (0.032%). Its repeat (f2f6ace) left 99 (0.198%), over the 0.1% limit. Its latency barely moved between the two runs: p99 156 and 157 ms, p99.9 532 and 544 ms, max 712 and 724 ms. G was the default for one commit (f2f6ace) and was set back to A when its repeat failed.
+- **The mismatch moves far more between runs than the latency does.** Over A's three runs, p99 ranged from 265 to 279 ms (14 ms), p99.9 from 285 to 399 ms and max from 326 to 514 ms, while the payments with a feature off ranged from 4 to 20. G's count went from 16 to 99. One run under the limit therefore doesn't show that a setting stays under it.
+- **Under the limit in every run it had:** A (three runs, at most 20 payments off, p99 265 to 279 ms), F (one run, d2faa87, p99 268 ms) and J (one run, d0e6dcb, p99 221 ms). B, C, D, E, H and I were over the limit, and G was over it in one of its two runs.
+- **Why not J:** J's p99 was 44 ms below A's lowest, outside A's 14 ms drift, but J ran once, and its 16 payments off match what G showed before its repeat gave 99. Its p99.9 (594 ms) and max (767 ms) were also worse than any run of A. J isn't the default without a repeat that stays under the limit.
+- **A against F:** F's p99 (268 ms, d2faa87) is inside A's own range (265 to 279 ms). Its p99.9 (643 ms) and max (816 ms) were worse than any run of A, so F wouldn't have replaced A. A 50 ms fetch wait at any other grace or commit wasn't measured.
+- Each results file's `chosen` field applies the rule within that file alone: F at d2faa87, G at d0e6dcb, A at f2f6ace.
 
-**§9.7's latency target is still missed.** With the new defaults, p99 is 156 ms in the `sweep` profile at commit d0e6dcb, against a target of 100 ms. No measured setting reaches 100 ms while keeping the mismatch under 0.1%; only E, with no grace at all, came under 100 ms (56 ms, with 12.2% of payments off), and the closest of the rest was H at 122 ms with 0.274% off. These weren't measured: graces between 50 and 100 ms other than 75; graces under 50 ms at commit intervals other than 5 and 10 ms; a 5 ms commit at graces other than 30 and 50 ms; commit intervals of 2 ms at any other grace, below 2 ms, or between 5 and 10 ms; a 50 ms fetch wait anywhere but A's grace and commit; repeat runs of anything but A; model-mode decisions; and the 10-minute `steady-1000` profile. The target stays as written (M7 plan D9, PROGRESS Open 9).
+**§9.7's latency target is still missed.** With the defaults, p99 was 265 to 279 ms over A's three runs in the `sweep` profile (d2faa87, d0e6dcb, f2f6ace), against a target of 100 ms. No measured setting reaches 100 ms while keeping the mismatch under 0.1%. Only E, with no grace at all, came under 100 ms (56 ms with 12.2% of payments off, d2faa87). The closest of the rest was D, at 108 ms with 0.404% off (d2faa87). These weren't measured:
+- graces between 50 and 100 ms other than 75;
+- graces under 50 ms at commit intervals other than 5 and 10 ms;
+- a 5 ms commit at graces other than 30 and 50 ms;
+- a 2 ms commit at any other grace, and commit intervals below 2 ms or between 5 and 10 ms;
+- a 50 ms fetch wait anywhere but A's grace and commit;
+- repeat runs of anything but A and G, J included;
+- model-mode decisions;
+- the 10-minute `steady-1000` profile.
 
-These p99s are far lower than M4's for its defaults (795 to 1,371 ms). M4's runs differed in world, length and model, and these sweeps didn't isolate the cause.
+The target stays as written (M7 plan D9, PROGRESS Open 9).
+
+These p99s are far lower than M4's for the same settings as A (795 to 1,371 ms). M4's runs differed in world, length and model, and these sweeps didn't isolate the cause.
 
 ## Alternatives considered
 

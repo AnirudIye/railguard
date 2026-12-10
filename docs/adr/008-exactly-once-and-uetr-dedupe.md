@@ -77,6 +77,15 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
 | 10 | 100 ms | 245 ms | 686 ms | 1,317 ms | 1,503 ms |
 
-  From M4 the scorer defaulted to 10 ms, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.
+  The scorer has defaulted to 10 ms since M4, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.
 
-  M7's latency sweeps (ADR-010) measured the commit interval at 10 ms (commit d2faa87, 9 Dec 2026), and at 5 ms and 2 ms (commit d0e6dcb, 10 Dec 2026): 5 ms at graces of 30 and 50 ms, 2 ms at a 50 ms grace only. Both used synthetic data on the same laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB), the `sweep` profile (1,000 payments a second for 180 s), rules-only decisions and one run per setting. The default is now a 5 ms commit with a 50 ms grace. In the `sweep` profile at commit d0e6dcb that gave p99 156 ms and 16 of 50,000 slice payments with a feature off (0.032%), against p99 265 ms for the old 10 ms commit and 100 ms grace in the same sweep, and 279 ms at commit d2faa87. At the same 50 ms grace, a 10 ms commit left 0.128% of payments with a feature off (d2faa87) and a 2 ms commit 0.300% (d0e6dcb). With one run each, the sweeps don't show why 2 ms was worse than 5 ms. With no grace, the exactly-once path alone gave p50 38 ms and p99 56 ms (d2faa87), but 12.2% of payments had a feature different from the reference.
+  M7's latency sweeps (ADR-010) measured a 10 ms commit at commits d2faa87 (9 Dec 2026), d0e6dcb and f2f6ace (both 10 Dec 2026). They measured a 5 ms commit at graces of 30 and 50 ms (d0e6dcb), with the 50 ms grace repeated at f2f6ace, and a 2 ms commit at a 50 ms grace only (d0e6dcb). All used synthetic data on the same laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB), the `sweep` profile (1,000 payments a second for 180 s) and rules-only decisions.
+
+  The 10 ms default stays, with its 100 ms grace. That setting gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace).
+
+  At a 50 ms grace, the mismatch on the 50,000-payment slice was:
+  - with a 5 ms commit, 16 payments with a feature off (0.032%, d0e6dcb), but 99 (0.198%, f2f6ace) on the repeat, which is over the 0.1% limit;
+  - with a 10 ms commit, 0.128% (d2faa87);
+  - with a 2 ms commit, 0.300% (d0e6dcb).
+
+  The 5 ms commit's p99 was 156 ms (d0e6dcb) and 157 ms (f2f6ace). With no grace, the exactly-once path alone gave p50 38 ms and p99 56 ms (d2faa87), but 12.2% of payments had a feature different from the reference.
