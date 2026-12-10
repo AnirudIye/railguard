@@ -115,6 +115,20 @@ The target stays as written (M7 plan D9, PROGRESS Open 9).
 
 These p99s are far lower than M4's for the same settings as A (795 to 1,371 ms). M4's runs differed in world, length and model, and these sweeps didn't isolate the cause.
 
+## Scorer memory (10 Dec 2026)
+
+Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB).
+
+**The OOM at 9555248.** `make load` ran steady-500, and the scorer container was OOM-killed (exit 137) 222 s into run 3, about 24 minutes and 700,000 payments after it started. The container limit was 1,536 MiB. The JVM was not the cause: heap used about 100 MiB, non-heap about 135 MiB, direct buffers about 1 MiB. The scorer had 72 RocksDB instances (12 stores times 6 partitions) and no RocksDB config setter, so each took Kafka Streams' defaults. Their block-cache capacities summed to 3,600 MiB (50 MiB each), memtables grew from 312 MiB to about 600 MiB, and block-cache usage rose in a line from 0 to 277 MiB over 20 minutes with nothing below 3.6 GiB to stop it. The runner also kept going and ran seven more runs against the dead scorer, which M7 now prevents (`rg-load run` checks `/actuator/health` before each run and the scorer's `process_start_time_seconds` before and after it).
+
+**Attempt 1 (9ef23d9).** All stores shared one 256 MiB block cache and a 64 MiB write buffer manager, and the heap cap fell to 40% of the limit. At steady-1000 the container grew from 784 MiB at 94 s to 1,321 MiB at 664 s, and decisions fell to about 800 a second from minute 6 (p99 112,246 ms). Throughput collapsed because 64 MiB shared by 72 stores forced flushes of about 1 MiB, so level-0 files piled up (55 of the 72 stores had a compaction pending) and reads slowed. The memory growth was glibc malloc arenas holding freed RocksDB memory: after the run about 921 MiB of anonymous memory sat in 121 regions of 1 to 64 MiB across 63 threads.
+
+**Attempt 2 (796af88).** The cache is 512 MiB with a 256 MiB write buffer manager inside it, `MaxRAMPercentage` is 25, `MALLOC_ARENA_MAX` is 2, and the scorer's limit is 2 GiB. In a 10-minute steady-1000 soak, container anonymous memory peaked at 995 MiB, block-cache usage reached 511.9 MiB, decisions ran at 996 to 1,002 a second, consumer lag stayed at 4 records or fewer, and no payment was lost or duplicated (p50 244 ms, p99 566 ms). A 30-minute soak at the same commit, three steady-1000 runs, 1.8 million payments, 0 lost and 0 duplicates, showed anonymous memory plateau at 985 to 1,006 MiB from about minute 15 (peak 1,008 MiB). The latency tail was worse and varied: end-to-end p99 was 491, 2,172 and 620 ms across the three runs. Stage p99s stayed small. The tail came from the reorder drain: punctuate latency peaked at 516 ms and the punctuate ratio reached 0.5, with 4 to 17 stores compaction-pending. With the old settings at 1,000 a second, the latency sweeps (d0e6dcb and f2f6ace, 180 s on the sweep world) had a punctuate maximum of 12 to 34 ms, a ratio at or under 0.23, nothing compaction-pending, and p99 of 265 and 268 ms, so the bound costs tail latency, although those runs differ in world and length.
+
+**A larger budget did not help (796af88 with a 768 MiB cache and a 512 MiB write buffer manager, not committed).** One 10-minute steady-1000 run gave anonymous memory peaking at 1,193 MiB, punctuate latency up to 129 ms, a punctuate ratio up to 0.7 and p99 of 822 ms, with 0 lost and 0 duplicates. The larger write buffer budget did not shrink the drain cost, so the settings stay at 512 MiB and 256 MiB. This is one run, and run-to-run p99 spread is wide.
+
+Memory is now bounded, but §9.7's end-to-end p99 target of 100 ms is still missed, and the bound adds to the tail that the reorder drain already had. These are laptop numbers on synthetic data and are not extrapolated.
+
 ## Alternatives considered
 
 - **A GlobalKTable of creditor state that hop 1 updates** (spec §16.1's fallback). Every task reads the same creditor state, but updates still land in an order no task controls, so the busy-creditor reordering stays. It also replicates all creditor state to every instance.
