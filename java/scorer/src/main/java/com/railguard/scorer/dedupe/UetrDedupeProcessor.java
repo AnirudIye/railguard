@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.apache.kafka.streams.KeyValue;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
@@ -31,10 +32,24 @@ public final class UetrDedupeProcessor
   private final String storeName;
   private final long retentionMs;
   private final Counter duplicates;
+  private final Timer evictionTimer;
+  private final AtomicLong entriesKept;
+  private long lastKept; // this task's share of entriesKept
   private ProcessorContext<String, PaymentEvent> context;
   private KeyValueStore<String, Long> seen;
 
-  public UetrDedupeProcessor(String storeName, Duration retention, MeterRegistry meters) {
+  /**
+   * entriesKept is shared by every task's processor, so the gauge sums the stores on this instance:
+   * each scan adds the change in its own count.
+   */
+  public UetrDedupeProcessor(
+      String storeName, Duration retention, MeterRegistry meters, AtomicLong entriesKept) {
+    this.entriesKept = entriesKept;
+    this.evictionTimer =
+        Timer.builder("railguard_dedupe_eviction")
+            .description("Time one dedupe eviction scan takes")
+            .publishPercentileHistogram()
+            .register(meters);
     this.stageTimer = StageTimers.timer(meters, "dedupe");
     this.storeName = storeName;
     this.retentionMs = retention.toMillis();
@@ -66,16 +81,30 @@ public final class UetrDedupeProcessor
   }
 
   private void evictOlderThanRetention(long streamTimeMs) {
+    long started = System.nanoTime();
     long cutoff = streamTimeMs - retentionMs;
     List<String> expired = new ArrayList<>();
+    long kept = 0;
     try (KeyValueIterator<String, Long> entries = seen.all()) {
       while (entries.hasNext()) {
         KeyValue<String, Long> entry = entries.next();
         if (entry.value < cutoff) {
           expired.add(entry.key);
+        } else {
+          kept++;
         }
       }
     }
     expired.forEach(seen::delete);
+    entriesKept.addAndGet(kept - lastKept);
+    lastKept = kept;
+    evictionTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+  }
+
+  /** A closed task (rebalance, thread replacement) takes its share out of the gauge. */
+  @Override
+  public void close() {
+    entriesKept.addAndGet(-lastKept);
+    lastKept = 0;
   }
 }

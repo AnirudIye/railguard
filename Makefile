@@ -5,8 +5,8 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
-.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve promote retire demo-m5 demo-m6 inventory-reset
+.PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
+	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -49,6 +49,14 @@ inventory-reset:
 	$(COMPOSE) rm --stop --force postgres objectstore objectstore-init registry-api scorer
 	docker volume rm --force railguard_postgres-data railguard_objectstore-data
 
+# Empties Kafka and the scorer's state (M7 plan D4): deletes only the Kafka and scorer-state volumes,
+# synthetic stream data that a replay regenerates. The inventory (Postgres and the object store)
+# stays, so the champion does too. Run make up after it.
+kafka-reset:
+	@echo "Deleting Kafka's topics and the scorer's state: the kafka-data and scorer-state volumes of compose project railguard, shared by every clone on this machine. The inventory stays."
+	$(COMPOSE) rm --stop --force kafka kafka-init scorer
+	docker volume rm --force railguard_kafka-data railguard_scorer-state
+
 demo-m0: up
 	scripts/demo-m0.sh
 
@@ -67,6 +75,9 @@ report:
 # From an empty inventory: a champion left by a demo would make the scorer decide with a model.
 e2e: inventory-reset up
 	scripts/e2e.sh
+
+e2e-kill: inventory-reset up
+	scripts/e2e-kill.sh
 
 demo-m1: up
 	scripts/demo-m1.sh
@@ -113,6 +124,17 @@ demo-m5:
 
 demo-m6:
 	scripts/demo-m6.sh
+
+demo-m7: up
+	scripts/demo-m7.sh
+
+# The logged load runs (M7 plan D4, D5): about 70 minutes as measured at 2901c1e, up to about 3 hours
+# if the step test runs to 5,000/s. Plug the laptop in, close other work and run
+# it as caffeinate -i make load; rg-load run refuses to start on battery.
+load: kafka-reset up
+	[ -f data/runs/full/manifest.json ] || uv run rg-sim generate --config sim/configs/full.yaml --out data/runs/full
+	uv run rg-load run --world data/runs/full --profile steady-500 --profile steady-1000 --profile step
+	uv run rg-load summary --results bench/results --readme bench/README.md
 
 # The committed parity fixture the Java tests hold the topology to (M4 plan D3).
 # Regenerates its dev world each time, so a stale data/runs/dev can't leak in.

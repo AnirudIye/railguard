@@ -34,14 +34,36 @@ None. M6 replaced the scorer's file model source with the registry client and it
 
 1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
 2. Dedupe eviction scans the whole `uetr-seen` store every simulated hour. Measure its cost at full-world scale in M7 (ADR-008).
+   - **Measured (10 Dec 2026, commit 2901c1e):** synthetic data, measured on one laptop, an Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), plugged in, scorer defaults (100 ms grace, 10 ms commit), full world, rules and model (champion v7). Each run reports the scorer's eviction scans. `steady-500` (500 a second, 10 minutes; 248 to 260 scans per run) gave an eviction p99 of 9.7, 22.0 and 32.9 ms and a max of 11.2, 22.4 and 33.6 ms, with 291,069, 590,575 and 898,054 entries, over runs 1 to 3. `steady-1000` (1,000 a second, 10 minutes; 406 to 521 scans) gave a p99 of 54.4, 85.0 and 87.2 ms and a max of 55.9, 89.5 and 89.5 ms, with 1,123,919, 1,198,953 and 1,218,086 entries. The three `step` runs, which stop after the 250 a second step, read 88.8 to 89.0 ms p99, 89.5 ms max and 1.20, 1.03 and 0.77 million entries. The eviction p99 and max are read from the timer's histogram buckets, and the 89.5 ms (89.4785) that appears as the max in five runs is a bucket ceiling, not a measured scan: the true max lies at or below it, within that bucket. "Entries" is the count after the last scan. Across the three steady runs of each profile the entry count and the eviction p99 both rise from run to run; the step runs don't follow that order (1.20, 1.03 and 0.77 million, all near 89 ms). What was seen is only that the runs with about 1.2 million entries or more read 85 to 89.5 ms, while `steady-1000` run 1, at 1.12 million, read 54.4 ms; no run tested why, and the scan cost at larger stores wasn't measured. The numbers are in the results files under `dedupe`.
 3. The pacs.008 XSD's licence covers use but not explicitly redistribution. Check this before the repo goes public (`contracts/iso20022/README.md`).
 4. The structuring drift is weak. In the full world (seed 20270104, commit b552308) it adds 114 payments over sim-days 100 to 120, about 5 a day, against about 2,700 legitimate payments a day already in the $4,500–$4,950 band. Before the M2 review fixes it looked like 1,343, but most of that money didn't exist (see the 2 Dec entry). Score and feature distribution checks (PSI, CSI) are unlikely to breach, and its 54 labels make "recall on the structuring pattern" noisy. M8 must decide whether to make the drift stronger, for example by sending more proceeds to the structuring rings (it needs Anirud's OK, because it changes the spec's world) or to rely on the recall breach.
 5. Closed in M4: rules compare shares with a 1e-9 tolerance in Python and Java, and a shared case pins R004 at exactly 80% ($1,000.20 in, $800.16 out).
 6. Closed in M4: `features.v1.yaml` sets `null_rate_max` 0.0 for all 25 features and sentinel rate ranges for the four features that have sentinels, from the rates measured on both worlds.
 7. Closed in M4: the export names the graph `fraud_gbm`, so exports of the same model have the same `onnx_sha256`.
 8. Closed in M4: Anirud chose option B. A feature is unusual at or beyond its p99 or p01 and on the far side of its median, and a sentinel never is. Spec §9.5 now says so, and `reason_reference` stores p50.
-9. End-to-end latency misses spec §9.7 (p99 at most 100 ms at 1,000 payments a second): M4 measured p99 between 795 and 1,371 ms with the defaults across runs, and 594 ms with no reorder buffer at all (ADR-010). M7's load test must measure it properly and decide what to change: fewer exactly-once sub-topologies, at-least-once hops, or a revised target.
+9. End-to-end latency misses spec §9.7 (p99 at most 100 ms at 1,000 payments a second).
+   - **What was measured:** three runs of M7's latency sweep (ADR-010), at commits d2faa87 (9 Dec), d0e6dcb and f2f6ace (both 10 Dec). They used synthetic data and were measured on one laptop: an Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), plugged in. Each run used the `sweep` profile (1,000 a second for 180 s, rules only). Every setting ran once, except A (three runs) and G (two). The settings measured:
+     - graces of 0, 20, 30, 50, 75 and 100 ms at a 10 ms commit;
+     - a 5 ms commit at graces of 30 and 50 ms;
+     - a 2 ms commit at a 50 ms grace;
+     - a 50 ms fetch wait, only at a 100 ms grace and 10 ms commit.
+   - **Result:** the defaults stay at a 100 ms grace, a 10 ms commit and a 500 ms fetch wait (A). A gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace), with 6, 20 and 4 of 50,000 slice payments with a feature off. G, a 50 ms grace with a 5 ms commit, gave p99 156 ms (d0e6dcb) and 157 ms (f2f6ace). It left 16 payments off (0.032%) in the first run and 99 (0.198%) in the second, so it doesn't hold the 0.1% limit. G was the default for one commit (f2f6ace) and was set back to A when its repeat failed. The only other setting under the limit with a lower p99 than A's was a 75 ms grace at a 10 ms commit: 221 ms with 16 payments off (d0e6dcb). It ran once and wasn't repeated.
+   - **Re-measured at HEAD:** the three sweeps ran before the scorer memory change (commits d2faa87, d0e6dcb and f2f6ace, all before 9ef23d9: no RocksDB config setter, a 1,536 MiB limit, `MaxRAMPercentage=75`). At commit 7f7a97e, with the shipped defaults (2 GiB, RocksDB bounded to 512 MiB cache and 256 MiB write budget), after `make kafka-reset` and `make up`, `measure-m4.py partitions` on the same slice left 11 of 50,000 payments with a feature off (0.022%, under the 0.1% limit), sent at 1,000 a second (50.0 s, achieved 999.99). Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, plugged in.
+   - **Margin:** the mismatch is measured only by `measure-m4.py partitions` on the 50,000-payment slice, once in each sweep run; `make load` doesn't measure it. Across runs, the mismatch moves far more than p99. A's count ranged from 4 to 20 payments, and the repeat of G at f2f6ace showed that 16 payments off in one run (d0e6dcb) can become 99 in the next. A single run under the limit doesn't show that a setting stays under it.
+   - **Fetch wait:** a 50 ms fetch wait at A's grace and commit gave p99 268 ms (d2faa87). That is inside A's own range over its three runs. Its p99.9 (643 ms) and max (816 ms, d2faa87) were worse than any run of A: p99.9 285 ms (f2f6ace) to 399 ms (d2faa87), and max 326 ms (f2f6ace) to 514 ms (d2faa87).
+   - **Decision needed:** the target stays, and the defaults miss it by 165 to 179 ms at p99 in the `sweep` profile (d0e6dcb and d2faa87). No measured setting reaches 100 ms while keeping the mismatch under 0.1%. Only no grace at all came under it (56 ms, with 12.2% of payments off, d2faa87). These weren't measured:
+     - graces between 50 and 100 ms other than 75;
+     - graces under 50 ms at commit intervals other than 5 and 10 ms;
+     - commit intervals below 2 ms or between 5 and 10 ms;
+     - a 50 ms fetch wait at any other grace or commit;
+     - a repeat of J or of any setting but A and G;
+     - model-mode decisions;
+     - the 10-minute `steady-1000` profile.
+
+     Anirud decides whether to sweep further, change the topology (for example fewer exactly-once sub-topologies, or at-least-once hops, which ADR-008 rules out today) or revise the target.
+   - **M7 profile result (10 Dec 2026, commit 2901c1e):** synthetic data, measured on one laptop, an Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), plugged in, defaults at 100 ms grace, 10 ms commit and 500 ms fetch wait, full world, champion v7. `steady-1000` (1,000 a second for 10 minutes, three runs) gave an end-to-end p99 of 4,240 ms at the median run (p50 286 ms, p99.9 5,807 ms, max 6,943 ms). The three runs gave 4,240, 590 and 11,646 ms, so they spread by a factor of 20. Spec §9.7's 100 ms target is missed. In-service p99 was 0.075 ms at the median run (0.071 to 0.079 ms), well under the 5 ms target. Lost 0 and duplicates 0 in all three runs; none timed out, none was driver-limited, the scorer didn't die, and AC power and thermal notes were clean before and after each run. `steady-500` (three runs) gave a median p99 of 266 ms (260, 266 and 282 ms), so the target is missed at 500 a second too. The cause of the tail at 1,000 a second is not isolated; ADR-010's "Scorer memory" section records what was and wasn't tested. This run's p99 (median 4,240 ms, worst 11,646 ms) is far above the same-configuration soaks at 796af88, which gave 0.5 to 2.2 s in soak2 and soak3 (ADR-010). The consumer lag max of the three `steady-1000` runs was 1,004, 51 and 2,248 records. The earlier 265 to 279 ms in the sweep was a 180 s run on the dev world, not comparable with these 10-minute full-world runs.
 10. At max-speed replay the scorer decided 3,445 payments a second end to end with the reorder buffer and 10 ms commits. Replaying the full world's 23 million payments to warm a scorer (gap G1) would take about 1.9 hours at that rate. M7 measures the sustained rate, and M8 decides how the full-world demo warms up.
+   - **M7 profile result (10 Dec 2026, commit 2901c1e):** synthetic data, measured on one laptop, an Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), plugged in. Sustained: 500 a second for 10 minutes (`steady-500`) and 1,000 a second for 10 minutes (`steady-1000`) both ran with the driver on schedule (achieved 500.0 and 1,000.0 a second, `driver_limited` false in all runs) and 0 lost, 0 duplicates, so the scorer decided every payment at both rates, although not within 100 ms (Open 9). The `step` profile found no knee: all three runs stopped at the first step, 250 a second, because the first step's own end-to-end p99 (436, 425 and 417 ms; median 425 ms) was over the step test's 250 ms stop limit. The spec and plan D6 stop the step test when a step's p99 passes 250 ms. The two-hop reorder floor puts p50 at 239 to 248 ms and `steady-500`'s p99 at 260 to 282 ms, so no step can pass, and the test can't measure a throughput limit. The first step's p99 at 250 a second (436, 425 and 417 ms) is also higher than `steady-500`'s 266 ms at twice the rate; the cause wasn't investigated. The limit that set the stop was end-to-end p99, not the driver, lost payments or DLQ. The saturation rate is unmeasured; `steady-1000` lost nothing, so it is at least 1,000 a second. Anirud decided on 10 Dec 2026 to keep the spec's 250 ms limit and record "no knee", with no rerun. The max-speed replay rate (3,445 a second, M4) is the only figure for the scorer's top rate.
 11. Validation reports are HTML only. WeasyPrint needs pango, which isn't on this laptop, and Homebrew is outside the allowed sources (spec §2.4), so installing it waits for Anirud's OK. Spec §16.1 allows HTML only; the PDF path renders wherever pango loads.
 12. Closed in M6 for `rg-wb promote`, `retire` and `compare-shadow`, though `compare-shadow`'s early recall waits for M8 (item 17). `rg-wb due` waits for M8, because it needs the monitor's current sim-day (M5 plan D13).
 13. The full-world validation of v6 warns on STAB-002, ROB-001, ROB-002 and EXPL-002 (see the M5 entry). The warnings don't block approval, but two are large: the reason codes' agreement with each held payment's top 3 SHAP features (EXPL-002) is 12.8%, against the 60% the spec asks for, and flipping `is_round_amount` changes the held status of 65.9 times as many payments as were held. A later model version, or a decision about the reason codes, should address them; the thresholds stay as they are (spec §2.6).
@@ -68,6 +90,7 @@ None. M6 replaced the scorer's file model source with the registry client and it
 
 19. D5 counts the distinct UTC dates of a shadow's records, so about 26 hours of records that span 3 dates count as 3 sim-days, and Tier 1's "3 sim-days minimum" can be met with little more than one day of shadow. `make demo-m6` replays three full days. M8, which gives the workbench a sim clock, should count elapsed sim time or whole days.
 20. On a refused promotion the scorer keeps both its slots as they were (plan Review Focus 3), so a shadow slot can keep scoring a version the inventory has since retired. It never affects decisions.
+21. The model health dashboard has no PSI, CSI or early-recall panels, because they need M8's monitor (M7 plan D8). Its text panel says so. M8 adds them.
 
 ## 2026-11-30 · M0 Bootstrap
 
@@ -908,3 +931,89 @@ M6 demo passed.
 - Final-review fixes (9 Dec 2026): `make check test` Python 562 passed, Java 191 passed; `make demo-m6` on this checkout passed in 739 s (12.3 minutes, reusing artifacts/v6 and v7) with the script's new assertion that v1b is still the scorer's champion after the refused plant. That run picked v7 as v1 and v6 as v1b, because `latest()` takes the highest artifact number, so a rerun labels the two versions the other way round from the M6 tables above.
 - Next: M7, observability and load. Its detailed plan comes first.
 - Commit: fa7d85b (`make demo-m6`; the clean clone ran on it), after 1047ffa (the publisher tests). The demo run on this checkout used the same script before step 9's start command changed (see Notes), and `make check test` ran on the tree those two commits recorded.
+
+## 2026-12-10 · M7 Load, metrics and dashboards
+- Done: a Pushgateway and 5 s scrapes of every service; scorer metrics for decisions, model versions, the `decide` stage, dedupe eviction and Kafka client lag; registry-api `/metrics`; the runtime and model health Grafana dashboards; `rg-sim replay` with a day cursor, stepped rates and a behind-schedule limit; a live collector that times every decision on the host clock and pushes a histogram; `rg-load run`, `summary` and `hwinfo`, the five load profiles, `make load` and `make kafka-reset`; the kill test (`make e2e-kill`); the latency sweep (ADR-010); bounded RocksDB memory (ADR-010, "Scorer memory"); `make demo-m7`; ADR-013 (how load and latency are measured) and ADR-003, which spec §4.4 lists and was missing.
+- Commands: `make check test`, `make e2e`, `make e2e-kill`, `make demo-m7`, `make demo-m6`, and `caffeinate -i make bootstrap up demo-m7` in a clean clone (output below).
+- Hardware and conditions for the 2901c1e profile runs below (the latency sweeps ran earlier, on the older memory configuration; see their own lines): synthetic data, measured on one laptop, an Apple M5 Pro laptop (15 cores, 24 GB, macOS 27.2.1), Colima 8 CPUs and 10 GiB (Docker sees 9.7 GiB), plugged in and otherwise idle. The scorer ran with a 100 ms reorder grace, a 10 ms commit interval and a 500 ms fetch wait, 6 partitions and 3 stream threads, in a container limited to 2 GiB, with RocksDB held to a 512 MiB shared cache and a 256 MiB write budget, `MALLOC_ARENA_MAX=2` and `MaxRAMPercentage=25` (ADR-010, "Scorer memory"). The full world, champion v7.
+- Results, spec §9.7's targets (a results file's name is `bench/results/2026-12-10-2901c1e-<profile>.json`; commit 2901c1e, clean tree):
+  - In-service p99 at most 5 ms: met. The scorer's `decide` stage had a p99 of 0.075 ms at the median `steady-1000` run (runs 0.071 to 0.079 ms), 0.083 ms at the median `steady-500` run (0.083 to 0.092 ms) and 0.092 ms at the median `step` run (0.092 to 0.097 ms), in `steady-1000.json`, `steady-500.json` and `step.json`.
+  - End-to-end p99 at most 100 ms at 1,000 a second for 10 minutes: missed. `steady-1000.json`: the median run's p99 was 4,240 ms (p50 286 ms, p99.9 5,807 ms, max 6,943 ms), and the three runs' p99s were 4,240, 590 and 11,646 ms. At 500 a second (`steady-500.json`) the median run's p99 was 266 ms (260, 266 and 282 ms), so the target is missed there too. Before those runs, the latency sweep's `sweep` profile (1,000 a second for 180 s on the dev world, rules only) gave p99 265 to 279 ms with the defaults (A, three runs: d2faa87, d0e6dcb and f2f6ace; `bench/results/2026-12-09-d2faa87-latency-sweep.json`, `2026-12-10-d0e6dcb-latency-sweep.json` and `2026-12-10-f2f6ace-latency-sweep.json`), and no tested setting reached 100 ms with the 6-partition mismatch under 0.1% (ADR-010). The sweeps ran before the scorer memory change (all three commits precede 9ef23d9: no RocksDB config setter, a 1,536 MiB limit, `MaxRAMPercentage=75`), so the 2 GiB, 512/256 MiB description above doesn't apply to them. The mismatch was re-measured at HEAD, commit 7f7a97e: 11 of 50,000 payments off (0.022%), slice sent at 1,000 a second.
+  - Zero lost and zero duplicate decisions: met. 0 lost, 0 duplicates and 0 DLQ in all 9 profile runs (`steady-500` 300,000 payments a run, `steady-1000` 600,000, `step` 30,208), none timed out, none was driver-limited (achieved 500.0, 1,000.0 and 250.9 a second) and the scorer never died. `make e2e-kill` (below) held it across a SIGKILL.
+  - `step`: no knee. All three runs stopped at the first step (250 a second) because the first step's own p99 (`steps[0].p99`: 436, 425 and 417 ms; median 425 ms) passed the 250 ms stop limit (`step.json`; the runs' whole-run p99s were 432, 440 and 418 ms). The two-hop reorder floor puts p99 at 260 to 282 ms at `steady-500`, so that limit is below what any step can pass; the test measures no throughput limit. Anirud decided on 10 Dec 2026 to keep the limit and record "no knee". The step's p99 is also higher than `steady-500`'s at twice the rate, and the cause wasn't investigated.
+  - Dedupe eviction at full-world scale (Open 2): `steady-500` p99 9.7 to 32.9 ms and `steady-1000` 54.4 to 87.2 ms over entries of 0.29 to 1.22 million, in the same files under `dedupe` (read from histogram buckets; see Open 2 for what it doesn't show).
+  - Scorer memory: after bounding RocksDB, container anonymous memory plateaued at 985 to 1,006 MiB (peak 1,008 MiB) in a 30-minute soak at 796af88, and no run of the final profiles was OOM-killed. The original OOM (9555248, 1,536 MiB limit) and two fix attempts are in ADR-010.
+- Checks run on this checkout, 10 Dec 2026, AC power, one job at a time:
+  - `make check test`: ruff, ruff format, mypy and spotless clean; Python 655 passed in 194 s; Java 202 passed, 0 failed (`cleanTest test`). Coverage: `rg_sim` and `registry_api` together 91% of statements (1,850 statements, 162 missed; `rg_sim` alone about 91%, `registry_api` about 98%), against the 85% floor; scorer JaCoCo 94.5% of lines (90 of 1,637 missed), 95% of instructions and 84% of branches, against 80%.
+  - `make e2e`: passed, including the tampered-artifact and unapproved-version refusals.
+  - `make e2e-kill` (on 8eb2a69 plus the Task 10 files, which change no scorer code; seed 1796908329, 56,496 payments, 1,000 a second): the replay was still running at the SIGKILL, the container restarted, decisions exist from before the kill and after the restart, 0 lost, 0 duplicates, DLQ empty, and the longest gap between decisions was 43.3 s (the outage as the decisions show it). The VM clock ran 2 to 52 ms behind the host's. The inventory was empty, so the scorer decided by rules only.
+  - `make demo-m7` (seed 1796908453, 120,000 payments, rules only): 0 lost, 0 duplicates; end-to-end p50 240 ms, p99 267 ms, max 343 ms; in-service p99 0.011 ms; each runtime panel's first query returned data.
+  - Final-review fixes, 10 Dec 2026, commit 7f7a97e, AC power, one job at a time: `make demo-m2` passed ("decisions: 33641 for 33641 payments, outcomes {'ALLOW': 25279, 'HOLD': 8362}, lost 0, rules only 33641", "M2 demo passed."); `make demo-m4` passed (v7 served from the existing artifacts, "days 1-7: 127583 decisions", "mode and model version: {('MODEL', 7): 127583}", "M4 demo passed."). `make check` clean, `uv run pytest` 656 passed in 194 s, `make java-test` up to date and passing (scorer unchanged).
+  - `make demo-m6` (dev-world seed 1796908618, about 18 minutes, reusing artifacts v6 and v7): passed. Every step decided every payment once (56,927, 55,163, 52,424 and 18,885 decisions), the swap under load went from v7 to v6 with no rules-only decision between models, and on day 10 R005 held all 3,205 payments of $3,000 or more. Its replay and collector changed in M7, so this is the run that shows they still work.
+- MVP demo: `make demo-m7` ran from a clean clone, `~/railguard-m7-clean` (branch `m7-load` at 63c9b89), after `make down` here. It exited 0 with 0 lost and 0 duplicates. The demo's 120 s run is not one of the logged profiles, and its end-to-end p99 (325 ms, a 120 s run on the dev world) misses the 100 ms target like every other run. The first 359 lines (`uv sync`, the Gradle build and the Docker image build) are left out; the rest follows. The clone was not a from-empty-volumes run: it shared compose project `railguard`'s volumes with this checkout, so it started with this checkout's Prometheus data, Kafka data and inventory, including the model `make demo-m6` had served. The run's own Prometheus series (queried after the run, over its window) show `railguard_model_version{slot="champion"}` at 6, shadow 0 and `railguard_rules_only` 0, so v6 decided its payments and the demo's output itself doesn't say so. Its in-service p99 (0.105 ms) was higher than this checkout's rules-only run (0.011 ms); whether the model is the reason wasn't tested.
+```
+$ caffeinate -i make bootstrap up demo-m7
+== 1. Prometheus and Grafana run this checkout's config
+ Container railguard-prometheus-1 Recreate 
+ Container railguard-prometheus-1 Recreated 
+ Container railguard-grafana-1 Recreate 
+ Container railguard-grafana-1 Recreated 
+ Container railguard-prometheus-1 Starting 
+ Container railguard-prometheus-1 Started 
+ Container railguard-prometheus-1 Waiting 
+ Container railguard-prometheus-1 Healthy 
+ Container railguard-grafana-1 Starting 
+ Container railguard-grafana-1 Started 
+ Container railguard-prometheus-1 Waiting 
+ Container railguard-grafana-1 Waiting 
+ Container railguard-prometheus-1 Healthy 
+ Container railguard-grafana-1 Healthy 
+
+== 2. A fresh dev world (seed 1796909428)
+data/runs/demo-m7-1796909428
+
+== 3. The runtime dashboard
+
+== 4. rg-load run, profile demo: 1,000 payments a second for 120 s
+demo: run 1 of 1
+  demo-m7-1796909428-demo-1: produced 120,000, lost 0, p99 325 ms, stop end
+wrote bench/tmp/demo-m7-1796909428/2026-12-10-63c9b89-demo.json
+Synthetic data. Measured on one laptop; not a production claim. Each row is a profile's median run (plan D5); lost, duplicates and DLQ add up all of its runs, and the median skips runs where the scorer died. Timed out counts runs whose collector stopped waiting, so their lost may include late decisions.
+
+| Profile | Date | Commit | Hardware | Runs | Produced | Lost | Duplicates | DLQ | Timed out | p50 ms | p99 ms | p99.9 ms | Max ms | In-service p99 ms | Achieved/s | Knee/s | Stop | Max behind s | Driver-limited | Scorer died |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| demo | 2026-12-10 | 63c9b89 | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 1 | 120,000 | 0 | 0 | 0 | 0 of 1 | 240 | 325 | 711 | 829 | 0.105 | 1,000 | n/a | end | 0.004 | 0 of 1 | 0 of 1 |
+
+== 5. Latency against spec 9.7's targets, then lost and duplicates
+Synthetic data, measured on one laptop, profile demo, commit 63c9b89
+end-to-end ms: p50 240, p99 325, p99.9 711, max 829 (120000 decisions, 1000/s achieved)
+in-service p99 (decide stage): 0.1046 ms
+in-service p99 <= 5 ms:   met
+end-to-end p99 <= 100 ms: missed (the target is for 1,000/s held for 10 min; this run is 120 s)
+lost 0, duplicates 0, DLQ 0, timed out False, scorer died False
+0 lost and 0 duplicates: met
+
+== 6. Each runtime panel's first query returns data from Prometheus
+Input rate: 1 series, 24 points
+Decisions by outcome: 3 series, 72 points
+End-to-end latency: 1 series, 22 points
+Stage timers (p99): 8 series, 192 points
+DLQ rate: 5 series, 120 points (exempt)
+Duplicates dropped: 1 series, 24 points (exempt)
+Model version in use: 2 series, 48 points
+Rules-only mode: 1 series, 24 points
+Consumer lag: 1 series, 24 points
+
+M7 demo passed.
+EXIT 0
+```
+- 10 Dec 2026, final `make demo-m7` on this checkout (commit 7f7a97e, which includes 3a22813's assertions and was run after `make demo-m2` and `make demo-m4` had left champion v7 served): exit 0. Step 5: `end-to-end ms: p50 239, p99 277, p99.9 308, max 342 (120000 decisions, 1000/s achieved)`, `in-service p99 (decide stage): 0.1001 ms`, `lost 0, duplicates 0, DLQ 0, timed out False, scorer died False`, `0 lost, 0 duplicates and 0 DLQ: met`. The 3a22813 script itself also passed once before it was committed (79c2b07 plus its working-tree changes: p99 305 ms, in-service 0.1113 ms, same zero counts). Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, plugged in.
+- Deviation from the spec: §12.1 sets the scorer's limit at 1.5 GB. M7 raised it to 2 GiB in 796af88, where the scorer OOM fix gave RocksDB a bounded 512 MiB cache (ADR-010, "Scorer memory"). Anirud approved the deviation on 10 Dec 2026. The compose limits now total 7.3 GiB of Colima's 10 GiB (Docker sees 9.7 GiB). In the 30-minute soak at 796af88, anonymous memory plateaued at about 1.0 GiB. Every M7 load number was measured at 2 GiB. The M0 check "memory limits match spec §12.1" no longer holds for the scorer; the M0 entry stays as the dated record.
+- Stubs in place: none.
+- Open:
+  - The model health dashboard shows only what exists today (hold rate, open findings by severity, the champion and shadow served, models refused). PSI, CSI and early recall need M8's monitor, so those panels are M8's work (plan D8, and Open 16 and 17).
+  - Open 10: the `step` profile found no knee, because its 250 ms stop limit is below the two-hop reorder floor. Decided on 10 Dec 2026: Anirud keeps the spec's limit and records "no knee", with no rerun.
+  - Open 9: the `steady-1000` tail (p99 590 to 11,646 ms across three runs) is not isolated. One untested follow-up is to keep the reorder stores in memory with changelogs, which is a topology change.
+  - Open 9 and 10 carry the full numbers. The ledger's deferred minor notes are in `.superpowers/sdd/2026-12-08-railguard-m7/progress.md`.
+- Next: M8, the monitoring and retraining loop. Its detailed plan comes first.
+- Commit: 63c9b89 (`make demo-m7` and the ADRs; the clean clone ran on it), after 8eb2a69. The checks above ran on 8eb2a69 plus the files 63c9b89 adds, which change no scorer or Python package code, except `make demo-m6`, which ran on 63c9b89.

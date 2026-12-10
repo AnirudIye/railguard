@@ -64,4 +64,25 @@ class ModelHolderTest {
     await().atMost(Duration.ofSeconds(5)).until(model::isClosed);
     holder.close();
   }
+
+  @Test
+  void exportsTheChampionAndShadowVersions() throws Exception {
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    ModelHolder holder = new ModelHolder(meters, Duration.ofSeconds(30));
+    assertThat(versionGauge(meters, "champion")).isZero();
+    assertThat(versionGauge(meters, "shadow")).isZero();
+    LoadedModel model = LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC);
+    holder.swapChampion(model);
+    holder.setShadow(model);
+    assertThat(versionGauge(meters, "champion")).isEqualTo(model.meta().version().doubleValue());
+    assertThat(versionGauge(meters, "shadow")).isEqualTo(model.meta().version().doubleValue());
+    holder.setShadow(null);
+    assertThat(versionGauge(meters, "shadow")).isZero();
+    assertThat(versionGauge(meters, "champion")).isPositive();
+    holder.close();
+  }
+
+  private static double versionGauge(SimpleMeterRegistry meters, String slot) {
+    return meters.get("railguard_model_version").tag("slot", slot).gauge().value();
+  }
 }

@@ -6,10 +6,14 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.railguard.scorer.config.ScorerProperties;
+import com.railguard.scorer.ingest.ErrorCode;
 import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +24,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -49,7 +54,8 @@ class ScorerTopologyTest {
   private TestInputTopic<String, byte[]> inbound;
   private TestOutputTopic<String, byte[]> decisions;
   private TestOutputTopic<String, byte[]> dlq;
-  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final PrometheusMeterRegistry meters =
+      new PrometheusMeterRegistry(PrometheusConfig.DEFAULT); // honours percentile histograms
 
   static ScorerProperties properties() {
     return properties(0);
@@ -68,7 +74,7 @@ class ScorerTopologyTest {
             "payments.shadow.v1",
             "models.lifecycle.v1"),
         Duration.ofDays(7),
-        new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused"),
+        new ScorerProperties.Streams(true, "railguard-scorer", 1, 100, "unused", 500),
         new ScorerProperties.Model(
             Duration.ofSeconds(30), false, Duration.ofSeconds(30), 6, Duration.ofSeconds(1)),
         new ScorerProperties.Registry("http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
@@ -180,6 +186,77 @@ class ScorerTopologyTest {
         .containsExactly("NEW_PAYEE_HIGH_AMOUNT", "YOUNG_ACCOUNT", "FAIL_SAFE_REVIEW");
   }
 
+  /** A $10 payment, a $1,250 one and a $3,000 one from one account: ALLOW, ALLOW, HOLD (R005). */
+  private void sendWarmSmallAndThreeThousand() throws IOException {
+    String warm =
+        new String(sample("valid-01.xml"), StandardCharsets.UTF_8)
+            .replace("2027-01-04T08:15:02.120Z", "2027-01-01T08:15:02.120Z")
+            .replace(">1250.00<", ">10.00<")
+            .replace(
+                "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e71");
+    send(
+        "CA-905-000000012345",
+        warm.getBytes(StandardCharsets.UTF_8),
+        eventMs("2027-01-01T08:15:02.120Z"));
+    long t = eventMs("2027-01-04T08:15:02.120Z");
+    send("CA-905-000000012345", "valid-01.xml", t);
+    String xml = new String(sample("valid-01.xml"), StandardCharsets.UTF_8);
+    send(
+        "CA-905-000000012345",
+        xml.replace(">1250.00<", ">3000.00<")
+            .replace("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e70")
+            .getBytes(StandardCharsets.UTF_8),
+        t + 1);
+  }
+
+  @Test
+  void countsDecisionsByOutcomeAndMode() throws IOException {
+    sendWarmSmallAndThreeThousand();
+    assertThat(
+            meters
+                .get("railguard_decisions")
+                .tags("outcome", "HOLD", "mode", "RULES_ONLY")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(
+            meters
+                .get("railguard_decisions")
+                .tags("outcome", "ALLOW", "mode", "RULES_ONLY")
+                .counter()
+                .count())
+        .isEqualTo(2);
+  }
+
+  @Test
+  void timesTheDecideStageFromOneMicrosecond() throws IOException {
+    sendWarmSmallAndThreeThousand();
+    Timer decide = meters.get("railguard_stage").tag("stage", "decide").timer();
+    assertThat(decide.count()).isEqualTo(3);
+    assertThat(decide.takeSnapshot().histogramCounts()[0].bucket(TimeUnit.NANOSECONDS))
+        .isLessThanOrEqualTo(1_000.0);
+  }
+
+  private static String withUetr(int n) throws IOException {
+    return new String(sample("valid-01.xml"), StandardCharsets.UTF_8)
+        .replace("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5f0" + n);
+  }
+
+  @Test
+  void timesEachEvictionScanAndReportsTheEntriesKept() throws IOException {
+    long t0 = eventMs("2027-01-04T08:15:02.120Z");
+    for (int n = 0; n < 5; n++) {
+      send(
+          "CA-905-000000012345",
+          withUetr(n).getBytes(StandardCharsets.UTF_8),
+          n < 2 ? t0 : t0 + DAY_MS);
+    }
+    // A duplicate eight days on moves stream time past the retention of the first two.
+    send("CA-905-000000012345", withUetr(4).getBytes(StandardCharsets.UTF_8), t0 + 8 * DAY_MS);
+    assertThat(meters.get("railguard_dedupe_eviction").timer().count()).isGreaterThanOrEqualTo(1);
+    assertThat(meters.get("railguard_dedupe_entries").gauge().value()).isEqualTo(3);
+  }
+
   @Test
   void rulesOnlyModeHoldsFromThreeThousandDollars() throws IOException {
     // Warm the account first (a $10 payment 3 days earlier), so only R005 is left to fire.
@@ -224,6 +301,16 @@ class ScorerTopologyTest {
     send("CA-905-000000012345", "valid-01.xml", eventMs("2027-01-04T08:15:02.120Z"));
     assertThat(decisions.readValuesToList()).hasSize(1);
     assertThat(meters.counter("railguard_duplicates_dropped").count()).isEqualTo(2.0);
+  }
+
+  @Test
+  void registersEveryDlqCodeAtZeroBeforeAnyRecord() {
+    // A series Prometheus first sees at 1 never shows that first record in rate().
+    for (ErrorCode code : ErrorCode.values()) {
+      assertThat(meters.get("railguard_dlq_records").tag("code", code.name()).counter().count())
+          .as(code.name())
+          .isZero();
+    }
   }
 
   @Test

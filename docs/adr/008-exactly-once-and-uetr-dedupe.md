@@ -77,4 +77,15 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
 | 10 | 100 ms | 245 ms | 686 ms | 1,317 ms | 1,503 ms |
 
-  The scorer now defaults to 10 ms, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.
+  The scorer has defaulted to 10 ms since M4, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.
+
+  M7's latency sweeps (ADR-010) measured a 10 ms commit at commits d2faa87 (9 Dec 2026), d0e6dcb and f2f6ace (both 10 Dec 2026). They measured a 5 ms commit at graces of 30 and 50 ms (d0e6dcb), with the 50 ms grace repeated at f2f6ace, and a 2 ms commit at a 50 ms grace only (d0e6dcb). All used synthetic data on the same laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB), the `sweep` profile (1,000 payments a second for 180 s) and rules-only decisions.
+
+  The 10 ms default stays, with its 100 ms grace. That setting gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace).
+
+  At a 50 ms grace, the mismatch on the 50,000-payment slice was:
+  - with a 5 ms commit, 16 payments with a feature off (0.032%, d0e6dcb), but 99 (0.198%, f2f6ace) on the repeat, which is over the 0.1% limit;
+  - with a 10 ms commit, 0.128% (d2faa87);
+  - with a 2 ms commit, 0.300% (d0e6dcb).
+
+  The 5 ms commit's p99 was 156 ms (d0e6dcb) and 157 ms (f2f6ace). With no grace, the exactly-once path alone gave p50 38 ms and p99 56 ms (d2faa87), but 12.2% of payments had a feature different from the reference.

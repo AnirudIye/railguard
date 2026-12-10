@@ -84,6 +84,7 @@ public class ScorerConfig {
       ModelHolder holder) {
     return new ScorerStreams(
         props,
+        meters,
         ScorerTopology.build(props, ingest, rules, System::currentTimeMillis, meters, holder));
   }
 }

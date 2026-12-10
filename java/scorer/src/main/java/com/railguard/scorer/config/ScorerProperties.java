@@ -27,9 +27,14 @@ public record ScorerProperties(
       String shadow,
       String lifecycle) {}
 
-  /** Kafka Streams runtime settings (spec 9.2). */
+  /** Kafka Streams runtime settings (spec 9.2); fetchMaxWaitMs is the main consumer's. */
   public record Streams(
-      boolean enabled, String applicationId, int threads, long commitIntervalMs, String stateDir) {}
+      boolean enabled,
+      String applicationId,
+      int threads,
+      long commitIntervalMs,
+      String stateDir,
+      int fetchMaxWaitMs) {}
 
   /**
    * Serving the models (spec 9.4): the drain before a replaced session closes, whether startup

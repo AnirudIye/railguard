@@ -35,6 +35,17 @@ public final class ModelHolder implements AutoCloseable {
     Gauge.builder("railguard_rules_only", this, h -> h.champion().isEmpty() ? 1 : 0)
         .description("1 while no champion model is loaded and decisions are rules only")
         .register(meters);
+    registerVersion(meters, "champion", champion);
+    registerVersion(meters, "shadow", shadow);
+  }
+
+  private static void registerVersion(
+      MeterRegistry meters, String slot, AtomicReference<LoadedModel> ref) {
+    Gauge.builder(
+            "railguard_model_version", ref, r -> r.get() == null ? 0 : r.get().meta().version())
+        .description("Version of the model in the slot; 0 when it is empty")
+        .tag("slot", slot)
+        .register(meters);
   }
 
   public Optional<LoadedModel> champion() {

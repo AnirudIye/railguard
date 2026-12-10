@@ -45,13 +45,93 @@ Synthetic data. 50,000 dev-world payments from sim-day 15 on 6 partitions, a fre
 | 10 ms | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
 | **10 ms** | **100 ms** (the defaults) | **245 ms** | **686 ms** | **1,317 ms** | **1,503 ms** |
 
-**The defaults are a 10 ms commit interval and a 100 ms grace.** Two measured settings stay under the 0.1% target at §9.7's 1,000 payments a second: a 300 ms grace at a 100 ms commit, and a 100 ms grace at a 10 ms commit. The second has a third of the first's p50 (245 against 726 ms) and a lower p95. Its p99 was higher in this run (1,317 against 1,119 ms), but each latency row is one run, and p99 at one setting varies widely between runs: the defaults measured 795 ms and 1,371 ms in two earlier runs. The §9.7 latency target (p99 at most 100 ms) is missed with or without the buffer: three exactly-once sub-topologies, plus the decisions commit the reader waits for, cost about 600 ms at p99 with no buffer at all.
+**The defaults are a 10 ms commit interval and a 100 ms grace (M4); M7's sweeps below kept them.** Two measured settings stay under the 0.1% target at §9.7's 1,000 payments a second: a 300 ms grace at a 100 ms commit, and a 100 ms grace at a 10 ms commit. The second has a third of the first's p50 (245 against 726 ms) and a lower p95. Its p99 was higher in this run (1,317 against 1,119 ms), but each latency row is one run, and p99 at one setting varies widely between runs: the defaults measured 795 ms and 1,371 ms in two earlier runs. The §9.7 latency target (p99 at most 100 ms) is missed with or without the buffer: three exactly-once sub-topologies, plus the decisions commit the reader waits for, cost about 600 ms at p99 with no buffer at all.
 
-Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed, and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. M7's 10-minute load test settles whether the scorer sustains 1,000 a second (PROGRESS Open).
+Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed, and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. M7's 10-minute load test settled it: `steady-1000` was sustained with 0 lost at commit 2901c1e (PROGRESS Open 10), although not within 100 ms.
 
 **An order fix found while measuring.** Accounts' first-seen times took whichever record arrived first, and their last-payment times the latest arrival. One reordering of an account's first records then put its age off for every later payment, without counting as late (25.9% of payments at one setting, with only 116 late events). First seen is now a minimum, and the last times maxima, so they don't depend on arrival order.
 
 **A drain fix found while re-running the earlier demos.** Each drain looked for the earliest waiting record from the store's first key. RocksDB keeps a tombstone for every released record until compaction, so every 10 ms tick walked all of them. An idle scorer whose state had seen a few hundred thousand payments used 2.4 cores, and `make demo-m2` and `make e2e` lost payments to their collectors' timeouts. A drain now seeks from the earliest key still waiting, and an idle scorer uses under a tenth of a core. Both tables were measured after this fix, except the rows without a buffer, which never drain.
+
+## M7 latency sweeps (9 and 10 Dec 2026)
+
+M7 plan D9 asks for the lowest end-to-end p99 whose 6-partition mismatch stays under 0.1%, with exactly-once unchanged, over the reorder grace, the commit interval and the main consumer's `fetch.max.wait.ms` (Kafka's default, 500 ms, is now an explicit setting). Three runs of the sweep script measured it. The first held the commit interval at 10 ms. The second measured commit intervals below 10 ms and a 75 ms grace, and reran A. The third repeated A and G, because G had won on one run.
+
+Synthetic data, measured on one laptop:
+
+- **Hardware:** Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), plugged in. macOS recorded no thermal or performance limit before or after any run.
+- **Runs:** `scripts/latency-sweep.py`, each from a clean tree:
+  - commit d2faa87 (9 Dec, settings A to F): `bench/results/2026-12-09-d2faa87-latency-sweep.json`;
+  - commit d0e6dcb (10 Dec, `--settings A,G,H,I,J`): `bench/results/2026-12-10-d0e6dcb-latency-sweep.json`;
+  - commit f2f6ace (10 Dec, `--settings A,G`): `bench/results/2026-12-10-f2f6ace-latency-sweep.json`.
+- **Steps for each setting:**
+  1. Empty Kafka and the scorer's state (`make kafka-reset up`).
+  2. Measure the mismatch with `measure-m4.py partitions` on the 50,000-payment slice from sim-day 15 above, sent at 1,000 payments a second. The d0e6dcb and f2f6ace runs recorded the slice's send rate: 1,000 a second for every setting (50,000 payments in 49.999 s). The d2faa87 run didn't record it.
+  3. Run rg-load's `sweep` profile: 1,000 payments a second for 180 s (180,000 payments) from sim-day 18 of a dev world with seed 20270105.
+- **Setup:** 6 partitions and 3 stream threads. The inventory was empty, so every decision was rules only. All three sweeps (d2faa87, d0e6dcb and f2f6ace) ran before the scorer's memory change (9ef23d9): no RocksDB config setter, a 1,536 MiB limit and `MaxRAMPercentage=75`. The mismatch was re-measured at HEAD with the memory change (below).
+- **Latency:** host-clock receipt minus `rg-sent-at`, exact nearest-rank, `sweep` profile.
+- **Repeats:** one run per setting, except A (three runs) and G (two).
+
+| Setting | Commit of the run | Grace | Commit interval | Fetch wait | Payments with a feature off | p50 | p95 | p99 | p99.9 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **A (the defaults)** | **d2faa87** | **100 ms** | **10 ms** | **500 ms** | **0.012% (6)** | **242 ms** | **260 ms** | **279 ms** | **399 ms** | **514 ms** |
+| **A (the defaults)** | **d0e6dcb** | **100 ms** | **10 ms** | **500 ms** | **0.040% (20)** | **241 ms** | **257 ms** | **265 ms** | **307 ms** | **477 ms** |
+| **A (the defaults)** | **f2f6ace** | **100 ms** | **10 ms** | **500 ms** | **0.008% (4)** | **242 ms** | **259 ms** | **268 ms** | **285 ms** | **326 ms** |
+| B | d2faa87 | 50 ms | 10 ms | 500 ms | 0.128% (64) | 141 ms | 159 ms | 170 ms | 543 ms | 717 ms |
+| C | d2faa87 | 30 ms | 10 ms | 500 ms | 0.326% (163) | 103 ms | 120 ms | 132 ms | 495 ms | 677 ms |
+| D | d2faa87 | 20 ms | 10 ms | 500 ms | 0.404% (202) | 80 ms | 97 ms | 108 ms | 473 ms | 647 ms |
+| E (no wait) | d2faa87 | 0 | 10 ms | 500 ms | 12.2% (6,116) | 38 ms | 51 ms | 56 ms | 429 ms | 621 ms |
+| F | d2faa87 | 100 ms | 10 ms | 50 ms | 0.002% (1) | 242 ms | 258 ms | 268 ms | 643 ms | 816 ms |
+| G | d0e6dcb | 50 ms | 5 ms | 500 ms | 0.032% (16) | 133 ms | 146 ms | 156 ms | 532 ms | 712 ms |
+| G | f2f6ace | 50 ms | 5 ms | 500 ms | 0.198% (99) | 133 ms | 148 ms | 157 ms | 544 ms | 724 ms |
+| H | d0e6dcb | 30 ms | 5 ms | 500 ms | 0.274% (137) | 94 ms | 109 ms | 122 ms | 500 ms | 670 ms |
+| I | d0e6dcb | 50 ms | 2 ms | 500 ms | 0.300% (150) | 129 ms | 140 ms | 152 ms | 533 ms | 713 ms |
+| J | d0e6dcb | 75 ms | 10 ms | 500 ms | 0.032% (16) | 191 ms | 209 ms | 221 ms | 594 ms | 767 ms |
+
+Every row had 0 lost, 0 duplicate and 0 DLQ records, and every load run achieved 1,000 payments a second, so none was driver-limited. In-service p99 (the `decide` stage) was 0.009 to 0.011 ms in every row. At grace 0 the hops skip the reorder buffer entirely, so E is the floor without it: two hops, three exactly-once sub-topologies and the decision commit. At a 10 ms commit, each millisecond of grace added about 2 ms to p50, one for each hop (d2faa87 and d0e6dcb).
+
+What was measured, exactly: graces of 0, 20, 30, 50, 75 and 100 ms at a 10 ms commit; a 5 ms commit at graces of 30 and 50 ms; a 2 ms commit at a 50 ms grace; and a 50 ms fetch wait only at a 100 ms grace and a 10 ms commit. Every other row used a 500 ms fetch wait.
+
+**The defaults stay at A: a 100 ms grace, a 10 ms commit interval and a 500 ms fetch wait.**
+
+- **Re-measured after the memory change.** At commit 7f7a97e (scorer code as at 2901c1e, shipped defaults A, 2 GiB limit, RocksDB bounded to a 512 MiB cache and 256 MiB write budget), after `make kafka-reset` and `make up`, `measure-m4.py partitions` on the same 50,000-payment slice left 11 of 50,000 payments with a feature off (0.022%, under the 0.1% limit), sent at 1,000 payments a second (50.0 s, achieved 999.99). The three features were `cdt_in_count_1h` (11), `cdt_in_count_24h` (11) and `cdt_distinct_senders_24h` (9). Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, plugged in.
+
+- **G doesn't hold the limit.** In its first run (d0e6dcb), G (a 50 ms grace with a 5 ms commit) left 16 of 50,000 payments with a feature off (0.032%). Its repeat (f2f6ace) left 99 (0.198%), over the 0.1% limit. Its latency barely moved between the two runs: p99 156 and 157 ms, p99.9 532 and 544 ms, max 712 and 724 ms. G was the default for one commit (f2f6ace) and was set back to A when its repeat failed.
+- **The mismatch moves far more between runs than the latency does.** Over A's three runs, p99 ranged from 265 to 279 ms (14 ms), p99.9 from 285 to 399 ms and max from 326 to 514 ms, while the payments with a feature off ranged from 4 to 20. G's count went from 16 to 99. One run under the limit therefore doesn't show that a setting stays under it.
+- **Under the limit in every run it had:** A (three runs, at most 20 payments off, p99 265 to 279 ms), F (one run, d2faa87, p99 268 ms) and J (one run, d0e6dcb, p99 221 ms). B, C, D, E, H and I were over the limit, and G was over it in one of its two runs.
+- **Why not J:** J's p99 was 44 ms below A's lowest, outside A's 14 ms drift, but J ran once, and its 16 payments off match what G showed before its repeat gave 99. Its p99.9 (594 ms) and max (767 ms) were also worse than any run of A. J isn't the default without a repeat that stays under the limit.
+- **A against F:** F's p99 (268 ms, d2faa87) is inside A's own range (265 to 279 ms). Its p99.9 (643 ms) and max (816 ms) were worse than any run of A, so F wouldn't have replaced A. A 50 ms fetch wait at any other grace or commit wasn't measured.
+- Each results file's `chosen` field applies the rule within that file alone: F at d2faa87, G at d0e6dcb, A at f2f6ace.
+
+**§9.7's latency target is still missed.** With the defaults, p99 was 265 to 279 ms over A's three runs in the `sweep` profile (d2faa87, d0e6dcb, f2f6ace), against a target of 100 ms. No measured setting reaches 100 ms while keeping the mismatch under 0.1%. Only E, with no grace at all, came under 100 ms (56 ms with 12.2% of payments off, d2faa87). The closest of the rest was D, at 108 ms with 0.404% off (d2faa87). These weren't measured:
+- graces between 50 and 100 ms other than 75;
+- graces under 50 ms at commit intervals other than 5 and 10 ms;
+- a 5 ms commit at graces other than 30 and 50 ms;
+- a 2 ms commit at any other grace, and commit intervals below 2 ms or between 5 and 10 ms;
+- a 50 ms fetch wait anywhere but A's grace and commit;
+- repeat runs of anything but A and G, J included;
+- model-mode decisions;
+- the 10-minute `steady-1000` profile.
+
+The target stays as written (M7 plan D9, PROGRESS Open 9).
+
+These p99s are far lower than M4's for the same settings as A (795 to 1,371 ms). M4's runs differed in world, length and model, and these sweeps didn't isolate the cause.
+
+## Scorer memory (10 Dec 2026)
+
+Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB). The scorer's 2 GiB limit departs from spec §12.1, which sets "scorer 1.5 GB"; Anirud approved the deviation on 10 Dec 2026.
+
+**The OOM at 9555248.** `make load` ran steady-500, and the scorer container was OOM-killed (exit 137) 222 s into run 3, about 24 minutes and 700,000 payments after it started. The container limit was 1,536 MiB. The JVM was not the cause: heap used about 100 MiB, non-heap about 135 MiB, direct buffers about 1 MiB. The scorer had 72 RocksDB instances (12 stores times 6 partitions) and no RocksDB config setter, so each took Kafka Streams' defaults. Their block-cache capacities summed to 3,600 MiB (50 MiB each), memtables grew from 312 MiB to about 600 MiB, and block-cache usage rose in a line from 0 to 277 MiB over 20 minutes with nothing below 3.6 GiB to stop it. The runner also kept going and ran six more runs against the dead scorer (run 3 itself started with a live one), which M7 now prevents at 27c2201 (`rg-load run` checks `/actuator/health` before each run and the scorer's `process_start_time_seconds` before and after it).
+
+**Attempt 1 (9ef23d9, measured at 27c2201, which includes it).** All stores shared one 256 MiB block cache and a 64 MiB write buffer manager, and the heap cap fell to 40% of the limit. At steady-1000 the container grew from 784 MiB at 94 s to 1,321 MiB at 664 s, and decisions fell to about 800 a second from minute 6 (p99 112,246 ms). Throughput collapsed because 64 MiB shared by 72 stores forced flushes of about 1 MiB, so level-0 files piled up (55 of the 72 stores had a compaction pending) and reads slowed. The memory growth was glibc malloc arenas holding freed RocksDB memory: after the run about 921 MiB of anonymous memory sat in 121 regions of 1 to 64 MiB across 63 threads.
+
+**Attempt 2 (796af88).** The cache is 512 MiB with a 256 MiB write buffer manager inside it, `MaxRAMPercentage` is 25, `MALLOC_ARENA_MAX` is 2, and the scorer's limit is 2 GiB. In a 10-minute steady-1000 soak, container anonymous memory peaked at 995 MiB, block-cache usage reached 511.9 MiB, decisions ran at 996 to 1,002 a second, consumer lag stayed at 4 records or fewer, and no payment was lost or duplicated (p50 244 ms, p99 566 ms). A 30-minute soak at the same commit, three steady-1000 runs, 1.8 million payments, 0 lost and 0 duplicates, showed anonymous memory plateau at 985 to 1,006 MiB from about minute 15 (peak 1,008 MiB). The latency tail was worse and varied: end-to-end p99 was 491, 2,172 and 620 ms across the three runs, and consumer lag reached 783 records in run 2. Stage p99s stayed small, and compactions pending across the stores ranged from 0 to 18 in the soak's samples. Prometheus readings over the soak's 30 minutes at 796af88 show the reorder drain slowing: `kafka_stream_thread_punctuate_latency_max` peaked at 516 ms and `kafka_stream_thread_punctuate_ratio` at 0.5. The old settings (9555248's defaults) were read over the d0e6dcb and f2f6ace sweep windows at 1,000 a second, 06:20 to 06:48 UTC on 10 Dec, on the dev world: punctuate latency maximum 12 to 34 ms, ratio at or under 0.23, and those runs' p99 was 265 and 268 ms (180 s each).
+
+What this shows is only that p99 at 1,000 a second on the full world at 796af88 is higher than the sweeps' 1,000 a second runs on the dev world, and that the reorder drain's latency grew during the soak runs. It does not show why. No old-configuration steady-1000 run exists on the full world, the sweeps used a different world and a 180 s length, and soak3's three runs of the same settings spread from 491 to 2,172 ms at p99. Two untested suspects: tombstone build-up in the reorder stores, and the reorder stores' range scans crossing more level-0 files under the shared write budget. An untested follow-up would be to keep the reorder stores in memory with changelogs.
+
+**A larger budget did not help (796af88 with a 768 MiB cache and a 512 MiB write buffer manager, not committed).** One 10-minute steady-1000 run gave anonymous memory peaking at 1,193 MiB, punctuate latency up to 129 ms, a punctuate ratio up to 0.7 and p99 of 822 ms, with 0 lost and 0 duplicates. The larger write buffer budget did not stop the drain's latency from growing, so the settings stay at 512 MiB and 256 MiB. This is one run, and run-to-run p99 spread is wide.
+
+Memory is now bounded, but §9.7's end-to-end p99 target of 100 ms is still missed. The tail at 1,000 a second on the full world is higher than the sweeps' and its cause is not isolated. These are laptop numbers on synthetic data and are not extrapolated.
 
 ## Alternatives considered
 

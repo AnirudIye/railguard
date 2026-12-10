@@ -1,0 +1,77 @@
+# Load benchmarks
+
+Synthetic data, measured on one laptop. Each number below comes from a simulated world of payments, so it isn't a production claim, and nothing here extrapolates past the hardware a row names.
+
+## Profiles
+
+`rg-load run` replays a generated world into the local stack at a fixed rate and times every decision. Each profile comes from plan D5:
+
+| Profile | Rate | Length | Runs | World |
+| --- | --- | --- | --- | --- |
+| `steady-500` | 500/s | 600 s | 3 | full |
+| `steady-1000` | 1,000/s | 600 s | 3 | full |
+| `step` | 250/s, plus 250/s every 120 s, up to 5,000/s | until it stops | 3 | full |
+| `sweep` | 1,000/s | 180 s | 1 | dev, fixed seed |
+| `demo` | 1,000/s | 120 s | 1 | dev, fresh seed |
+
+The targets from spec 9.7 are an in-service p99 of 5 ms or less, an end-to-end p99 of 100 ms or less at a sustained 1,000/s for 10 minutes, and zero lost or duplicate decisions.
+
+## Running the logged benchmarks
+
+Plug the laptop in, close other work and run `caffeinate -i make load`, which takes about 70 minutes as measured at 2901c1e, up to about 3 hours if the step test runs to 5,000/s. The target empties Kafka and the scorer's state with `make kafka-reset` but keeps the inventory, so the champion model stays deployed. It generates `data/runs/full` if that world is missing, runs `steady-500`, `steady-1000` and `step` three times each, and then writes the table below with `rg-load summary`.
+
+`rg-load run` refuses to start on battery power and checks again before each run, so unplugging the laptop partway through stops the benchmark before its next run. `--allow-battery` overrides the refusal for trial runs, and the results file records the flag; logged results never use it.
+
+All runs of one `rg-load run` share a day cursor: each run takes the next unused sim-days of the world, so no payment is sent twice and event time only moves forward. The runner checks before it starts that the world holds enough days for every run, counting each run as using all the days it might need.
+
+## How latency is measured
+
+End-to-end latency is the time a `read_committed` consumer on the host receives a decision, minus the `rg-sent-at` header the replayer stamped when it sent the payment. Both times come from the host clock. The collector keeps every latency in whole milliseconds, so its percentiles are exact nearest-rank values rather than histogram estimates.
+
+In-service latency is the scorer's `decide` stage, from the feature vector to the decision. Its p99 comes from Prometheus, which estimates it from the stage's histogram buckets over the run's window.
+
+## How the step test stops
+
+Each step lasts 120 s. Payments belong to the step their `rg-sent-at` falls in, and a step is judged 250 ms after it ends; any payment not yet decided by then counts as slower than 250 ms. The test stops at the first step whose p99 passes 250 ms, at the first producer error or DLQ record, when the replayer falls more than 2 s behind its schedule, or at the end of the 5,000/s step. The knee is the highest rate whose step passed before the first failure; the step a run stopped inside never counts toward it.
+
+Each run's `stop_reason` names what stopped it first: `p99`, `driver`, `errors`, `max_rate`, or `end` (a steady run that ran its full length). Steady runs don't stop on errors. Their producer errors and DLQ records show in the results file's `errors` and `dlq_total` fields, as do any that reach a step test after a failed step has already stopped it.
+
+When the replayer can't hold a step's rate, the step test reports the driver as the limit and not the scorer. A run is flagged `driver_limited` when it achieves less than 98% of the rate its schedule asked for, when the replayer fell more than 2 s behind and stopped, or when a step failed and the replayer's worst lag over the whole run passed 1.2 s (1% of a step). The table's Max behind column shows the median run's worst lag, including lags too small to flag, and each run's `max_behind_s` is in the results file.
+
+## Hardware
+
+Every number here was measured on one Apple M5 Pro laptop (15 cores, 24 GB, macOS 27.2.1) running Colima with 8 CPUs and 10 GiB, of which Docker sees 9.7 GiB. The scorer runs in a container limited to 2 GiB, with RocksDB held to a 512 MiB shared cache and a 256 MiB write budget (ADR-010, "Scorer memory"). Each results file records its own hardware, so a row names the machine that produced it.
+
+## Claim rules
+
+These come from spec 15.2 and bind anything written from this folder:
+
+- A latency or throughput number says it was measured on one laptop, names the profile and the commit, and is never extrapolated to production scale.
+- Detection numbers are out-of-time test numbers on synthetic data; none appear here.
+- A missed target is reported with its real number. Against spec 9.7, the in-service p99 target (5 ms) is met, the end-to-end p99 target (100 ms at 1,000/s for 10 minutes) is missed, and zero lost and zero duplicate decisions held in every logged profile run (9 runs at 2901c1e; PROGRESS, M7 entry).
+- Nobody writes "real-time fraud prevention" without "simulated".
+
+## Trying the harness
+
+`make demo-m7` runs the `demo` profile (1,000/s for 120 s, a fresh dev world) against the stack that is up, and prints its latency next to the spec 9.7 targets. It refuses to start on battery power, like `make load`, and it fails if any decision is lost, duplicated or sent to the DLQ, or if no in-service p99 was measured. It is a check that the harness and the dashboard work, and it isn't a logged benchmark: 120 s on the dev world says nothing about the 10-minute full-world profiles.
+
+## Results files
+
+Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds the profile, the commit and whether the working tree had changes, the hardware (CPU, cores, memory, OS, Docker's CPUs and memory, the scorer's Java version, the power source and macOS's thermal notes), the scorer's settings and partitions, and every run with its power source and thermal notes from before and after it. The file is rewritten after each run, so a failure keeps the runs already done, and an existing file is never overwritten: `rg-load run` refuses to start instead. The `median_run` field points at the run with the middle p99, or for `step` the middle knee; `spread` gives the lowest and highest value across the runs. Files record no hostname, user name or serial number.
+
+The table shows each profile's median run. Lost, duplicate and DLQ counts add up all of its runs. A payment that went to the DLQ counts as DLQ, not lost. Timed out counts the runs whose collector stopped waiting before every decision arrived; their lost count can include decisions that were only late. Scorer died counts the runs where the scorer restarted (its `process_start_time_seconds` changed), stopped answering, or reported its stream client not running (health not UP) after the run; the runner stops the sequence at such a run. A run that died is kept in the results file with `scorer_died: true` but is left out of the median and the spread, so the table's latency comes from runs where the scorer lived. If every run of a profile died, the row's latency cells say n/a. `rg-load summary` tables only these profile files; the latency sweep's files are tabled in ADR-010.
+
+<!-- results:start -->
+Synthetic data. Measured on one laptop; not a production claim. Each row is a profile's median run (plan D5); lost, duplicates and DLQ add up all of its runs, and the median skips runs where the scorer died. Timed out counts runs whose collector stopped waiting, so their lost may include late decisions.
+
+| Profile | Date | Commit | Hardware | Runs | Produced | Lost | Duplicates | DLQ | Timed out | p50 ms | p95 ms | p99 ms | p99.9 ms | Max ms | In-service p99 ms | Achieved/s | Knee/s | Stop | Max behind s | Driver-limited | Scorer died |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| steady-1000 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 600,000 | 0 | 0 | 0 | 0 of 3 | 286 | 2,004 | 4,240 | 5,807 | 6,943 | 0.075 | 1,000 | n/a | end | 0.012 | 0 of 3 | 0 of 3 |
+| steady-500 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 239 | 256 | 266 | 558 | 1,127 | 0.083 | 500 | n/a | end | 0.001 | 0 of 3 | 0 of 3 |
+| step | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 30,208 | 0 | 0 | 0 | 0 of 3 | 247 | 296 | 440 | 1,254 | 1,433 | 0.092 | 251 | n/a | p99 | 0.002 | 0 of 3 | 0 of 3 |
+<!-- results:end -->
+
+The `step` row's p99 (440 ms) is the whole run's p99. The judged first step's own p99s were 436, 425 and 417 ms across the three runs (`steps[0].p99`).
+
+
+The table shows each profile's median run. `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread; see PROGRESS Open 9.

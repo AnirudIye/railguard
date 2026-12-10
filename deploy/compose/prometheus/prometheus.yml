@@ -1,8 +1,16 @@
 global:
-  scrape_interval: 15s
+  scrape_interval: 5s
 
 scrape_configs:
   - job_name: scorer
     metrics_path: /actuator/prometheus
     static_configs:
       - targets: ["scorer:8080"]
+  - job_name: registry-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["registry-api:8081"]
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]

@@ -63,6 +63,16 @@ class ArtifactVerifierTest {
   }
 
   @Test
+  void registersEveryRefusalReasonAtZeroBeforeAnyRefusal() {
+    for (String reason : new String[] {"status", "sha256", "meta", "smoke_test"}) {
+      assertThat(
+              meters.get("railguard_model_refused_total").tag("reason", reason).counter().count())
+          .as(reason)
+          .isZero();
+    }
+  }
+
+  @Test
   void verifiesAndLoadsAGoodModel() throws Exception {
     for (String status : new String[] {"APPROVED", "DEPLOYED"}) {
       try (LoadedModel model = verifier.verify(deployment(), meta(status, metaJson), onnx)) {

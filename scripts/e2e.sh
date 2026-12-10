@@ -51,7 +51,7 @@ checks = [
 for name, ok in checks:
     print(f"{'ok  ' if ok else 'FAIL'} {name}")
 print(json.dumps({k: collect[k] for k in ("decisions_total", "unique_uetrs", "duplicate_decisions",
-      "lost", "decisions_by_outcome", "dlq_total", "dlq_by_code", "latency_ms")}, indent=2))
+      "lost", "decisions_by_outcome", "dlq_total", "dlq_by_code")}, indent=2))
 sys.exit(0 if all(ok for _, ok in checks) else 1)
 PY
 

@@ -10,6 +10,7 @@ import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -39,6 +40,7 @@ public final class ScorerTopology {
       MeterRegistry meters,
       ModelHolder holder) {
     FeatureSpec spec = FeatureSpec.load();
+    AtomicLong entriesKept = meters.gauge("railguard_dedupe_entries", new AtomicLong());
     Topology topology = new Topology();
     topology.addSource(
         "inbound", new StringDeserializer(), new ByteArrayDeserializer(), props.topics().inbound());
@@ -46,7 +48,7 @@ public final class ScorerTopology {
         "ingest", () -> new IngestProcessor(ingest, wallClock, meters), "inbound");
     topology.addProcessor(
         DEDUPE,
-        () -> new UetrDedupeProcessor(DEDUPE_STORE, props.dedupeRetention(), meters),
+        () -> new UetrDedupeProcessor(DEDUPE_STORE, props.dedupeRetention(), meters, entriesKept),
         "ingest");
     topology.addStateStore(
         Stores.keyValueStoreBuilder(

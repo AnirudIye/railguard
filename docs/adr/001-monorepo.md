@@ -125,6 +125,7 @@ Looked up on Docker Hub on 30 Nov 2026. Each image is pinned by its multi-arch i
 | postgres | `postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9` |
 | objectstore, objectstore-init | `chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d` |
 | prometheus | `prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06` |
+| pushgateway | `prom/pushgateway:v1.11.5@sha256:bf6442633f6129d3e3f9861fa14c77bc012d74b33a1dd213d7b458b89ce3cc5d` |
 | grafana | `grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d` |
 | scorer | `eclipse-temurin:21-jre` (see the Java section) |
 | registry-api | `python:3.12-slim` (see the Java section's image note) |
