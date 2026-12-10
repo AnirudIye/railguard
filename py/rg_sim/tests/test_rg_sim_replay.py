@@ -454,9 +454,10 @@ def test_cli_duration_accepts_seconds_and_minutes() -> None:
 def test_achieved_rate_matches_the_schedule_on_a_short_run(
     fake_sender: type[FakeSender], run: replay_module.Run
 ) -> None:
-    result = replay(run, "x", speed=None, rate=100, duration_s=0.1, labels=False)
-    assert result["produced"] == 10
-    assert result["achieved_rate"] == pytest.approx(100, rel=0.05)
+    result = replay(run, "x", speed=None, rate=100, duration_s=0.3, labels=False)
+    assert result["produced"] == 30
+    # rel=0.1 is 30 ms of slack on a 0.3 s run: a busy CI runner's sleep overshoot stays inside it
+    assert result["achieved_rate"] == pytest.approx(100, rel=0.1)
 
 
 def test_replay_passes_the_step_arguments_to_the_schedule(

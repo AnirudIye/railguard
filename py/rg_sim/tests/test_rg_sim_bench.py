@@ -69,7 +69,11 @@ def test_needed_payments_for_the_step_profile() -> None:
 
 
 def _run(p50: int, p99: int, rate: float, knee: float | None = None) -> dict[str, Any]:
-    return {"latency_ms": {"p50": p50, "p99": p99}, "achieved_rate": rate, "knee_rate": knee}
+    return {
+        "latency_ms": {"p50": p50, "p95": p99 - 1, "p99": p99},
+        "achieved_rate": rate,
+        "knee_rate": knee,
+    }
 
 
 def test_steady_median_is_the_middle_p99_and_spread_is_min_max() -> None:
@@ -454,7 +458,7 @@ def fake_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
         from_day, to_day = cursor.take(needed_payments(profile))
         cursor.advance_past(to_day)
         calls.append((profile.name, n, from_day, to_day))
-        latency = {"p50": 30 + n, "p90": 50, "p99": 80 + n, "p999": 95, "max": 120}
+        latency = {"p50": 30 + n, "p90": 50, "p95": 70, "p99": 80 + n, "p999": 95, "max": 120}
         return {
             "run_id": f"w1-{profile.name}-{n}",
             "produced": 120_000,
@@ -627,7 +631,7 @@ def test_the_table_counts_dlq_and_flags_runs_whose_collector_timed_out() -> None
         "duplicate_decisions": 0,
         "dlq_total": 1,
         "timed_out": True,
-        "latency_ms": {"p50": 30, "p99": 80, "p999": 95, "max": 120},
+        "latency_ms": {"p50": 30, "p95": 60, "p99": 80, "p999": 95, "max": 120},
         "in_service_p99_ms": 0.012,
         "achieved_rate": 999.9,
         "knee_rate": None,
@@ -647,6 +651,7 @@ def test_the_table_counts_dlq_and_flags_runs_whose_collector_timed_out() -> None
     }
     cells = _cells(bench.render_table([result]))
     assert (cells["Lost"], cells["DLQ"], cells["Timed out"]) == ("3", "1", "1 of 2")
+    assert cells["p95 ms"] == "60"
 
 
 def test_update_readme_needs_both_markers(tmp_path: Path) -> None:
@@ -710,6 +715,34 @@ def test_a_scorer_that_stops_answering_after_a_run_is_marked_dead(
     assert run["scorer_died"] is True
 
 
+def test_a_stream_client_that_stops_inside_a_live_jvm_is_marked_dead_and_stops_the_sequence(
+    fake_replay: FakeReplay, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _steady_pacing(fake_replay)
+    world = tmp_path / "world"
+    world.mkdir()
+    (world / "manifest.json").write_text(json.dumps({"run_id": "w1"}))
+    monkeypatch.setattr(bench, "day_counts", lambda w: {d: 5_000 for d in range(1, 10)})
+    monkeypatch.setattr(bench, "hwinfo", lambda: HARDWARE)
+    monkeypatch.setattr(bench, "git_state", lambda: ("abc1234def5678", False))
+    monkeypatch.setattr(bench, "scorer_settings", lambda bootstrap: {})
+
+    def stream_dies_in_run_2(n: int) -> None:
+        if n == 2:
+            fake_replay.healthy = False  # same start time: the JVM lives, health goes DOWN
+
+    fake_replay.during_replay = stream_dies_in_run_2
+    # run 2's pre-check passed (healthy until its replay), so only the post-run check can see it
+    with pytest.raises(ScorerDown, match="run 2"):
+        run_bench(
+            world, [DEMO], from_day=1, out=tmp_path / "out", allow_battery=False, bootstrap="b"
+        )
+    assert len(fake_replay.calls) == 2
+    (path,) = (tmp_path / "out").glob("*.json")
+    saved = json.loads(path.read_text())
+    assert [run["scorer_died"] for run in saved["runs"]] == [False, True]
+
+
 def test_the_table_flags_runs_where_the_scorer_died() -> None:
     ok = _run(30, 80, 999.9) | {"scorer_died": False}
     died = _run(30, 900, 10.0) | {"scorer_died": True}
@@ -761,9 +794,9 @@ def test_the_table_publishes_no_latency_when_every_run_died() -> None:
     }  # fmt: skip
     cells = _cells(bench.render_table([result]))
     assert cells["Scorer died"] == "1 of 1"
-    assert [cells[c] for c in ("p50 ms", "p99 ms", "p99.9 ms", "Max ms", "In-service p99 ms")] == [
-        "n/a"
-    ] * 5
+    assert [
+        cells[c] for c in ("p50 ms", "p95 ms", "p99 ms", "p99.9 ms", "Max ms", "In-service p99 ms")
+    ] == ["n/a"] * 6
 
 
 class _Reply:

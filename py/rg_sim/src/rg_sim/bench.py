@@ -377,7 +377,8 @@ def run_profile(
         )
     end_ms = _now_ms()
     # A scorer that restarted (a new start time) or won't answer lost its state or its decisions.
-    scorer_died = scorer_start_time() != started_at
+    # A live JVM whose stream client stopped (health DOWN) has lost its decisions too.
+    scorer_died = scorer_start_time() != started_at or not scorer_healthy()
     if sent["last_day"] is not None:
         cursor.advance_past(sent["last_day"])
     driver_limited, stop_reason = _verdict(profile, sent, summary)
@@ -547,6 +548,7 @@ COLUMNS = (
     "DLQ",
     "Timed out",
     "p50 ms",
+    "p95 ms",
     "p99 ms",
     "p99.9 ms",
     "Max ms",
@@ -590,6 +592,7 @@ def render_table(results: Sequence[Mapping[str, Any]]) -> str:
             _cell(sum(run["dlq_total"] for run in runs)),
             f"{sum(bool(run['timed_out']) for run in runs)} of {len(runs)}",
             _cell(latency["p50"]),
+            _cell(latency["p95"]),
             _cell(latency["p99"]),
             _cell(latency["p999"]),
             _cell(latency["max"]),

@@ -2,9 +2,10 @@
 # M7 MVP demo (spec 14): the load harness and the runtime dashboard, live. Generates a fresh-seed dev
 # world, opens the runtime dashboard (unless CI is set), runs rg-load's `demo` profile (1,000
 # payments a second for 120 s) into the stack that is already up, prints the latency next to spec
-# 9.7's targets, and asserts that nothing was lost or duplicated and that every runtime panel's
-# first query returned data from Prometheus. Prometheus and Grafana are recreated first, so they
-# run this checkout's config on a stack that was started earlier. The scorer decides with whatever
+# 9.7's targets, and asserts that nothing was lost or duplicated and that each runtime panel's first
+# query returned data from Prometheus (the DLQ and dropped-duplicates panels are
+# exempt). Prometheus and Grafana are recreated first, so they run this checkout's config on a stack
+# that was started earlier. The scorer decides with whatever
 # model the inventory serves (rules only when it is empty). Exits non-zero on any failed check.
 # Synthetic data, measured on one laptop. Set DEMO_SEED to reproduce a run.
 set -euo pipefail
@@ -46,7 +47,7 @@ fi
 
 echo
 echo "== 5. Latency against spec 9.7's targets, then lost and duplicates"
-uv run python - "$results" <<'PY' || fail "a target check failed (see above)"
+uv run python - "$results" <<'PY' || exit 1  # the check prints its own "M7 demo FAILED" line
 import json
 import sys
 
@@ -80,7 +81,7 @@ echo
 echo "== 6. Each runtime panel's first query returns data from Prometheus"
 # The run's window, so the e2e histogram counts although its Pushgateway group is deleted at the end.
 sleep 10 # one scrape interval after the last push
-uv run python - "$results" <<'PY' || fail "a runtime panel is empty"
+uv run python - "$results" <<'PY' || exit 1  # the check prints its own "M7 demo FAILED" line
 import json
 import sys
 import urllib.parse
