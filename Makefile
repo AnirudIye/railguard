@@ -6,7 +6,7 @@ GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load
+	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -124,6 +124,9 @@ demo-m5:
 
 demo-m6:
 	scripts/demo-m6.sh
+
+demo-m7: up
+	scripts/demo-m7.sh
 
 # The logged load runs (M7 plan D4, D5): about 3 hours. Plug the laptop in, close other work and run
 # it as caffeinate -i make load; rg-load run refuses to start on battery.

@@ -38,6 +38,23 @@ Each run's `stop_reason` names what stopped it first: `p99`, `driver`, `errors`,
 
 When the replayer can't hold a step's rate, the step test reports the driver as the limit and not the scorer. A run is flagged `driver_limited` when it achieves less than 98% of the rate its schedule asked for, when the replayer fell more than 2 s behind and stopped, or when a step failed and the replayer's worst lag over the whole run passed 1.2 s (1% of a step). The table's Max behind column shows the median run's worst lag, including lags too small to flag, and each run's `max_behind_s` is in the results file.
 
+## Hardware
+
+Every number here was measured on one Apple M5 Pro laptop (15 cores, 24 GB, macOS 27.2.1) running Colima with 8 CPUs and 10 GiB, of which Docker sees 9.7 GiB. The scorer runs in a container limited to 2 GiB, with RocksDB held to a 512 MiB shared cache and a 256 MiB write budget (ADR-010, "Scorer memory"). Each results file records its own hardware, so a row names the machine that produced it.
+
+## Claim rules
+
+These come from spec 15.2 and bind anything written from this folder:
+
+- A latency or throughput number says it was measured on one laptop, names the profile and the commit, and is never extrapolated to production scale.
+- Detection numbers are out-of-time test numbers on synthetic data; none appear here.
+- A missed target is reported with its real number. Against spec 9.7, the in-service p99 target (5 ms) is met, the end-to-end p99 target (100 ms at 1,000/s for 10 minutes) is missed, and zero lost and zero duplicate decisions held in every run (PROGRESS, M7 entry).
+- Nobody writes "real-time fraud prevention" without "simulated".
+
+## Trying the harness
+
+`make demo-m7` runs the `demo` profile (1,000/s for 120 s, a fresh dev world) against the stack that is up, and prints its latency next to the spec 9.7 targets. It is a check that the harness and the dashboard work, and it isn't a logged benchmark: 120 s on the dev world says nothing about the 10-minute full-world profiles.
+
 ## Results files
 
 Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds the profile, the commit and whether the working tree had changes, the hardware (CPU, cores, memory, OS, Docker's CPUs and memory, the scorer's Java version, the power source and macOS's thermal notes), the scorer's settings and partitions, and every run with its power source and thermal notes from before and after it. The file is rewritten after each run, so a failure keeps the runs already done, and an existing file is never overwritten: `rg-load run` refuses to start instead. The `median_run` field points at the run with the middle p99, or for `step` the middle knee; `spread` gives the lowest and highest value across the runs. Files record no hostname, user name or serial number.
