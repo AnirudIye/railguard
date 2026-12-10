@@ -47,7 +47,7 @@ Synthetic data. 50,000 dev-world payments from sim-day 15 on 6 partitions, a fre
 
 **The defaults are a 10 ms commit interval and a 100 ms grace (M4); M7's sweeps below kept them.** Two measured settings stay under the 0.1% target at §9.7's 1,000 payments a second: a 300 ms grace at a 100 ms commit, and a 100 ms grace at a 10 ms commit. The second has a third of the first's p50 (245 against 726 ms) and a lower p95. Its p99 was higher in this run (1,317 against 1,119 ms), but each latency row is one run, and p99 at one setting varies widely between runs: the defaults measured 795 ms and 1,371 ms in two earlier runs. The §9.7 latency target (p99 at most 100 ms) is missed with or without the buffer: three exactly-once sub-topologies, plus the decisions commit the reader waits for, cost about 600 ms at p99 with no buffer at all.
 
-Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed, and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. M7's 10-minute load test settles whether the scorer sustains 1,000 a second (PROGRESS Open).
+Throughput falls a little. `make demo-m4` replayed 127,483 payments at max speed, and the scorer decided 3,445 a second end to end, against 4,112 at a 100 ms commit with no buffer. M7's 10-minute load test settled it: `steady-1000` was sustained with 0 lost at commit 2901c1e (PROGRESS Open 10), although not within 100 ms.
 
 **An order fix found while measuring.** Accounts' first-seen times took whichever record arrived first, and their last-payment times the latest arrival. One reordering of an account's first records then put its age off for every later payment, without counting as late (25.9% of payments at one setting, with only 116 late events). First seen is now a minimum, and the last times maxima, so they don't depend on arrival order.
 
@@ -68,7 +68,7 @@ Synthetic data, measured on one laptop:
   1. Empty Kafka and the scorer's state (`make kafka-reset up`).
   2. Measure the mismatch with `measure-m4.py partitions` on the 50,000-payment slice from sim-day 15 above, sent at 1,000 payments a second. The d0e6dcb and f2f6ace runs recorded the slice's send rate: 1,000 a second for every setting (50,000 payments in 49.999 s). The d2faa87 run didn't record it.
   3. Run rg-load's `sweep` profile: 1,000 payments a second for 180 s (180,000 payments) from sim-day 18 of a dev world with seed 20270105.
-- **Setup:** 6 partitions and 3 stream threads. The inventory was empty, so every decision was rules only.
+- **Setup:** 6 partitions and 3 stream threads. The inventory was empty, so every decision was rules only. All three sweeps (d2faa87, d0e6dcb and f2f6ace) ran before the scorer's memory change (9ef23d9): no RocksDB config setter, a 1,536 MiB limit and `MaxRAMPercentage=75`. The mismatch was re-measured at HEAD with the memory change (below).
 - **Latency:** host-clock receipt minus `rg-sent-at`, exact nearest-rank, `sweep` profile.
 - **Repeats:** one run per setting, except A (three runs) and G (two).
 
@@ -93,6 +93,8 @@ Every row had 0 lost, 0 duplicate and 0 DLQ records, and every load run achieved
 What was measured, exactly: graces of 0, 20, 30, 50, 75 and 100 ms at a 10 ms commit; a 5 ms commit at graces of 30 and 50 ms; a 2 ms commit at a 50 ms grace; and a 50 ms fetch wait only at a 100 ms grace and a 10 ms commit. Every other row used a 500 ms fetch wait.
 
 **The defaults stay at A: a 100 ms grace, a 10 ms commit interval and a 500 ms fetch wait.**
+
+- **Re-measured after the memory change.** At commit 7f7a97e (scorer code as at 2901c1e, shipped defaults A, 2 GiB limit, RocksDB bounded to a 512 MiB cache and 256 MiB write budget), after `make kafka-reset` and `make up`, `measure-m4.py partitions` on the same 50,000-payment slice left 11 of 50,000 payments with a feature off (0.022%, under the 0.1% limit), sent at 1,000 payments a second (50.0 s, achieved 999.99). The three features were `cdt_in_count_1h` (11), `cdt_in_count_24h` (11) and `cdt_distinct_senders_24h` (9). Synthetic data, measured on one Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, plugged in.
 
 - **G doesn't hold the limit.** In its first run (d0e6dcb), G (a 50 ms grace with a 5 ms commit) left 16 of 50,000 payments with a feature off (0.032%). Its repeat (f2f6ace) left 99 (0.198%), over the 0.1% limit. Its latency barely moved between the two runs: p99 156 and 157 ms, p99.9 532 and 544 ms, max 712 and 724 ms. G was the default for one commit (f2f6ace) and was set back to A when its repeat failed.
 - **The mismatch moves far more between runs than the latency does.** Over A's three runs, p99 ranged from 265 to 279 ms (14 ms), p99.9 from 285 to 399 ms and max from 326 to 514 ms, while the payments with a feature off ranged from 4 to 20. G's count went from 16 to 99. One run under the limit therefore doesn't show that a setting stays under it.

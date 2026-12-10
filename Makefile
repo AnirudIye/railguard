@@ -128,7 +128,8 @@ demo-m6:
 demo-m7: up
 	scripts/demo-m7.sh
 
-# The logged load runs (M7 plan D4, D5): about 3 hours. Plug the laptop in, close other work and run
+# The logged load runs (M7 plan D4, D5): about 70 minutes as measured at 2901c1e, up to about 3 hours
+# if the step test runs to 5,000/s. Plug the laptop in, close other work and run
 # it as caffeinate -i make load; rg-load run refuses to start on battery.
 load: kafka-reset up
 	[ -f data/runs/full/manifest.json ] || uv run rg-sim generate --config sim/configs/full.yaml --out data/runs/full

@@ -18,7 +18,7 @@ The targets from spec 9.7 are an in-service p99 of 5 ms or less, an end-to-end p
 
 ## Running the logged benchmarks
 
-Plug the laptop in, close other work and run `caffeinate -i make load`, which takes about 3 hours. The target empties Kafka and the scorer's state with `make kafka-reset` but keeps the inventory, so the champion model stays deployed. It generates `data/runs/full` if that world is missing, runs `steady-500`, `steady-1000` and `step` three times each, and then writes the table below with `rg-load summary`.
+Plug the laptop in, close other work and run `caffeinate -i make load`, which takes about 70 minutes as measured at 2901c1e, up to about 3 hours if the step test runs to 5,000/s. The target empties Kafka and the scorer's state with `make kafka-reset` but keeps the inventory, so the champion model stays deployed. It generates `data/runs/full` if that world is missing, runs `steady-500`, `steady-1000` and `step` three times each, and then writes the table below with `rg-load summary`.
 
 `rg-load run` refuses to start on battery power and checks again before each run, so unplugging the laptop partway through stops the benchmark before its next run. `--allow-battery` overrides the refusal for trial runs, and the results file records the flag; logged results never use it.
 
@@ -48,7 +48,7 @@ These come from spec 15.2 and bind anything written from this folder:
 
 - A latency or throughput number says it was measured on one laptop, names the profile and the commit, and is never extrapolated to production scale.
 - Detection numbers are out-of-time test numbers on synthetic data; none appear here.
-- A missed target is reported with its real number. Against spec 9.7, the in-service p99 target (5 ms) is met, the end-to-end p99 target (100 ms at 1,000/s for 10 minutes) is missed, and zero lost and zero duplicate decisions held in every run (PROGRESS, M7 entry).
+- A missed target is reported with its real number. Against spec 9.7, the in-service p99 target (5 ms) is met, the end-to-end p99 target (100 ms at 1,000/s for 10 minutes) is missed, and zero lost and zero duplicate decisions held in every logged profile run (9 runs at 2901c1e; PROGRESS, M7 entry).
 - Nobody writes "real-time fraud prevention" without "simulated".
 
 ## Trying the harness
@@ -59,16 +59,16 @@ These come from spec 15.2 and bind anything written from this folder:
 
 Each profile writes `bench/results/<date>-<commit>-<profile>.json`. A file holds the profile, the commit and whether the working tree had changes, the hardware (CPU, cores, memory, OS, Docker's CPUs and memory, the scorer's Java version, the power source and macOS's thermal notes), the scorer's settings and partitions, and every run with its power source and thermal notes from before and after it. The file is rewritten after each run, so a failure keeps the runs already done, and an existing file is never overwritten: `rg-load run` refuses to start instead. The `median_run` field points at the run with the middle p99, or for `step` the middle knee; `spread` gives the lowest and highest value across the runs. Files record no hostname, user name or serial number.
 
-The table shows each profile's median run. Lost, duplicate and DLQ counts add up all of its runs. A payment that went to the DLQ counts as DLQ, not lost. Timed out counts the runs whose collector stopped waiting before every decision arrived; their lost count can include decisions that were only late. Scorer died counts the runs where the scorer's `process_start_time_seconds` changed or it stopped answering after the run; the runner stops the sequence at such a run. A run that died is kept in the results file with `scorer_died: true` but is left out of the median and the spread, so the table's latency comes from runs where the scorer lived. If every run of a profile died, the row's latency cells say n/a. `rg-load summary` tables only these profile files; the latency sweep's files are tabled in ADR-010.
+The table shows each profile's median run. Lost, duplicate and DLQ counts add up all of its runs. A payment that went to the DLQ counts as DLQ, not lost. Timed out counts the runs whose collector stopped waiting before every decision arrived; their lost count can include decisions that were only late. Scorer died counts the runs where the scorer restarted (its `process_start_time_seconds` changed), stopped answering, or reported its stream client not running (health not UP) after the run; the runner stops the sequence at such a run. A run that died is kept in the results file with `scorer_died: true` but is left out of the median and the spread, so the table's latency comes from runs where the scorer lived. If every run of a profile died, the row's latency cells say n/a. `rg-load summary` tables only these profile files; the latency sweep's files are tabled in ADR-010.
 
 <!-- results:start -->
 Synthetic data. Measured on one laptop; not a production claim. Each row is a profile's median run (plan D5); lost, duplicates and DLQ add up all of its runs, and the median skips runs where the scorer died. Timed out counts runs whose collector stopped waiting, so their lost may include late decisions.
 
-| Profile | Date | Commit | Hardware | Runs | Produced | Lost | Duplicates | DLQ | Timed out | p50 ms | p99 ms | p99.9 ms | Max ms | In-service p99 ms | Achieved/s | Knee/s | Stop | Max behind s | Driver-limited | Scorer died |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| steady-1000 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 600,000 | 0 | 0 | 0 | 0 of 3 | 286 | 4,240 | 5,807 | 6,943 | 0.075 | 1,000 | n/a | end | 0.012 | 0 of 3 | 0 of 3 |
-| steady-500 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 239 | 266 | 558 | 1,127 | 0.083 | 500 | n/a | end | 0.001 | 0 of 3 | 0 of 3 |
-| step | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 30,208 | 0 | 0 | 0 | 0 of 3 | 247 | 440 | 1,254 | 1,433 | 0.092 | 251 | n/a | p99 | 0.002 | 0 of 3 | 0 of 3 |
+| Profile | Date | Commit | Hardware | Runs | Produced | Lost | Duplicates | DLQ | Timed out | p50 ms | p95 ms | p99 ms | p99.9 ms | Max ms | In-service p99 ms | Achieved/s | Knee/s | Stop | Max behind s | Driver-limited | Scorer died |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| steady-1000 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 600,000 | 0 | 0 | 0 | 0 of 3 | 286 | 2,004 | 4,240 | 5,807 | 6,943 | 0.075 | 1,000 | n/a | end | 0.012 | 0 of 3 | 0 of 3 |
+| steady-500 | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 239 | 256 | 266 | 558 | 1,127 | 0.083 | 500 | n/a | end | 0.001 | 0 of 3 | 0 of 3 |
+| step | 2026-12-10 | 2901c1e | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 30,208 | 0 | 0 | 0 | 0 of 3 | 247 | 296 | 440 | 1,254 | 1,433 | 0.092 | 251 | n/a | p99 | 0.002 | 0 of 3 | 0 of 3 |
 <!-- results:end -->
 
 The table shows each profile's median run. `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread; see PROGRESS Open 9.
