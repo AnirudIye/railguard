@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.railguard.scorer.features.WindowedRole.Role;
 import com.railguard.scorer.features.WindowedRole.Summary;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
@@ -60,6 +62,30 @@ class WindowedRoleTest {
 
   private void add(long t, String uetr, String cp, long cents, boolean newPayee) {
     roles.add("A", Role.OUT, t, uetr, cp, cents, newPayee);
+  }
+
+  @Test
+  void anEmptyWindowIsNotScanned() {
+    // At hop 1 a creditor's empty OUT window sits just before its IN events, and a RocksDB seek
+    // there steps over every IN event the day window has deleted (ADR-010).
+    List<String> calls = new ArrayList<>();
+    roles =
+        new WindowedRole(
+            ReorderBufferTest.recording(events, calls),
+            store("roles"),
+            store("counterparties"),
+            H,
+            DAY,
+            late::incrementAndGet);
+    at(T0);
+    add(T0, "u1", "B", 100, true);
+    Summary s = at(T0 + 2 * DAY); // both windows still hold u1: it is scanned and evicted
+    assertThat(s.count1h()).isZero();
+    assertThat(s.count24h()).isZero();
+    assertThat(size(events)).isZero();
+    calls.clear();
+    at(T0 + 3 * DAY);
+    assertThat(calls).doesNotContain("range");
   }
 
   @Test
