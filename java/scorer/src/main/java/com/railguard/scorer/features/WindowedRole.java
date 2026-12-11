@@ -126,21 +126,28 @@ public final class WindowedRole {
     }
     int count1h = s.count1h();
     long sum1h = s.sum1hCents();
-    for (KeyValue<Bytes, byte[]> kv : between(prefix, s.advancedTo() - hourMs, t - hourMs)) {
-      count1h--;
-      sum1h -= Event.fromBytes(kv.value).cents();
+    // Every stored event in a window is counted, so an empty one has nothing to leave. Skipping its
+    // range matters at hop 1: a creditor's empty OUT window sits just before its IN events, and a
+    // RocksDB seek there steps over every IN event the day window deleted (ADR-010).
+    if (count1h > 0) {
+      for (KeyValue<Bytes, byte[]> kv : between(prefix, s.advancedTo() - hourMs, t - hourMs)) {
+        count1h--;
+        sum1h -= Event.fromBytes(kv.value).cents();
+      }
     }
     int count24h = s.count24h();
     long sum24h = s.sum24hCents();
     int distinct = s.distinct24h();
     int newPayees = s.newPayees24h();
-    for (KeyValue<Bytes, byte[]> kv : between(prefix, s.advancedTo() - dayMs, t - dayMs)) {
-      Event e = Event.fromBytes(kv.value);
-      count24h--;
-      sum24h -= e.cents();
-      newPayees -= e.newPayee() ? 1 : 0;
-      distinct -= changeMultiplicity(prefix, e.counterparty(), -1) == 0 ? 1 : 0;
-      events.delete(kv.key);
+    if (count24h > 0) {
+      for (KeyValue<Bytes, byte[]> kv : between(prefix, s.advancedTo() - dayMs, t - dayMs)) {
+        Event e = Event.fromBytes(kv.value);
+        count24h--;
+        sum24h -= e.cents();
+        newPayees -= e.newPayee() ? 1 : 0;
+        distinct -= changeMultiplicity(prefix, e.counterparty(), -1) == 0 ? 1 : 0;
+        events.delete(kv.key);
+      }
     }
     Summary next =
         new Summary(t, count1h, sum1h, count24h, sum24h, distinct, newPayees, s.lastMs());
