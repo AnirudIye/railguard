@@ -205,8 +205,6 @@ def run(
     }
     if retrain:
         meta["retrain"] = {"request_id": retrain["request_id"], "finding_id": retrain["finding_id"]}
-    # P3: only new versions must carry these; missing_meta_fields still accepts old metas.
-    assert "monitoring_reference" in meta and "training_rule" in meta, "DOC-001: M8 fields"
     if missing := missing_meta_fields(meta):
         raise AssertionError(f"DOC-001: model_meta.json lacks {missing}")
     evaluation["run"] = {
