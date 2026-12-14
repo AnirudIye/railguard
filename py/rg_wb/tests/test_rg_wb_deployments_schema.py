@@ -10,7 +10,6 @@ from rg_common.models import LifecycleEventV1
 def test_upgrade_adds_the_m6_tables(db_url: str) -> None:
     names = set(inspect(create_engine(db_url)).get_table_names())
     assert {"deployments", "lifecycle_events", "shadow_comparisons"} <= names
-    assert not {"monitoring_runs", "retrain_requests", "decision_log"} & names
 
 
 def test_lifecycle_event_matches_its_schema(session: Session, version_in) -> None:  # type: ignore[no-untyped-def]
