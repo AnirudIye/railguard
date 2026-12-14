@@ -65,7 +65,9 @@ same timeline.
 - Days 85 to 99: v1 is champion. "Latest closed sim-day" advances by one per day. "Score PSI"
   stays under 0.10, and "Early recall against test recall" stays near the test line.
 - Day 100: structuring starts. Nothing changes on screen yet: early recall covers payments 7 to 13
-  days old, and structuring labels arrive about 12 days after the payment.
+  days old, and fraud labels arrive days to weeks after the payment. In the full world as of
+  sim-day 116, the median delay from payment to fraud label was 18 days, over all matured
+  labelled fraud of every type (synthetic data, measured offline on one laptop).
 - First HIGH breach: `close-day` opens a HIGH finding ("Open findings by severity") and queues a
   retrain request. The script prints `finding #<id> opened: HIGH <metric>`.
 - Release: the worker holds the request until 50 fraud labels have arrived for payments after the
@@ -108,20 +110,47 @@ fraud rates), with the full world's drift strength from sim-day 81, live start (
 80, and the same script. A 66-day as-of left v1 eight training days, and v1 failed CAL-001, so the
 smoke world starts at 80. The smoke world never plants a finding.
 
+## Label noise and the age limit
+
+The retrain worker trains v2 on matured payments plus the recent payments that are still inside
+the 30-day maturity window. Recent payments with a fraud label by the as-of day are trained as
+fraud. Recent payments without one are trained as legitimate, so fraud whose label arrives later
+is trained as legitimate. The drift is recent fraud, so this hits it directly. In the full world
+as of sim-day 116, an offline measurement found 7,849 structuring payments trained as legitimate
+this way. Synthetic data, measured on one laptop, offline scoring at commit 3bccc2f.
+
+The recent legitimate rows are there because of the age limit. In this synthetic world, account
+age tracks the calendar, so recent payments come from older accounts than the matured training
+payments do. Given recent fraud but no recent legitimate payments, the model learns "older account
+means fraud" and fails CAL-001 and STAB-001. The recent legitimate rows remove that shortcut, and they bring the label noise above
+with them. So v2 can detect less fraud live than v1, and the full mode's early-recall check can
+exit non-zero.
+
 ## Measured so far
 
-One smoke run, synthetic data, measured on one laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB
-(Docker sees 9.7 GiB)), at commit 61eea02 plus this change, on battery power:
+These are smoke-world numbers only. The full run is not measured yet.
 
-- Generating the world, training v1 and passing its validation, and replaying and logging days 1 to
-  79 (1,514,921 payments, 4,058 labels) took 459 s from the script's start.
-- Each live day after that (about 20,000 payments) took 13 to 20 s.
-- v1's test recall at `t_hold` was 0.593. Early recall on sim-day 80, the day before the drift, was
-  0.320, a HIGH breach. So in the smoke world the first HIGH finding opens on the first live day and
-  says nothing about the drift.
-- The worker released the request on sim-day 87 by the 50-label rule and submitted v2 the same day.
-- v2 failed validation: DATA-002 (789 rows after the as-of day minus maturity), DATA-003, CAL-001
-  (slope 1.382) and STAB-001 (6.609). DATA-002 and DATA-003 count the labelled recent fraud that the
-  M8 training rule (A3) adds to the train split. The gate refused v2, and the run stopped there.
+One smoke run (`make demo-smoke`, the profile in "The smoke world" above), synthetic data,
+measured on one laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), at
+commit 3bccc2f, on AC power:
 
-The full run is not measured yet.
+- The script exited 0 after 1,491 s.
+- Generating the world, training and validating v1, and replaying and logging days 1 to 79
+  (1,514,921 payments, 4,058 labels) took 472 s from the script's start.
+- Each live day (about 15,000 to 30,000 payments) took 12 to 23 s. Days when the worker trained a
+  model took longer: 258 s on sim-day 87 (v2, then its validation and shadow) and 245 s on
+  sim-day 104 (v3).
+- v1's test recall at `t_hold` was 0.593. The first HIGH breach (early recall) came on sim-day 80,
+  the day before the drift. So in the smoke world the first HIGH finding says nothing about the
+  drift.
+- The worker released the request on sim-day 87 by the 50-label rule and submitted v2 the same
+  day. v2 passed validation. DATA-002 and DATA-003 allowed 789 recent fraud rows and 576,046
+  recent legitimate rows in train, as its training rule declares.
+- After 3 shadow days, the shadow comparison on sim-day 90 covered 3 sim-days: agreement 0.9997,
+  score PSI 1.763, early recall NA for both models (0 labels). v2 became champion on sim-day 90.
+- The decisions on days 90 and 91 had no lost payment and no duplicate.
+- Early recall fell from 0.461 (v1, sim-day 90, 206 labels) to 0.006 (v2, sim-day 111, 798
+  labels). The ground-truth structuring recall fell from 0.089 (423 of 4,736, days 81 to 90) to
+  0.000 (0 of 10,560, days 91 to 111).
+- The worker trained and submitted v3 on sim-day 104. The demo does not validate or promote it.
+- This run predates the early-recall check, so it does not show full mode's exit on it.
