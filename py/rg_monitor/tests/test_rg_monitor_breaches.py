@@ -85,3 +85,10 @@ def test_dlq_over_half_percent_is_medium() -> None:
 def test_matured_metrics_never_breach() -> None:
     t = today(matured_recall=0.0, matured_precision=0.0, duplicates=9)
     assert breaches(t, None, REF) == ([], [])
+
+
+def test_exact_boundaries() -> None:
+    b, notes = breaches(today(score_psi=0.25), None, REF)
+    assert b == [] and notes
+    for rate in (0.0025, 0.01):
+        assert breaches(today(hold_rate=rate), {"hold_rate": rate}, REF)[0] == []

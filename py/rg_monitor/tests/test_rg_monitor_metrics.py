@@ -4,7 +4,13 @@ import numpy as np
 import polars as pl
 
 from rg_common.drift import bin_edges, shares
-from rg_monitor.metrics import day_metrics
+from rg_monitor.breaches import breaches
+from rg_monitor.metrics import (
+    day_metrics,
+    early_recall_days,
+    labels_known_by,
+    select_window,
+)
 
 NAMES = ["a", "b"]
 RNG = np.random.default_rng(0)
@@ -113,3 +119,24 @@ def test_empty_label_window_is_na() -> None:
     assert m["early_recall"] is None and "early_recall" in m["na"]
     assert m["early_recall_labels"] == 0
     assert m["matured_precision"] is None and "matured_precision" in m["na"]
+
+
+def test_early_recall_window_and_drop() -> None:
+    d = 30
+    assert early_recall_days(d) == (17, 23)
+    allf = pl.concat(
+        [
+            frame(["HOLD"], day=day, prefix=f"p{day}_")
+            for day in (16, 17, 23, 24)  # 24 is d-6: too recent
+        ]
+    )
+    win = select_window(allf, d)
+    assert sorted(win["sim_day"].to_list()) == [17, 23]
+    lab = labels([("p17_0", True, 25), ("p23_0", True, 31)])
+    known = labels_known_by(lab, d)
+    assert known["uetr"].to_list() == ["p17_0"]  # label_sim_day 31 is not known on day 30
+    m = run(frame(["ALLOW"]), win, EMPTY, known)
+    assert m["early_recall"] == 1.0 and m["early_recall_labels"] == 1
+    # 0.5 against a test recall of 0.8 is a 37.5% drop: HIGH
+    b, _ = breaches({"early_recall": 0.5}, None, REF)
+    assert [(x.metric, x.severity.value) for x in b] == [("early_recall", "HIGH")]

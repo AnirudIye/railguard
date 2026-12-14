@@ -9,6 +9,23 @@ import polars as pl
 
 from rg_common.drift import psi_from_shares, shares
 
+# §11.2: the 7-day window ending 7 days before the closed day: (13, 7) days back.
+EARLY_RECALL_WINDOW = (13, 7)
+
+
+def early_recall_days(sim_day: int) -> tuple[int, int]:
+    """First and last sim day of the early-recall window for a closed day, inclusive."""
+    return sim_day - EARLY_RECALL_WINDOW[0], sim_day - EARLY_RECALL_WINDOW[1]
+
+
+def select_window(frame: pl.DataFrame, sim_day: int) -> pl.DataFrame:
+    lo, hi = early_recall_days(sim_day)
+    return frame.filter(pl.col("sim_day").is_between(lo, hi))
+
+
+def labels_known_by(labels: pl.DataFrame, sim_day: int) -> pl.DataFrame:
+    return labels.filter(pl.col("label_sim_day") <= sim_day)
+
 
 def _psi(values: np.ndarray, ref: dict[str, Any], floor: float) -> float | None:
     v = psi_from_shares(
