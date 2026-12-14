@@ -6,7 +6,7 @@ GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7
+	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7 demo demo-smoke
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -127,6 +127,15 @@ demo-m6:
 
 demo-m7: up
 	scripts/demo-m7.sh
+
+# The drift demo (spec 11.5, M8): from an empty inventory and empty Kafka, one sim day at a time on
+# the full world. Hours, unattended: plug the laptop in. demo-smoke tells the same story on a
+# 111-day dev-sized world in under 30 minutes (docs/demo-script.md).
+demo: inventory-reset kafka-reset up
+	caffeinate -i uv run python scripts/demo.py --config sim/configs/full.yaml
+
+demo-smoke: inventory-reset kafka-reset up
+	caffeinate -i uv run python scripts/demo.py --config sim/configs/dev.yaml --smoke
 
 # The logged load runs (M7 plan D4, D5): about 70 minutes as measured at 2901c1e, up to about 3 hours
 # if the step test runs to 5,000/s. Plug the laptop in, close other work and run

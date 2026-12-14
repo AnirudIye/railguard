@@ -54,3 +54,22 @@ def structuring_by_day(run_dir: Path, flagged: Collection[str], from_day: int) -
         "labelled": int(days["labelled"].sum()),
         "recall": int(days["held"].sum()) / n if n else None,
     }
+
+
+def structuring_recall(
+    run_dir: Path, decisions: pl.DataFrame, days: tuple[int, int]
+) -> dict[str, Any]:
+    """Ground truth for the drift demo's honesty appendix: the share of STRUCTURING payments on
+    sim days days[0] to days[1] that `decisions` (uetr, decision) held or blocked."""
+    flagged = decisions.filter(pl.col("decision") != "ALLOW")["uetr"].to_list()
+    rows = [
+        r for r in structuring_by_day(run_dir, flagged, days[0])["by_day"] if r["day"] <= days[1]
+    ]
+    n, held = sum(r["payments"] for r in rows), sum(r["held"] for r in rows)
+    return {
+        "note": NOTE,
+        "days": list(days),
+        "payments": n,
+        "held": held,
+        "recall": held / n if n else None,
+    }

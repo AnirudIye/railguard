@@ -8,7 +8,7 @@ import yaml
 from rg_common.contracts import CONTRACTS_DIR
 from rg_sim.config import SimConfig
 from rg_sim.world import build
-from rg_wb.report.honesty import structuring_by_day
+from rg_wb.report.honesty import structuring_by_day, structuring_recall
 
 
 def test_structuring_by_day_counts_and_recall(tmp_path: Path) -> None:
@@ -26,3 +26,15 @@ def test_structuring_by_day_counts_and_recall(tmp_path: Path) -> None:
     assert 0 < none["labelled"] < none["payments"]
     assert structuring_by_day(tmp_path, everything, from_day=1)["recall"] == 1.0
     assert structuring_by_day(tmp_path, [], from_day=13)["payments"] == 0
+
+    # structuring_recall: the champion's decisions (HOLD or BLOCK count) over a day range
+    by_day = {r["day"]: r["payments"] for r in none["by_day"]}
+    first = min(by_day)
+    decisions = pl.DataFrame({"uetr": everything, "decision": "HOLD"})
+    one = structuring_recall(tmp_path, decisions, (first, first))
+    assert one["payments"] == by_day[first] and one["recall"] == 1.0
+    assert one["days"] == [first, first] and "note" in one
+    allowed = decisions.with_columns(decision=pl.lit("ALLOW"))
+    assert structuring_recall(tmp_path, allowed, (1, 12))["recall"] == 0.0
+    assert structuring_recall(tmp_path, allowed, (1, 12))["payments"] == none["payments"]
+    assert structuring_recall(tmp_path, decisions, (13, 20))["recall"] is None
