@@ -111,12 +111,14 @@ def run(
     search_sample: float = 0.25,
     artifacts_dir: Path = Path("artifacts"),
     recent_positives: bool = False,
+    recent_negatives: bool = False,
     recency_weight_days: int = 0,
     retrain: dict[str, Any] | None = None,
 ) -> Path:
     """Train, evaluate and export model v<N>; returns the new artifacts/v<N> folder."""
     rule: dict[str, Any] = {
         "recent_positives": recent_positives,
+        "recent_negatives": recent_negatives,
         "recency_weight_days": recency_weight_days,
     }
     dataset = build_dataset(run_dir, as_of_day, **rule)

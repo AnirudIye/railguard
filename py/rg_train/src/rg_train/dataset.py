@@ -84,13 +84,18 @@ def build_dataset(
     maturity_days: int = MATURITY_DAYS,
     *,
     recent_positives: bool = False,
+    recent_negatives: bool = False,
     recency_weight_days: int = 0,
 ) -> Dataset:
     """The dataset as of sim-day as_of_day; raises ValueError naming any failed data check.
 
-    The training rule (M8 A3): with recent_positives, immature payments with a label known by T
-    join train as `recent` fraud rows; valid and test stay matured-only. weight is 2 for recent
-    rows and for train rows in the newest recency_weight_days train days, else 1."""
+    The training rule (M8 A3, A8): with recent_positives, immature payments with a label known by
+    T join train as `recent` fraud rows; with recent_negatives too, so do the other immature
+    payments (no label known by T) as `recent` non-fraud rows. Valid and test stay matured-only.
+    weight is 1 for recent negatives; 2 for recent positives and for matured train rows in the
+    newest recency_weight_days train days; else 1."""
+    if recent_negatives and not recent_positives:
+        raise ValueError("recent_negatives needs recent_positives")
     splits = Splits.for_as_of(as_of_day, maturity_days)
     manifest = json.loads((run_dir / "manifest.json").read_text())
     if manifest.get("days") is not None and splits.test[1] > manifest["days"]:
@@ -112,7 +117,7 @@ def build_dataset(
             recent=pl.col("event_ms") > cutoff,
         )
         .filter(
-            pl.col("recent") & pl.col("is_fraud")
+            pl.col("recent") & (pl.col("is_fraud") | recent_negatives)
             | ~pl.col("recent") & pl.col("day").is_between(splits.train[0], splits.test[1])
         )
         .with_columns(
@@ -132,8 +137,10 @@ def build_dataset(
             "split",
             "recent",
             weight=pl.when(
-                pl.col("recent")
-                | ((pl.col("split") == "train") & (split > splits.train[1] - recency_weight_days))
+                pl.col("recent") & pl.col("is_fraud")
+                | ~pl.col("recent")
+                & (pl.col("split") == "train")
+                & (split > splits.train[1] - recency_weight_days)
             )
             .then(2.0)
             .otherwise(1.0)

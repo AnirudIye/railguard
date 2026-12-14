@@ -275,6 +275,23 @@ def test_recency_weight_doubles_newest_14_train_days(tmp_path: Path) -> None:
     assert data.frame["weight"].dtype == pl.Float64
 
 
+def test_recent_negatives_join_train_only_at_weight_1(tmp_path: Path) -> None:
+    recent_run(tmp_path)
+    a3 = build_dataset(tmp_path, 85, recent_positives=True, recency_weight_days=14)
+    data = build_dataset(
+        tmp_path, 85, recent_positives=True, recent_negatives=True, recency_weight_days=14
+    )
+    new = data.frame.filter(pl.col("recent") & ~pl.col("is_fraud"))
+    # 7 is unlabelled, 8 is labelled only after T: both are negatives as of T
+    assert new["uetr"].to_list() == [uetr(7), uetr(8)]
+    assert new["split"].to_list() == ["train", "train"] and new["weight"].to_list() == [1.0, 1.0]
+    old = data.frame.filter(~pl.col("uetr").is_in([uetr(7), uetr(8)]))
+    assert old.equals(a3.frame)  # A3 positive, matured rows, weights, valid and test unchanged
+    assert data.sha256 != a3.sha256
+    with pytest.raises(ValueError, match="recent_positives"):
+        build_dataset(tmp_path, 85, recent_negatives=True)
+
+
 def test_default_build_hash_unchanged(dev_run: Path, tmp_path: Path) -> None:
     data = build_dataset(dev_run, as_of_day=60)
     assert data.sha256 == "d935acf9907e3514560eb86a8f90dec91285457f36332164e3b2ef78820c72c8"

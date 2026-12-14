@@ -6,9 +6,11 @@ import joblib
 import pytest
 from sqlalchemy.orm import Session, object_session
 
-from rg_common.inventory import ModelVersion
+from rg_common.inventory import Model, ModelVersion
 from rg_common.objectstore import IntegrityError
 from rg_common.settings import Settings
+from rg_train.run import run
+from rg_train.submit import submit
 from rg_wb.evidence import Evidence, gather, load_artifacts, submitted_sha256
 from rg_wb.metrics import COMPARED, compare
 from rg_wb.suite import load_thresholds
@@ -113,3 +115,16 @@ def test_dataset_hash_mismatch_is_reported(
     submitted.meta = submitted.meta | {"dataset_sha256": "0" * 64}
     session.commit()
     assert gathered(submitted, s3, settings).dataset_matches is False
+
+
+def test_evidence_rebuilds_a_recent_negatives_dataset(
+    settings: Settings, session: Session, s3: Any, registered: Model, small_run: Path,
+    tmp_path: Path,
+) -> None:  # fmt: skip
+    out = run(small_run, 60, developer="anirud.dev", seed=5, trials=1, artifacts_dir=tmp_path,
+              recent_positives=True, recent_negatives=True, recency_weight_days=14)  # fmt: skip
+    version = submit(out, session, s3, "railguard", developer="anirud.dev")
+    session.commit()
+    ev = gathered(version, s3, settings)
+    assert ev.dataset_matches is True
+    assert (ev.dataset.frame["recent"] & ~ev.dataset.frame["is_fraud"]).any()

@@ -34,7 +34,11 @@ def test_reference_matches_validation_split(small_run: Path, small_artifacts: Pa
         assert abs(sum(f["expected"]) - 1) < 1e-9
     recall = ref["test_recall_at_t_hold"]
     assert recall is None or 0 <= recall <= 1
-    assert meta["training_rule"] == {"recent_positives": False, "recency_weight_days": 0}
+    assert meta["training_rule"] == {
+        "recent_positives": False,
+        "recent_negatives": False,
+        "recency_weight_days": 0,
+    }
 
 
 def test_shares_and_psi_from_shares() -> None:
@@ -47,13 +51,20 @@ def test_shares_and_psi_from_shares() -> None:
 
 def test_evidence_rebuilds_with_training_rule(small_run: Path, tmp_path: Path) -> None:
     out = run(small_run, 60, developer="anirud.dev", seed=5, trials=1,
-              artifacts_dir=tmp_path, recent_positives=True, recency_weight_days=14,
-              retrain={"request_id": 3, "finding_id": 4})  # fmt: skip
+              artifacts_dir=tmp_path, recent_positives=True, recent_negatives=True,
+              recency_weight_days=14, retrain={"request_id": 3, "finding_id": 4})  # fmt: skip
     meta = json.loads((out / "model_meta.json").read_text())
-    assert meta["training_rule"] == {"recent_positives": True, "recency_weight_days": 14}
+    assert meta["training_rule"] == {
+        "recent_positives": True,
+        "recent_negatives": True,
+        "recency_weight_days": 14,
+    }
     assert meta["retrain"] == {"request_id": 3, "finding_id": 4}
     rebuilt = build_dataset(small_run, meta["label_as_of_day"], **meta["training_rule"])
     assert rebuilt.sha256 == meta["dataset_sha256"]
     assert rebuilt.frame["recent"].sum() > 0
+    assert (rebuilt.frame["recent"] & ~rebuilt.frame["is_fraud"]).sum() > 0
+    rule_a3 = meta["training_rule"] | {"recent_negatives": False}
+    assert build_dataset(small_run, 60, **rule_a3).sha256 != meta["dataset_sha256"]
     assert build_dataset(small_run, 60).sha256 != meta["dataset_sha256"]
     assert pytest.approx(1.0) == sum(meta["monitoring_reference"]["score"]["expected"])

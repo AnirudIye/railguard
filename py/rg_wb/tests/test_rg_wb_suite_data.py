@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -11,7 +12,15 @@ from rg_train.dataset import Dataset, Splits
 from rg_train.labels import DAY_MS, run_start_ms
 from rg_wb.evidence import Evidence
 from rg_wb.suite import TESTS, load_thresholds
-from rg_wb.suite.data import a3_rows, data_001, data_002, data_003, data_004, data_005
+from rg_wb.suite.data import (
+    a3_rows,
+    data_001,
+    data_002,
+    data_003,
+    data_004,
+    data_005,
+    recent_negative_rows,
+)
 
 
 def as_of_ms(ds: Dataset, small_run: Path) -> int:
@@ -193,3 +202,73 @@ def test_a3_row_labelled_after_the_as_of_day_fails(dev_dataset: Dataset, small_r
     assert allowed.len() == 0
     assert data_002(frame, as_of, maturity, allowed).status is TestStatus.FAIL
     assert data_003(frame, dev_dataset.splits, allowed).status is TestStatus.FAIL
+
+
+def test_recent_negatives_pass_data_002_and_003_with_a3_positives(
+    dev_dataset: Dataset, small_run: Path
+) -> None:
+    as_of, maturity = as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days
+    first2 = pl.int_range(pl.len()) < 2
+    # rows 0-1 become A3 positives, rows 2-4 immature unlabelled negatives
+    frame = _recent(dev_dataset, as_of, 5, fraud=False).with_columns(
+        is_fraud=pl.when(first2).then(True).otherwise(pl.col("is_fraud"))
+    )
+    labels = _labels(frame, 2, as_of)
+    a3, neg = (
+        a3_rows(frame, as_of, maturity, labels),
+        recent_negative_rows(frame, as_of, maturity, labels),
+    )
+    assert (a3.len(), neg.len()) == (2, 3)
+    out = data_002(frame, as_of, maturity, a3, neg)
+    assert out.status is TestStatus.PASS and out.value == 0
+    assert "except 2 A3 positives and 3 recent negatives" in str(out.threshold)
+    assert out.details["a3_rows_allowed"] == 2 and out.details["recent_negatives_allowed"] == 3
+    out3 = data_003(frame, dev_dataset.splits, a3, neg)
+    assert out3.status is TestStatus.PASS and out3.details["recent_negatives_allowed"] == 3
+    # without recent negatives in the rule, the same negatives fail
+    assert data_002(frame, as_of, maturity, a3).value == 3
+    assert data_003(frame, dev_dataset.splits, a3).status is TestStatus.FAIL
+
+
+def test_recent_negative_lookalikes_still_fail(dev_dataset: Dataset, small_run: Path) -> None:
+    as_of, maturity = as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days
+    after = _recent(dev_dataset, as_of, 2, fraud=False).with_columns(
+        event_ms=pl.when(pl.int_range(pl.len()) < 2).then(as_of + 1).otherwise(pl.col("event_ms")),
+    )
+    for frame, labelled in (
+        (after, 0),  # created after the as-of day
+        (_recent(dev_dataset, as_of, 2, fraud=False, split="valid"), 0),  # not in train
+        (_recent(dev_dataset, as_of, 2, fraud=False), 2),  # a fraud label known by T
+        (_recent(dev_dataset, as_of, 2), 0),  # fraud flag without a label known by T
+    ):
+        labels = _labels(frame, labelled, as_of)
+        a3 = a3_rows(frame, as_of, maturity, labels)
+        neg = recent_negative_rows(frame, as_of, maturity, labels)
+        out = data_002(frame, as_of, maturity, a3, neg)
+        assert out.status is TestStatus.FAIL and out.value == 2
+        assert data_003(frame, dev_dataset.splits, a3, neg).status is TestStatus.FAIL
+
+
+def test_data_002_and_003_allow_recent_negatives_only_when_the_rule_says_so(
+    small_evidence: Evidence,
+) -> None:
+    ds = small_evidence.dataset
+    as_of = run_start_ms(small_evidence.run_dir) + ds.as_of_day * DAY_MS
+    frame = _recent(ds, as_of, 2, fraud=False)
+    assert not ds.frame.head(2)["is_fraud"].any()  # no label known by T
+    thresholds = load_thresholds()
+    for rule, want in (
+        ({}, TestStatus.FAIL),
+        ({"recent_positives": True}, TestStatus.FAIL),
+        ({"recent_positives": True, "recent_negatives": True}, TestStatus.PASS),
+    ):
+        ev = replace(
+            small_evidence,
+            dataset=replace(ds, frame=frame),
+            artifacts=replace(
+                small_evidence.artifacts,
+                meta=small_evidence.artifacts.meta | {"training_rule": rule},
+            ),
+        )
+        assert TESTS["DATA-002"].run(ev, thresholds).status is want, rule
+        assert TESTS["DATA-003"].run(ev, thresholds).status is want, rule

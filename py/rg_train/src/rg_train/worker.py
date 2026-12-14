@@ -64,6 +64,7 @@ def run_and_submit(
     artifacts_dir: Path,
     recent_positives: bool,
     recency_weight_days: int,
+    recent_negatives: bool = False,
     retrain: dict[str, Any],
     seed: int = 20270104,
     trials: int = 30,
@@ -80,6 +81,7 @@ def run_and_submit(
         trials=trials,
         artifacts_dir=artifacts_dir,
         recent_positives=recent_positives,
+        recent_negatives=recent_negatives,
         recency_weight_days=recency_weight_days,
         retrain=retrain,
     )
@@ -175,6 +177,7 @@ def poll_once(
                 developer=Settings().rg_developer_identity,  # type: ignore[call-arg]
                 artifacts_dir=artifacts,
                 recent_positives=True,
+                recent_negatives=True,  # M8 A8
                 recency_weight_days=RECENCY_DAYS,
                 retrain={"request_id": rid, "finding_id": finding_id},
             )
