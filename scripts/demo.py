@@ -11,8 +11,9 @@ kafka-reset up). The script then:
    submits, validates, approves and promotes it to champion (first-model exemption) as the
    validator;
 2. restarts the monitor with RG_MONITOR_AUTO_CLOSE=0 (it closes days itself, so serve and the CLI
-   never race), replays days 1 to live-start - 1 at --speed max, and waits until decision_log plus
-   dlq_log hold every payment of those days and label_log every label;
+   never race), replays days 1 to live-start - 1 at --speed max 3 days at a time, and after each
+   chunk waits until decision_log plus dlq_log hold every payment of those days and label_log
+   every label;
 3. for each day from the live-start day to the last: replays it, waits the same way, runs
    rg-monitor close-day and rg-train worker --once on the host (R3), and, before the next day
    replays, validates, approves and shadows a SUBMITTED challenger, or compares a shadow with 3
@@ -52,6 +53,7 @@ COMPOSE = ["docker", "compose", "--env-file", ".env", "-f", "deploy/compose/dock
 MODEL = "fraud_gbm"
 LIVE_START_DAY = 85  # G1
 SHADOW_DAYS = 3  # Tier 1 (spec 11.3)
+WARMUP_CHUNK_DAYS = 3  # warm-up days per replay; keeps hop-1's unread backlog well under 1 GiB
 WAIT_S = 600  # the wait for the monitor's logs: 10 minutes without a new row
 # The smoke world: dev.yaml's population and fraud, long enough to train on (an as-of day needs
 # 14 warm-up + 15 + 30 maturity days, rg_train.dataset.Splits; at as-of 66, 8 train days, v1
@@ -549,7 +551,10 @@ class Demo:
         flag = sh(*COMPOSE, "exec", "-T", "monitor", "printenv", "RG_MONITOR_AUTO_CLOSE").strip()
         if flag != "0":
             raise DemoError(f"the monitor runs with RG_MONITOR_AUTO_CLOSE={flag}, not 0")
-        self.replay(run_dir, 1, live - 1)
+        # A few days at a time: at --speed max the whole warm-up outran the scorer and hop-1's
+        # 1 GiB retention dropped unread records (PROGRESS Open 22).
+        for first in range(1, live, WARMUP_CHUNK_DAYS):
+            self.replay(run_dir, first, min(first + WARMUP_CHUNK_DAYS - 1, live - 1))
 
         print(f"\n== 3. Days {live}-{days}, one at a time")
         failed = None
