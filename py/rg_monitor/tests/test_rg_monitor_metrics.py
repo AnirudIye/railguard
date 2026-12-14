@@ -127,16 +127,20 @@ def test_early_recall_window_and_drop() -> None:
     allf = pl.concat(
         [
             frame(["HOLD"], day=day, prefix=f"p{day}_")
-            for day in (16, 17, 23, 24)  # 24 is d-6: too recent
+            for day in (16, 17, 20, 23, 24)  # 24 is d-6: too recent
         ]
     )
     win = select_window(allf, d)
-    assert sorted(win["sim_day"].to_list()) == [17, 23]
-    lab = labels([("p17_0", True, 25), ("p23_0", True, 31)])
+    assert sorted(win["sim_day"].to_list()) == [17, 20, 23]
+    lab = labels(
+        [("p17_0", True, 25), ("p20_0", True, 30), ("p23_0", True, 31), ("p24_0", True, 25)]
+    )
     known = labels_known_by(lab, d)
-    assert known["uetr"].to_list() == ["p17_0"]  # label_sim_day 31 is not known on day 30
+    assert sorted(known["uetr"].to_list()) == ["p17_0", "p20_0", "p24_0"]  # 30 known, 31 not
     m = run(frame(["ALLOW"]), win, EMPTY, known)
-    assert m["early_recall"] == 1.0 and m["early_recall_labels"] == 1
+    assert (
+        m["early_recall"] == 1.0 and m["early_recall_labels"] == 2
+    )  # d-6 payment p24_0 is labelled but out of the window
     # 0.5 against a test recall of 0.8 is a 37.5% drop: HIGH
     b, _ = breaches({"early_recall": 0.5}, None, REF)
     assert [(x.metric, x.severity.value) for x in b] == [("early_recall", "HIGH")]
