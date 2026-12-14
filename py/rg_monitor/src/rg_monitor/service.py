@@ -52,7 +52,7 @@ LATEST_CLOSED = Gauge(
 )
 DRIFT = Gauge(
     "railguard_monitor_drift",
-    "Score PSI and feature CSI of each version's latest monitoring run.",
+    "Drift, hold rate, early and test recall of each version's latest monitoring run.",
     ["model_version", "mode", "metric", "feature"],
 )
 
@@ -125,7 +125,7 @@ def refresh_gauges(engine: Engine) -> set[int]:
     with engine.connect() as conn:
         latest = conn.execute(
             text(
-                "SELECT DISTINCT ON (r.version_id, r.mode) v.version, r.mode, r.metrics "
+                "SELECT DISTINCT ON (r.version_id, r.mode) v.version, r.mode, r.metrics, v.meta "
                 "FROM monitoring_runs r JOIN model_versions v ON v.id = r.version_id "
                 "ORDER BY r.version_id, r.mode, r.sim_day DESC"
             )
@@ -134,11 +134,17 @@ def refresh_gauges(engine: Engine) -> set[int]:
     if not latest:
         return days
     DRIFT.clear()
-    for version, mode, metrics in latest:
+    for version, mode, metrics, meta in latest:
         if metrics.get("score_psi") is not None:
             DRIFT.labels(str(version), mode, "score_psi", "").set(metrics["score_psi"])
         for feature, value in (metrics.get("csi") or {}).items():
             DRIFT.labels(str(version), mode, "csi", feature).set(value)
+        for metric in ("hold_rate", "early_recall", "early_recall_labels"):
+            if metrics.get(metric) is not None:  # NA stays absent, never 0
+                DRIFT.labels(str(version), mode, metric, "").set(metrics[metric])
+        test_recall = (meta.get("monitoring_reference") or {}).get("test_recall_at_t_hold")
+        if test_recall is not None:
+            DRIFT.labels(str(version), mode, "test_recall", "").set(test_recall)
     LATEST_CLOSED.set(max(days))
     return days
 

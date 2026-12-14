@@ -10,7 +10,7 @@ import pytest
 DASHBOARDS = Path(__file__).resolve().parents[3] / "deploy/compose/grafana/dashboards"
 UIDS = ["railguard-runtime", "railguard-model-health"]
 
-# The M7 plan's metric table, plus the histograms' series.
+# The M7 plan's metric table, the histograms' series and the M8 monitor's gauges.
 KNOWN = {
     "railguard_stage_seconds_bucket",
     "railguard_stage_seconds_count",
@@ -30,6 +30,10 @@ KNOWN = {
     "railguard_open_findings",
     "railguard_lifecycle_outbox_pending",
     "railguard_inventory_up",
+    "railguard_monitor_drift",
+    "railguard_monitor_labels_total",
+    "railguard_monitor_lag_records",
+    "railguard_monitor_latest_closed_day",
     "rg_load_e2e_latency_seconds_bucket",
     "rg_load_e2e_latency_seconds_count",
     "rg_load_e2e_latency_seconds_sum",

@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from prometheus_client import REGISTRY
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
@@ -12,6 +13,7 @@ from typer.testing import CliRunner
 from rg_common.drift import bin_edges, shares
 from rg_common.inventory import (
     AuditLog,
+    DeploymentMode,
     Finding,
     Model,
     ModelVersion,
@@ -266,3 +268,27 @@ def test_close_day_cli_prints_a_line_per_run(
     assert result.exit_code == 0, result.output
     assert result.output.startswith("sim day 85 v1 CHAMPION: volume 1000, score PSI ")
     assert result.output.rstrip().endswith("1 breach(es)")
+
+
+def test_refresh_gauges_exports_hold_recall_and_test_recall(
+    session: Session, v1: ModelVersion
+) -> None:
+    metrics = {"score_psi": 0.3, "csi": {"a": 0.4}, "hold_rate": 0.005, "early_recall": None,
+               "early_recall_labels": 0}  # fmt: skip
+    session.add(MonitoringRun(version_id=v1.id, sim_day=86, mode=DeploymentMode.CHAMPION,
+                              metrics=metrics, breaches=[]))  # fmt: skip
+    session.commit()
+    service.refresh_gauges(session.get_bind())  # type: ignore[arg-type]
+
+    def gauge(metric: str, feature: str = "") -> float | None:
+        return REGISTRY.get_sample_value(
+            "railguard_monitor_drift",
+            {"model_version": "1", "mode": "CHAMPION", "metric": metric, "feature": feature},
+        )
+
+    assert gauge("hold_rate") == 0.005
+    assert gauge("early_recall_labels") == 0
+    assert gauge("test_recall") == 0.8
+    assert gauge("score_psi") == 0.3
+    assert gauge("csi", "a") == 0.4
+    assert gauge("early_recall") is None  # NA stays absent, never 0
