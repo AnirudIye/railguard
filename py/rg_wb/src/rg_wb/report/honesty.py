@@ -1,12 +1,16 @@
 """The report appendix's ground-truth numbers (spec 10.7 section 11; M5 plan D11), from
-rg_train.honesty.test_split_summary, which alone reads the simulator's gt_ columns. This module
-may name them (G8) but reads none; the appendix prints the numbers under honesty.NOTE."""
+rg_train.honesty.test_split_summary, and the drift dry run's structuring line (M8 Task 4). This
+module may read the simulator's gt_ columns (G8); everything it returns is ground truth, printed
+under honesty.NOTE."""
 
+from collections.abc import Collection
+from pathlib import Path
 from typing import Any
 
 import polars as pl
 
-from rg_train.honesty import test_split_summary
+from rg_train.honesty import NOTE, test_split_summary
+from rg_train.labels import DAY_MS, epoch_ms, run_start_ms
 from rg_wb.evidence import Evidence
 
 
@@ -21,3 +25,32 @@ def honesty_numbers(ev: Evidence) -> dict[str, Any]:
     return test_split_summary(
         ev.run_dir, ev.artifacts.meta["label_as_of_day"], uetrs.to_list(), held
     )
+
+
+def structuring_by_day(run_dir: Path, flagged: Collection[str], from_day: int) -> dict[str, Any]:
+    """Ground truth for the drift dry run: STRUCTURING payments on each sim day from from_day,
+    how many carry a label (whenever it arrives), and the share held or blocked (flagged)."""
+    start = run_start_ms(run_dir)
+    labelled = pl.read_parquet(run_dir / "labels.parquet", columns=["uetr"])["uetr"]
+    days = (
+        pl.scan_parquet(run_dir / "payments.parquet")
+        .filter(pl.col("gt_fraud_type") == "STRUCTURING")
+        .select("uetr", day=(epoch_ms("created_at") - start) // DAY_MS + 1)
+        .filter(pl.col("day") >= from_day)
+        .collect()
+        .with_columns(
+            labelled=pl.col("uetr").is_in(labelled.implode()),
+            held=pl.col("uetr").is_in(pl.Series(list(flagged), dtype=pl.String).implode()),
+        )
+        .group_by("day")
+        .agg(payments=pl.len(), labelled=pl.col("labelled").sum(), held=pl.col("held").sum())
+        .sort("day")
+    )
+    n = int(days["payments"].sum())
+    return {
+        "note": NOTE,
+        "by_day": days.to_dicts(),
+        "payments": n,
+        "labelled": int(days["labelled"].sum()),
+        "recall": int(days["held"].sum()) / n if n else None,
+    }

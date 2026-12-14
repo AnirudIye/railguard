@@ -26,7 +26,7 @@ from rg_sim.config import SimConfig
 from rg_sim.injectors.app_scam import app_incidents
 from rg_sim.injectors.ato import ato_incidents
 from rg_sim.injectors.mule import IncidentLog, build_rings
-from rg_sim.injectors.structuring import recruit_structuring_rings
+from rg_sim.injectors.structuring import extra_proceeds, recruit_structuring_rings
 from rg_sim.labels import LABEL_SCHEMA, draw_labels
 from rg_sim.population import Population, build_population
 
@@ -175,6 +175,12 @@ def build(config: SimConfig, out_dir: Path) -> dict[str, Any]:
             ato_incidents(day, pop, balances, active, rng, config, tz, log, R001_AMOUNT_CENTS)
         )
         buckets.add(app_incidents(day, pop, active, rng, config, tz, log, R001_AMOUNT_CENTS))
+        if drifting:
+            buckets.add(
+                extra_proceeds(
+                    day, pop, rings, structuring_rings, rng, config, log, R001_AMOUNT_CENTS
+                )
+            )
         events = buckets.pop(day)
         if events.height == 0:
             events = pl.DataFrame(schema=EVENT_SCHEMA | GT_SCHEMA)
@@ -276,7 +282,8 @@ def _fraud_summary(out_dir: Path, labels: pl.DataFrame, log: IncidentLog) -> dic
     )
     reported = dict(labels.group_by("fraud_type").len().iter_rows())
     return {
-        "incidents_by_type": {"ATO": log.counts["ATO"], "APP_SCAM": log.counts["APP_SCAM"]},
+        "incidents_by_type": {"ATO": log.counts["ATO"], "APP_SCAM": log.counts["APP_SCAM"]}
+        | ({"STRUCTURING": log.counts["STRUCTURING"]} if log.counts["STRUCTURING"] else {}),
         "payments_by_type": by_type,
         "reported_share_by_type": {k: reported.get(k, 0) / n for k, n in by_type.items()},
     }

@@ -12,14 +12,22 @@ across 3-6 hops (see mule.forward_chain), labelled STRUCTURING. No hop sends mor
 and an amount too small for one piece stays where it is.
 It should shift amount ratios, hourly counts and fan-in, and lower the champion's recall: what
 the monitor must catch.
+
+Strength (M8 A1): ATO and APP proceeds alone are small (most single payments are under one
+piece), so drift.extra_proceeds_per_day adds, each drifting day, a Poisson number of batches of
+money the old mule rings already cashed out: an old ring's cash-out account sends 4-12 times the
+threshold through a structuring ring, the same way (pieces, 3-6 hops), labelled STRUCTURING.
 """
 
 from collections import Counter
+from datetime import timedelta
 
 import numpy as np
+import polars as pl
 
+from rg_sim.behaviour import DAY_MS
 from rg_sim.config import SimConfig
-from rg_sim.injectors.mule import Ring
+from rg_sim.injectors.mule import IncidentLog, Ring, forward_chain, fraud_frame
 from rg_sim.population import Population
 
 STRUCTURING_RINGS = 2
@@ -65,3 +73,41 @@ def recruit_structuring_rings(
         members = np.array([pool.pop() for _ in range(size)], dtype=np.int64)
         recruited.append(Ring(next_id + k, members, int(cash_outs.pop()), structuring=True))
     return recruited
+
+
+def extra_proceeds(
+    day: int,
+    pop: Population,
+    rings: list[Ring],
+    structuring_rings: list[Ring],
+    rng: np.random.Generator,
+    config: SimConfig,
+    log: IncidentLog,
+    threshold_cents: int,
+) -> pl.DataFrame:
+    """The day's drift.extra_proceeds_per_day batches. Draws nothing at the default 0, so worlds
+    that don't set it are unchanged."""
+    mean = config.drift.extra_proceeds_per_day
+    usable = [r for r in structuring_rings if r.open_members(pop, day).size > 0]
+    if mean == 0 or not rings or not usable:
+        return fraud_frame([])
+    day_ms = int((config.start + timedelta(days=day)).timestamp() * 1000)
+    chains = []
+    for _ in range(int(rng.poisson(mean))):
+        source = rings[int(rng.integers(len(rings)))].cash_out
+        ring = usable[int(rng.integers(len(usable)))]
+        amount = int(threshold_cents * rng.uniform(4, 12))
+        chains.append(
+            forward_chain(
+                ring,
+                pop,
+                source,
+                day_ms + int(rng.integers(0, DAY_MS)),
+                amount,
+                rng,
+                day=day,
+                scenario_id=log.next_id("STRUCTURING"),
+                threshold_cents=threshold_cents,
+            )
+        )
+    return pl.concat([fraud_frame([]), *chains])

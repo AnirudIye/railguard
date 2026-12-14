@@ -68,6 +68,9 @@ class Drift(_Strict):
     enabled: bool
     start_day: int = Field(ge=1)
     scenario: Literal["structuring"]
+    # Batches of old mule proceeds sent through the structuring rings each day (Poisson mean, M8
+    # A1). Left out of config.json at 0, so worlds that don't set it keep their config hash.
+    extra_proceeds_per_day: float = Field(default=0.0, ge=0, exclude_if=lambda v: v == 0)
 
 
 class SimConfig(_Strict):

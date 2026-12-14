@@ -1,5 +1,5 @@
 #!/bin/bash
-# M3 MVP demo (spec 14): model v1, offline. Generates the full 120-day world unless the one in
+# M3 MVP demo (spec 14): model v1, offline. Generates the full 130-day world unless the one in
 # data/runs/full already matches sim/configs/full.yaml, then runs rg-train run as of sim-day 85:
 # the dataset, a seeded search, calibration and thresholds, both baselines, the out-of-time
 # evaluation and the ONNX export checked against scikit-learn (PAR-001), into a new
@@ -22,7 +22,7 @@ echo
 if [ "$want" = "$have" ]; then
   echo "== 1. Full world: $run already matches sim/configs/full.yaml, so it is reused"
 else
-  echo "== 1. Generate the full world: 120 sim-days, about 105,000 accounts and 23 million payments"
+  echo "== 1. Generate the full world: 130 sim-days, about 105,000 accounts and 25 million payments"
   uv run rg-sim generate --config sim/configs/full.yaml --out "$run"
 fi
 

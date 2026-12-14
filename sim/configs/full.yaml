@@ -1,7 +1,7 @@
 # The world behind every reported metric (spec 7.2). Synthetic data only.
 seed: 20270104
 start: "2027-01-04T00:00:00Z"
-days: 120
+days: 130 # 120 in the spec; M8 A4: the drift story needs to day 127 (Task 4 dry run)
 accounts:
   retail: 90000
   business: 10000
@@ -25,3 +25,4 @@ drift:
   enabled: true
   start_day: 100
   scenario: structuring
+  extra_proceeds_per_day: 16 # M8 A1: smallest tried that the monitor catches by day 110 (Task 4)
