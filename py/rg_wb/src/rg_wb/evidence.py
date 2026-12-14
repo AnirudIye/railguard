@@ -103,7 +103,7 @@ def gather(
     artifacts = load_artifacts(version, client, settings.s3_bucket, eval_sha256)
     meta = artifacts.meta
     run_dir = settings.rg_runs_dir / meta["run_id"]
-    dataset = build_dataset(run_dir, meta["label_as_of_day"])
+    dataset = build_dataset(run_dir, meta["label_as_of_day"], **meta.get("training_rule", {}))
     raw = {s: onnx_probability(artifacts.onnx, dataset.matrix(s)[0]) for s in ("train", "test")}
     calibrated = calibrate(raw["test"], CalibrationTable(**meta["calibration"]))
 

@@ -73,11 +73,24 @@ def dataset_sha256(frame: pl.DataFrame) -> str:
         chunk = frame.slice(start, HASH_CHUNK).select(names).to_numpy()
         digest.update(np.ascontiguousarray(chunk, dtype="<f8"))
     digest.update(frame["is_fraud"].to_numpy().astype(np.uint8))
+    if "weight" in frame.columns and (frame["weight"] != 1.0).any():  # v1 hashes stay as they were
+        digest.update(np.ascontiguousarray(frame["weight"].to_numpy(), dtype="<f8"))
     return digest.hexdigest()
 
 
-def build_dataset(run_dir: Path, as_of_day: int, maturity_days: int = MATURITY_DAYS) -> Dataset:
-    """The dataset as of sim-day as_of_day; raises ValueError naming any failed data check."""
+def build_dataset(
+    run_dir: Path,
+    as_of_day: int,
+    maturity_days: int = MATURITY_DAYS,
+    *,
+    recent_positives: bool = False,
+    recency_weight_days: int = 0,
+) -> Dataset:
+    """The dataset as of sim-day as_of_day; raises ValueError naming any failed data check.
+
+    The training rule (M8 A3): with recent_positives, immature payments with a label known by T
+    join train as `recent` fraud rows; valid and test stay matured-only. weight is 2 for recent
+    rows and for train rows in the newest recency_weight_days train days, else 1."""
     splits = Splits.for_as_of(as_of_day, maturity_days)
     manifest = json.loads((run_dir / "manifest.json").read_text())
     if manifest.get("days") is not None and splits.test[1] > manifest["days"]:
@@ -90,14 +103,20 @@ def build_dataset(run_dir: Path, as_of_day: int, maturity_days: int = MATURITY_D
     as_of_ms = start + as_of_day * DAY_MS
     labels = pl.read_parquet(run_dir / "labels.parquet", columns=["uetr", "labelled_at"])
     known = known_by(labels, as_of_ms)
-    split = pl.col("day")
+    split, cutoff = pl.col("day"), as_of_ms - maturity_days * DAY_MS
     frame = (
-        run_features(run_dir, as_of_ms - maturity_days * DAY_MS)
-        .with_columns(day=((pl.col("event_ms") - start) // DAY_MS + 1).cast(pl.Int64))
-        .filter(pl.col("day").is_between(splits.train[0], splits.test[1]))
+        run_features(run_dir, as_of_ms if recent_positives else cutoff)
         .with_columns(
+            day=((pl.col("event_ms") - start) // DAY_MS + 1).cast(pl.Int64),
             is_fraud=pl.col("uetr").is_in(known.implode()),
-            split=pl.when(split <= splits.train[1])
+            recent=pl.col("event_ms") > cutoff,
+        )
+        .filter(
+            pl.col("recent") & pl.col("is_fraud")
+            | ~pl.col("recent") & pl.col("day").is_between(splits.train[0], splits.test[1])
+        )
+        .with_columns(
+            split=pl.when(pl.col("recent") | (split <= splits.train[1]))
             .then(pl.lit("train"))
             .when(split <= splits.valid[1])
             .then(pl.lit("valid"))
@@ -111,11 +130,19 @@ def build_dataset(run_dir: Path, as_of_day: int, maturity_days: int = MATURITY_D
             *load_feature_spec().names,
             "is_fraud",
             "split",
+            "recent",
+            weight=pl.when(
+                pl.col("recent")
+                | ((pl.col("split") == "train") & (split > splits.train[1] - recency_weight_days))
+            )
+            .then(2.0)
+            .otherwise(1.0)
+            .cast(pl.Float64),
         )  # fmt: skip
     )
     problems = (
         maturity_leaks(frame, as_of_ms, maturity_days)
-        + split_problems(frame, splits)
+        + split_problems(frame.filter(~pl.col("recent")), splits)
         + duplicate_uetrs(frame)
         + ground_truth_columns(frame)
     )

@@ -14,10 +14,14 @@ if TYPE_CHECKING:
 
 
 def maturity_leaks(frame: pl.DataFrame, as_of_ms: int, maturity_days: int) -> list[str]:
-    """DATA-002: no row created after T - maturity_days."""
+    """DATA-002: no row created after T - maturity_days, except `recent` rows (labelled
+    immature fraud added to train by the training rule, which are never in valid or test)."""
     cutoff = as_of_ms - maturity_days * DAY_MS
-    late = frame.filter(pl.col("event_ms") > cutoff).height
-    return [f"DATA-002: {late} rows created after the maturity cutoff {cutoff}"] if late else []
+    late = frame.filter(pl.col("event_ms") > cutoff)
+    if "recent" in frame.columns:
+        late = late.filter(~pl.col("recent"))
+    count = late.height
+    return [f"DATA-002: {count} rows created after the maturity cutoff {cutoff}"] if count else []
 
 
 def split_problems(frame: pl.DataFrame, splits: Splits) -> list[str]:

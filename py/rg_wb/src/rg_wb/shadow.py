@@ -10,13 +10,13 @@ import numpy as np
 from confluent_kafka import Consumer
 from sqlalchemy.orm import Session
 
+from rg_common.drift import psi
 from rg_common.inventory import DeploymentMode, ModelVersion, ShadowComparison, audit
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
 from rg_train.evaluate import BANNER
 from rg_wb.actions import ActionError, _find, current_deployment
 from rg_wb.identity import refuse_developer
-from rg_wb.suite.stab import psi
 
 SHADOW_TOPIC = "payments.shadow.v1"
 DECISIONS_TOPIC = "payments.decisions.v1"

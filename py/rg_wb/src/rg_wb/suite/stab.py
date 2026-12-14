@@ -5,36 +5,13 @@ from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
-import numpy.typing as npt
 import polars as pl
 
+from rg_common.drift import psi
 from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
 from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
-
-Floats = npt.NDArray[np.float64]
-
-
-def bin_edges(expected: Floats, bins: int) -> Floats:
-    """The unique interior deciles of the expected sample (observed values, no interpolation),
-    less any at its maximum, which would only make an empty top bin. A binary feature ends up
-    with one edge, so two bins."""
-    edges = np.unique(np.quantile(expected, np.linspace(0, 1, bins + 1)[1:-1], method="lower"))
-    return edges[edges < expected.max()]
-
-
-def psi(expected: Floats, actual: Floats, bins: int, floor: float) -> float:
-    edges = bin_edges(expected, bins)
-
-    def shares(x: Floats) -> Floats:
-        if x.size == 0:  # no sample, no shares: the PSI is NaN, and no test passes on it
-            return np.full(edges.size + 1, np.nan)
-        n = np.bincount(np.searchsorted(edges, x, side="left"), minlength=edges.size + 1)
-        return np.maximum(n / x.size, floor)
-
-    e, a = shares(expected), shares(actual)
-    return float(np.sum((a - e) * np.log(a / e)))
 
 
 @suite_test("STAB-001")

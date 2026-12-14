@@ -149,7 +149,7 @@ def test_dev_dataset_splits_and_columns(dev_run: Path) -> None:
     data = build_dataset(dev_run, as_of_day=60)
     assert data.splits == Splits(14, (15, 16), (17, 23), (24, 30))
     assert data.frame.columns == [
-        "uetr", "event_ms", "day", "amount_cents", *NAMES, "is_fraud", "split"
+        "uetr", "event_ms", "day", "amount_cents", *NAMES, "is_fraud", "split", "recent", "weight"
     ]  # fmt: skip
     assert data.frame["day"].min() == 15 and data.frame["day"].max() == 30
     for split in ("train", "valid", "test"):
@@ -231,3 +231,51 @@ def test_maturity_rules_hold_for_any_payments_and_labels(
         if ms <= CUTOFF and 15 <= (ms - S) // DAY + 1 <= 55
     }
     assert dict(zip(frame["uetr"], frame["is_fraud"], strict=True)) == want
+
+
+def recent_run(run_dir: Path) -> None:
+    """Payments, in order: 1 train day 15, 2 train day 21, 3 train day 31, 4 valid, 5 test,
+    6 immature and labelled by T (recent positive), 7 immature unlabelled, 8 immature labelled
+    after T."""
+    write_run(
+        run_dir,
+        [S + 14 * DAY, S + 20 * DAY, S + 30 * DAY, S + 45 * DAY, S + 52 * DAY,
+         S + 60 * DAY, S + 70 * DAY, S + 75 * DAY],
+        labels=[(1, T85 - 1), (5, T85 - 1), (6, T85 - 1), (8, T85 + 1)],
+    )  # fmt: skip
+
+
+def test_recent_positives_join_train_only(tmp_path: Path) -> None:
+    recent_run(tmp_path)
+    base = build_dataset(tmp_path, 85)
+    data = build_dataset(tmp_path, 85, recent_positives=True)
+    new = data.frame.filter(pl.col("recent"))
+    assert new["uetr"].to_list() == [uetr(6)]
+    assert new["split"].to_list() == ["train"] and new["is_fraud"].to_list() == [True]
+    held_out = pl.col("split") != "train"
+    assert data.frame.filter(held_out).equals(base.frame.filter(held_out))
+    assert (
+        data.frame.filter(~pl.col("recent"))
+        .drop("recent", "weight")
+        .equals(base.frame.drop("recent", "weight"))
+    )
+    assert (
+        uetr(7) not in data.frame["uetr"].to_list() and uetr(8) not in data.frame["uetr"].to_list()
+    )
+    assert data.sha256 != base.sha256
+
+
+def test_recency_weight_doubles_newest_14_train_days(tmp_path: Path) -> None:
+    recent_run(tmp_path)
+    data = build_dataset(tmp_path, 85, recent_positives=True, recency_weight_days=14)
+    weights = dict(zip(data.frame["uetr"], data.frame["weight"], strict=True))
+    # train is days 15 to 41, so the newest 14 are days 28 to 41
+    assert weights == {uetr(1): 1.0, uetr(2): 1.0, uetr(3): 2.0, uetr(4): 1.0, uetr(5): 1.0,
+                       uetr(6): 2.0}  # fmt: skip
+    assert data.frame["weight"].dtype == pl.Float64
+
+
+def test_default_build_hash_unchanged(dev_run: Path, tmp_path: Path) -> None:
+    data = build_dataset(dev_run, as_of_day=60)
+    assert data.sha256 == "d935acf9907e3514560eb86a8f90dec91285457f36332164e3b2ef78820c72c8"
+    assert (data.frame["weight"] == 1.0).all() and not data.frame["recent"].any()

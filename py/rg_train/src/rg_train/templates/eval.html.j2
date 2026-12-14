@@ -24,6 +24,7 @@
 <table>
   {% if e.run %}<tr><th>Run, as-of day</th><td>{{ e.run.run_id }}, day {{ e.run.as_of_day }} (labels known by then, payments matured {{ e.run.maturity_days }} days)</td></tr>
   <tr><th>Dataset sha256</th><td><code>{{ e.run.dataset_sha256 }}</code></td></tr>{% endif %}
+  {% if e.run and e.run.training_rule and (e.run.training_rule.recent_positives or e.run.training_rule.recency_weight_days) %}<tr><th>Training rule</th><td>{{ e.run.recent_rows }} labelled immature payments added as train positives; newest {{ e.run.training_rule.recency_weight_days }} matured train days weighted 2. Validation and test are matured-only.</td></tr>{% endif %}
   <tr><th>Train, validation, test days</th><td>{{ e.split_days.train[0] }}–{{ e.split_days.train[1] }}, {{ e.split_days.valid[0] }}–{{ e.split_days.valid[1] }}, {{ e.split_days.test[0] }}–{{ e.split_days.test[1] }}</td></tr>
   <tr><th>Test split</th><td>{{ "{:,}".format(e.test.rows) }} payments, {{ "{:,}".format(e.test.fraud) }} labelled fraud</td></tr>
 </table>
