@@ -193,6 +193,41 @@ services:
         limits:
           memory: 2048m
 
+  monitor:
+    build:
+      context: ../..
+      dockerfile: py/rg_monitor/Dockerfile
+    image: railguard/monitor:dev
+    ports:
+      - "127.0.0.1:9102:9102"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_HOST: postgres
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
+      RG_KAFKA_BOOTSTRAP: kafka:9092
+      RG_RUN_START: ${RG_RUN_START:-2027-01-04T00:00:00Z}
+      RG_MONITOR_AUTO_CLOSE: ${RG_MONITOR_AUTO_CLOSE:-1}
+    depends_on:
+      # Waits, logging, until make up has migrated the inventory (ruling P2).
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    # A database error ends the process before its offset commit; the restart redelivers (R4).
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/healthz')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+
   prometheus:
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     volumes:
