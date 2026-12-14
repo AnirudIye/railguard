@@ -1,14 +1,15 @@
 #!/bin/bash
 # M6 MVP demo (spec 14): the approval gate, live. Model v1 is the newest artifacts/v<N> with
-# model.joblib, and v1b a retrain of its data with the next seed, reused if one exists (M6 plan
-# D12). Both are submitted, validated on the full world and approved, and v1 is promoted to
+# model.joblib and a monitoring reference, and v1b a retrain of its data with the next seed, reused
+# if one exists (M6 plan D12). Both are submitted, validated on the full world and approved, and v1 is promoted to
 # champion with the first-model exemption. The scorer decides dev-world days 1 to 3 with v1, runs
-# v1b in shadow over days 4 to 6 (D11: Tier 1's 3 sim-days), and takes v1b as champion during a
+# v1b in shadow over days 4 to 6 (D11: Tier 1's 3 sim-days), which the monitor logs and the demo
+# closes before compare-shadow reads them (ruling T8a), and takes v1b as champion during a
 # 1,000-a-second replay of days 7 to 9 with no lost decision and no rules-only gap. A copy of v1b
 # with one corrupted byte, planted as an approved shadow (D10), is refused on its sha256. With
 # registry-api stopped, a restarted scorer goes rules-only after its 6 startup attempts and R005
 # holds every payment of $3,000 or more on day 10; once registry-api is back, v1b serves again.
-# Starts from an empty inventory (M5 plan D13: deletes only the Postgres and object-store volumes).
+# Starts from an empty inventory and empty Kafka (M5 plan D13, M7 plan D4).
 # Trains at most two models and validates two, each near 9 GB at peak, one at a time. Exits
 # non-zero on any unexpected outcome. Synthetic data only. Set DEMO_SEED to reproduce a run.
 set -euo pipefail
@@ -21,8 +22,14 @@ replay=
 trap '[ -z "$replay" ] || kill "$replay" 2>/dev/null; rm -rf "$tmp"' EXIT
 fail() { echo "M6 demo FAILED: $1"; exit 1; }
 field() { uv run python -c "import json,sys; d=json.load(open('$1')); print(eval(sys.argv[1]))" "$2"; }
-# With pipefail, ls finding nothing would end the script here instead of training a model.
-latest() { ls artifacts/v*/model.joblib 2>/dev/null | sed 's|artifacts/v||; s|/model.joblib||' | sort -n | tail -1 || true; }
+# The newest artifacts/v<N> with model.joblib and a monitoring reference, or nothing. Without the
+# reference (R2) the monitor skips a version, so its shadow would have no closed sim-days (R8).
+latest() {
+  uv run python -c "import json; from pathlib import Path
+print(max((int(p.parent.name[1:]) for p in Path('artifacts').glob('v*/model.joblib')
+           if 'monitoring_reference' in json.loads((p.parent / 'model_meta.json').read_text())),
+          default=''))"
+}
 setting() { uv run python -c "from rg_common.settings import Settings; print(Settings().$1)"; }
 meta() { field "artifacts/v$1/model_meta.json" "$2"; }
 # D12: the newest artifact with model.joblib built from v$1's dataset with another seed, or nothing.
@@ -37,7 +44,8 @@ def meta(n):
 v1 = meta(int(sys.argv[1]))
 found = [
     n for n in (int(p.parent.name[1:]) for p in Path("artifacts").glob("v*/model.joblib"))
-    if meta(n)["dataset_sha256"] == v1["dataset_sha256"]
+    if "monitoring_reference" in meta(n)
+    and meta(n)["dataset_sha256"] == v1["dataset_sha256"]
     and meta(n)["hyperparameters"]["random_state"] != v1["hyperparameters"]["random_state"]
 ]
 print(max(found, default=""))
@@ -50,6 +58,18 @@ refused() {
     END {print v + 0}'
 }
 rules_only() { prometheus | awk '/^railguard_rules_only / {print $2 + 0}'; }
+monitor_lag() { curl -sf 127.0.0.1:9102/metrics | awk '/^railguard_monitor_lag_records / {print $2 + 0}'; }
+# Waits up to $1 s for the monitor to have consumed everything on its topics. The gauge refreshes
+# every 15 s, so the first 16 s pass before any reading counts.
+await_monitor() {
+  local now=""
+  sleep 16
+  for _ in $(seq "$1"); do
+    now=$(monitor_lag) && [ "$now" = 0 ] && echo "railguard_monitor_lag_records 0" && return 0
+    sleep 1
+  done
+  fail "railguard_monitor_lag_records reads ${now:-nothing}, not 0, after $1 s"
+}
 # How many scorer log lines contain $1. A restarted container keeps its earlier lines, so the
 # waits below compare counts rather than look for a line.
 logged() { $compose logs --no-log-prefix scorer | grep -c "$1" || true; }
@@ -74,8 +94,8 @@ await_gauge() {
   done
   fail "railguard_rules_only reads ${now:-nothing}, not $1, after $2 s"
 }
-# One folder per step, all the same world (one seed), so rg-load collect and compare-shadow can
-# pick out a step's records by its run id. The dev world takes about 2 s to generate.
+# One folder per step, all the same world (one seed), so rg-load collect can pick out a step's
+# records by its run id. The dev world takes about 2 s to generate.
 world() {
   uv run rg-sim generate --config sim/configs/dev.yaml --seed "$seed" \
     --out "data/runs/demo-m6-$seed-$1" > /dev/null
@@ -104,7 +124,7 @@ PY
 
 echo "Synthetic data. Portfolio project. Not a real bank model."
 echo
-echo "== 1. The models: v1 is the newest artifacts/v<N> with model.joblib, v1b a retrain of its data"
+echo "== 1. The models: v1 is the newest artifacts/v<N> with model.joblib and a monitoring reference, v1b a retrain of its data"
 v1=$(latest)
 if [ -z "$v1" ]; then
   echo "None yet, so train one first (make demo-m3, without opening its report)."
@@ -128,8 +148,10 @@ dev=$(setting rg_developer_identity)
 validator=$(setting rg_validator_identity)
 
 echo
-echo "== 2. Empty the inventory, start the stack and serve v$v1 through the gate"
-make inventory-reset up
+echo "== 2. Empty the inventory and Kafka, start the stack and serve v$v1 through the gate"
+# The demo closes its own sim days (ruling T8a), so the monitor doesn't close any itself.
+$compose rm --stop --force monitor
+RG_MONITOR_AUTO_CLOSE=0 make kafka-reset inventory-reset up
 scripts/serve-model.sh "$v1"
 
 echo
@@ -158,8 +180,12 @@ await_log "shadow is now fraud_gbm v$v1b" "$before" 60
 shadow=$(world shadow)
 uv run rg-sim replay --run "$shadow" --from-day 4 --to-day 6 --speed max > "$shadow/replay.json"
 check "$shadow" "$v1"
-uv run rg-wb --as "$validator" compare-shadow fraud_gbm "$v1b" --run-id "$(basename "$shadow")" \
-  --timeout 900 > "$tmp/compare"
+echo "-- Wait for the monitor to log every record, then close days 4 to 6 (before live_start_day 85, so by hand)"
+await_monitor 120
+for d in 4 5 6; do
+  uv run rg-monitor close-day "$d" --live-start-day 1
+done
+uv run rg-wb --as "$validator" compare-shadow fraud_gbm "$v1b" > "$tmp/compare"
 uv run python - "$tmp/compare" <<'PY'
 import json, sys
 

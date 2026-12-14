@@ -237,19 +237,13 @@ def promote_cmd(
 
 
 @app.command("compare-shadow")
-def compare_shadow_cmd(
-    ctx: typer.Context, name: str, challenger: int,
-    run_id: Annotated[str, typer.Option(help="The replay run whose records to compare.")],
-    idle: Annotated[float, typer.Option(help="Seconds without a record that end the read.")] = 15,
-    timeout: Annotated[float, typer.Option(help="Longest the read may take, in seconds.")] = 600,
-) -> None:  # fmt: skip
-    """Compare the shadow with the champion over one replay run; stores the report and the row."""
+def compare_shadow_cmd(ctx: typer.Context, name: str, challenger: int) -> None:
+    """Compare the shadow with the champion from the monitor's logs; stores the report and row."""
     settings = Settings()  # type: ignore[call-arg]
     with _work(ctx, write=True) as (session, actor):
         row = compare_shadow(
             session, s3_client(settings), settings,
-            name=name, version=challenger, actor=actor, run_id=run_id,
-            idle_s=idle, timeout_s=timeout,
+            name=name, version=challenger, actor=actor,
         )  # fmt: skip
         typer.echo(json.dumps(row.metrics, indent=2))
         typer.echo(f"report: {row.report_uri}")

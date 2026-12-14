@@ -1,25 +1,28 @@
-"""Compare a shadow model with what was decided over one replay run (spec 11.4)."""
+"""Compare a shadow model with what was decided, from the monitor's logs (spec 11.4)."""
 
 import json
-import time
-import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
-from confluent_kafka import Consumer
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from rg_common.drift import psi
-from rg_common.inventory import DeploymentMode, ModelVersion, ShadowComparison, audit
+from rg_common.inventory import (
+    DeploymentMode,
+    ModelVersion,
+    MonitoringRun,
+    ShadowComparison,
+    audit,
+)
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
+from rg_monitor.metrics import EARLY_RECALL_WINDOW
 from rg_train.evaluate import BANNER
 from rg_wb.actions import ActionError, _find, current_deployment
 from rg_wb.identity import refuse_developer
 
-SHADOW_TOPIC = "payments.shadow.v1"
-DECISIONS_TOPIC = "payments.decisions.v1"
 UNHELD = "ALLOW"
 Rec = Mapping[str, Any]  # a JSON record
 
@@ -28,11 +31,15 @@ def _rate(decisions: list[str]) -> float | None:
     return sum(d != UNHELD for d in decisions) / len(decisions) if decisions else None
 
 
-def summarise(shadow: Sequence[Rec], decisions: Mapping[str, Rec]) -> dict[str, Any]:
+def summarise(
+    shadow: Sequence[Rec], decisions: Mapping[str, Rec], closed: Sequence[int],
+    fraud_labels: Mapping[str, int],
+) -> dict[str, Any]:  # fmt: skip
     """Shadow records that have a champion decision, compared with it.
 
-    Rules-only decisions carry no score: score_psi is null and disagreements rank by the
-    challenger's score instead of the score gap.
+    `closed` are the shadow's closed sim days (R8); `fraud_labels` maps a UETR to the sim day its
+    fraud label arrived. Rules-only decisions carry no score: score_psi is null and disagreements
+    rank by the challenger's score instead of the score gap.
     """
     pairs = [(r, decisions[r["uetr"]]) for r in shadow if r["uetr"] in decisions]
     # rows where both scores exist: PSI and the score gap compare like with like
@@ -60,14 +67,16 @@ def summarise(shadow: Sequence[Rec], decisions: Mapping[str, Rec]) -> dict[str, 
         differ.sort(key=lambda p: abs(p[0]["score"] - p[1]["score"]), reverse=True)
     else:  # rules-only: no champion score at all, so rank by the challenger's
         differ.sort(key=lambda p: p[0]["score"], reverse=True)
+    # PROGRESS Open 17: labels received by the latest closed day, for payments 7 or more days old
+    latest = max(closed, default=None)
+    labelled = [] if latest is None else [
+        (r, d) for r, d in pairs
+        if r["sim_day"] <= latest - EARLY_RECALL_WINDOW[1]
+        and fraud_labels.get(r["uetr"], latest + 1) <= latest
+    ]  # fmt: skip
     return {
         "payments": len(pairs),
-        "sim_days": len(
-            {
-                r["event_time"][:10]  # UTC date: event_time ends in Z
-                for r, _ in pairs
-            }
-        ),
+        "sim_days": len(closed),
         "agreement": (
             sum(r["would_decide"] == d["decision"] for r, d in pairs) / len(pairs)
             if pairs
@@ -88,67 +97,45 @@ def summarise(shadow: Sequence[Rec], decisions: Mapping[str, Rec]) -> dict[str, 
             }
             for r, d in differ[:20]
         ],  # fmt: skip
-        "early_recall": {"value": None, "reason": "waits for M8's label log"},
+        "early_recall": {
+            "champion": _rate([d["decision"] for _, d in labelled]),
+            "challenger": _rate([r["would_decide"] for r, _ in labelled]),
+            "labels": len(labelled),
+        },
     }
 
 
-def _idle_over(last: float | None, *, now: float, idle_s: float) -> bool:
-    """Idle time counts from the first record; before it only the overall timeout applies."""
-    return last is not None and now - last >= idle_s
-
-
-def read_shadow(
-    bootstrap: str, run_id: str, name: str, version: int, idle_s: float, timeout_s: float
+def read_logs(
+    session: Session, name: str, version: int, champion: int | None
 ) -> tuple[list[Rec], dict[str, Rec]]:
-    """The shadow records of this run for model `name` version `version`, and its decisions by UETR.
-
-    Reads both topics from the start, like rg_sim.collect, until idle_s passes with no record
-    of the run (counted from the first one) or timeout_s runs out.
-    """
-    consumer = Consumer(
-        {
-            "bootstrap.servers": bootstrap,
-            "group.id": f"rg-shadow-{uuid.uuid4()}",
-            "auto.offset.reset": "earliest",
-            "isolation.level": "read_committed",
-            "enable.auto.commit": False,
-        }
-    )
-    consumer.subscribe([SHADOW_TOPIC, DECISIONS_TOPIC])
+    """The shadow's records scored against `champion` (None: rules-only), and those payments'
+    decisions by UETR, from the monitor's logs. A version is shadowed at most once (shadow
+    promotion needs APPROVED), so all its records are from the current shadow deployment."""
+    rows = session.execute(
+        text(
+            "SELECT DISTINCT ON (s.uetr) s.uetr, s.sim_day, s.score, s.would_decide, "
+            "d.score AS champion_score, d.decision FROM shadow_log s "
+            "JOIN decision_log d ON d.sim_day = s.sim_day AND d.uetr = s.uetr "
+            "WHERE s.model_name = :n AND s.model_version = :v "
+            "AND s.champion_version IS NOT DISTINCT FROM CAST(:c AS integer) "
+            "ORDER BY s.uetr, s.kafka_offset, d.kafka_offset"  # a redelivered row counts once
+        ),
+        {"n": name, "v": version, "c": champion},
+    ).mappings()
     records: list[Rec] = []
     decisions: dict[str, Rec] = {}
-    deadline = time.monotonic() + timeout_s
-    last: float | None = None
-    try:
-        while time.monotonic() < deadline:
-            message = consumer.poll(0.5)
-            if message is None or message.error():
-                if _idle_over(last, now=time.monotonic(), idle_s=idle_s):
-                    break
-                continue
-            raw = message.headers()
-            pairs = raw.items() if isinstance(raw, dict) else (raw or [])
-            headers = {k: v.decode() if isinstance(v, bytes) else v for k, v in pairs}
-            body = message.value()
-            if headers.get("rg-run-id") != run_id or body is None:
-                continue
-            last = time.monotonic()
-            value = json.loads(body)
-            if message.topic() == DECISIONS_TOPIC:
-                decisions[value["uetr"]] = value
-            elif value["model_name"] == name and value["model_version"] == version:
-                records.append(value)
-    finally:
-        consumer.close()
+    for r in rows:
+        records.append({k: r[k] for k in ("uetr", "sim_day", "score", "would_decide")})
+        decisions[r["uetr"]] = {"score": r["champion_score"], "decision": r["decision"]}
     return records, decisions
 
 
 def compare_shadow(
     session: Session, client: Any, settings: Settings, *,
-    name: str, version: int, actor: str, run_id: str,
-    idle_s: float = 15.0, timeout_s: float = 600.0,
+    name: str, version: int, actor: str,
 ) -> ShadowComparison:  # fmt: skip
-    """Compare the shadow with the model's champion (or its rules-only decisions) over one run."""
+    """Compare the shadow with the model's champion (or its rules-only decisions) over the
+    monitor's logs."""
     model, mv = _find(session, name, version)
     refuse_developer(actor, mv.developer, "compare a shadow", what="comparison")
     shadow = current_deployment(session, model, DeploymentMode.SHADOW)
@@ -158,18 +145,18 @@ def compare_shadow(
     champion_number = (
         None if champion is None else session.get_one(ModelVersion, champion.version_id).version
     )
-    records, decisions = read_shadow(
-        settings.rg_kafka_bootstrap, run_id, name, version, idle_s, timeout_s
-    )
     # days scored under a different champion, or by another model, are never mixed in
-    records = [
-        r for r in records
-        if r["champion_version"] == champion_number
-        and r["model_name"] == name and r["model_version"] == version
-    ]  # fmt: skip
-    summary = summarise(records, decisions)
+    records, decisions = read_logs(session, name, version, champion_number)
+    closed = session.scalars(
+        select(MonitoringRun.sim_day).where(
+            MonitoringRun.version_id == mv.id, MonitoringRun.mode == DeploymentMode.SHADOW
+        )
+    ).all()
+    fraud = session.execute(text("SELECT uetr, label_sim_day FROM label_log WHERE is_fraud"))
+    summary = summarise(records, decisions, closed, {u: d for u, d in fraud})
     if summary["payments"] == 0:
-        raise ActionError(f"no shadow records for {name} v{version} in run {run_id}")
+        against = "rules-only decisions" if champion_number is None else f"v{champion_number}"
+        raise ActionError(f"no shadow records for {name} v{version} against {against}")
     row = ShadowComparison(
         version_id=mv.id,
         champion_version_id=None if champion is None else champion.version_id,
@@ -180,7 +167,7 @@ def compare_shadow(
     session.flush()  # the id names the report
     report = {
         "banner": BANNER, "model": name, "version": version, "champion_version": champion_number,
-        "run_id": run_id, "summary": summary,
+        "summary": summary,
     }  # fmt: skip
     key = f"reports/{name}/{version}/shadow-{row.id}.json"
     row.report_sha256 = put_bytes(
@@ -188,7 +175,7 @@ def compare_shadow(
     )
     row.report_uri = s3_uri(settings.s3_bucket, key)
     audit(session, actor=actor, action="shadow.compare", entity="shadow_comparison",
-          entity_id=row.id, payload={"model": name, "version": version, "run_id": run_id,
-                                     "sim_days": row.sim_days})  # fmt: skip
+          entity_id=row.id,
+          payload={"model": name, "version": version, "sim_days": row.sim_days})  # fmt: skip
     session.flush()
     return row

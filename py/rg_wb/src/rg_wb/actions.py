@@ -410,6 +410,20 @@ def promote(
         _end(session, old, actor)
         transition(session, old_mv, Status.RETIRED, actor=actor, payload={"replaced_by": version})
         event(old_mv, LifecycleAction.RETIRED)
+        # spec 11.4 step 4 (PROGRESS Open 16): the replaced champion's monitoring findings close
+        resolution = f"replaced by v{version} (deployment {dep.id})"
+        for f in session.scalars(
+            select(Finding).where(
+                Finding.version_id == old_mv.id,
+                Finding.source == FindingSource.MONITORING,
+                Finding.status == FindingStatus.OPEN,
+            ).order_by(Finding.id)
+        ).all():  # fmt: skip
+            f.status, f.closed_at, f.closed_by = FindingStatus.CLOSED, datetime.now(UTC), actor
+            f.resolution, f.closed_by_deployment_id = resolution, dep.id
+            audit(session, actor=actor, action="finding.close", entity="finding", entity_id=f.id,
+                  payload={"resolution": resolution, "deployment_id": dep.id})  # fmt: skip
+        session.flush()
     return dep
 
 
