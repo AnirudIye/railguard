@@ -117,18 +117,47 @@ the 30-day maturity window. Recent payments with a fraud label by the as-of day 
 fraud. Recent payments without one are trained as legitimate, so fraud whose label arrives later
 is trained as legitimate. The drift is recent fraud, so this hits it directly. In the full world
 as of sim-day 116, an offline measurement found 7,849 structuring payments trained as legitimate
-this way. Synthetic data, measured on one laptop, offline scoring at commit 3bccc2f.
+this way. Synthetic data, measured on one laptop, scored offline against the challenger trained
+at commit 3bccc2f.
 
 The recent legitimate rows are there because of the age limit. In this synthetic world, account
 age tracks the calendar, so recent payments come from older accounts than the matured training
 payments do. Given recent fraud but no recent legitimate payments, the model learns "older account
-means fraud" and fails CAL-001 and STAB-001. The recent legitimate rows remove that shortcut, and they bring the label noise above
-with them. So v2 can detect less fraud live than v1, and the full mode's early-recall check can
-exit non-zero.
+means fraud" and fails CAL-001 and STAB-001. The recent legitimate rows remove that shortcut,
+and they bring the label noise above with them. So v2 can detect less fraud live than v1, and
+the full mode's early-recall check can exit non-zero.
 
 ## Measured so far
 
-These are smoke-world numbers only. The full run is not measured yet.
+### The full run stopped in the warm-up
+
+One full run (`caffeinate -i make bootstrap demo` in a clean clone, `~/railguard-m8-clean`, branch
+`m8-monitoring` at commit 3a3be98), synthetic data, measured on one laptop (Apple M5 Pro laptop,
+Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), on AC power, nothing else running, 14 Dec 2026:
+
+- `make` exited 2 after 4,386 s. The script printed:
+  `DEMO FAILED: the monitor logged no new row for 600 s; days short (logged, replayed): ...`
+  It stopped before day 85, so it printed no timeline.
+- Generating the world (25,002,012 payments), training v1 as of sim-day 85 and validating it
+  worked: v1's validation was PASS (CAL-001 slope 0.997, STAB-001 0.022; WARN on STAB-002, ROB-001,
+  ROB-002 and EXPL-002), and v1 became champion.
+- The replay sent days 1 to 84 at `--speed max`: 16,069,859 payments. The scorer decided
+  11,297,892 of them. The other 4,771,967, on 56 days (7, 8 and 11 to 64), got no decision.
+- The cause is in the scorer's logs. The scorer fell behind on its `scorer.hop1.v1` topic, whose
+  partitions keep at most 1 GiB each (`SIM_TOPIC_RETENTION_BYTES`). Kafka deleted the oldest
+  segments before the scorer read them, so its consumers logged "out of range" and reset to the
+  end of the log, skipping about 4.4 million hop-1 records. Partition 5 was hit first and hardest
+  (log-end offset 7.65 million against 4.7 to 6.2 million on the others). No container ran out of
+  memory or restarted, and every consumer group had a lag of 0 at the end.
+- Peak memory: 6.27 GB for the largest host process (`/usr/bin/time -l`), and in samples every 2
+  minutes, 9.8 GiB for the Colima VM, with the scorer at 1.22 of 2 GiB, Kafka 1.29 of 1.5 GiB and
+  Postgres 885 MiB of 1 GiB.
+
+No §11.5 number exists from the full world yet: no finding opened, and v2 was never trained.
+
+### Smoke run
+
+These are smoke-world numbers.
 
 One smoke run (`make demo-smoke`, the profile in "The smoke world" above), synthetic data,
 measured on one laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), at
@@ -137,9 +166,10 @@ commit 3bccc2f, on AC power:
 - The script exited 0 after 1,491 s.
 - Generating the world, training and validating v1, and replaying and logging days 1 to 79
   (1,514,921 payments, 4,058 labels) took 472 s from the script's start.
-- Each live day (about 15,000 to 30,000 payments) took 12 to 23 s. Days when the worker trained a
-  model took longer: 258 s on sim-day 87 (v2, then its validation and shadow) and 245 s on
-  sim-day 104 (v3).
+- Each live day from 80 to 110 (15,107 to 30,497 payments) took 12 to 23 s. Days when the
+  worker trained a model took longer: 258 s on sim-day 87 (v2, then its validation and shadow)
+  and 245 s on sim-day 104 (v3). The last day, 111, took 34 s with the swap-gap check and the
+  timeline.
 - v1's test recall at `t_hold` was 0.593. The first HIGH breach (early recall) came on sim-day 80,
   the day before the drift. So in the smoke world the first HIGH finding says nothing about the
   drift.
