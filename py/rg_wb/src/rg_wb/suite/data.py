@@ -11,7 +11,7 @@ import rg_train
 from rg_common.features import FeatureSpec, load_feature_spec
 from rg_common.inventory import TestStatus
 from rg_train.dataset import Splits
-from rg_train.labels import DAY_MS, run_start_ms
+from rg_train.labels import DAY_MS, epoch_ms, run_start_ms
 from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
 
@@ -53,15 +53,54 @@ def data_001(frame: pl.DataFrame, spec: FeatureSpec) -> Outcome:
     )  # fmt: skip
 
 
-def data_002(frame: pl.DataFrame, as_of_ms: int, maturity_days: int) -> Outcome:
+def a3_rows(
+    frame: pl.DataFrame, as_of_ms: int, maturity_days: int, fraud_labels: pl.DataFrame
+) -> pl.Series:
+    """UETRs of the rows the M8 A3 training rule adds (recent_positives): train-split payments
+    created after as-of minus maturity, by the as-of time, with a fraud label known by then.
+    fraud_labels: uetr and labelled_ms of the run's fraud labels."""
+    known = fraud_labels.filter(pl.col("labelled_ms") <= as_of_ms)["uetr"]
+    return frame.filter(
+        (pl.col("split") == "train")
+        & pl.col("event_ms").is_between(as_of_ms - maturity_days * DAY_MS, as_of_ms, "right")
+        & pl.col("is_fraud")
+        & pl.col("uetr").is_in(known.implode())
+    )["uetr"]
+
+
+def _a3_note(allowed: int) -> str:
+    return (
+        f"M8 A3 deviation: {allowed} labelled recent fraud rows in train allowed, as the "
+        "version's training_rule (recent_positives) declares (ADR-011)"
+    )
+
+
+def data_002(
+    frame: pl.DataFrame, as_of_ms: int, maturity_days: int, allowed: pl.Series | None = None
+) -> Outcome:
+    """allowed: the A3 rows (a3_rows) when the version's training rule declares them; any other
+    row created after as-of minus maturity still fails."""
     cutoff = as_of_ms - maturity_days * DAY_MS
-    late = frame.filter(pl.col("event_ms") > cutoff).height
-    return _verdict(late > 0, late, "no row created after as-of minus maturity", cutoff_ms=cutoff)
+    late = frame.filter(pl.col("event_ms") > cutoff)
+    threshold = "no row created after as-of minus maturity"
+    if allowed is None:
+        return _verdict(late.height > 0, late.height, threshold, cutoff_ms=cutoff)
+    n = late.filter(pl.col("uetr").is_in(allowed.implode())).height
+    bad = late.height - n
+    return _verdict(bad > 0, bad, f"{threshold}, except {n} A3 rows", cutoff_ms=cutoff,
+                    a3_rows_allowed=n, reason=_a3_note(n))  # fmt: skip
 
 
-def data_003(frame: pl.DataFrame, splits: Splits) -> Outcome:
+def data_003(frame: pl.DataFrame, splits: Splits, allowed: pl.Series | None = None) -> Outcome:
     """Windows run warm-up, train, valid, test with no overlap, every row sits inside its split's
-    days, and every row has a known split."""
+    days, and every row has a known split. allowed: the A3 rows (a3_rows), which sit in train
+    after its last day and are left out of the day check only."""
+    details: dict[str, Any] = {}
+    threshold = "windows disjoint and in time order"
+    if allowed is not None:
+        n = frame.filter(pl.col("uetr").is_in(allowed.implode())).height
+        details = {"a3_rows_allowed": n, "reason": _a3_note(n)}
+        threshold += f", except {n} A3 rows"
     ranges = {"train": splits.train, "valid": splits.valid, "test": splits.test}
     problems = []
     if (
@@ -73,14 +112,15 @@ def data_003(frame: pl.DataFrame, splits: Splits) -> Outcome:
         problems.append(f"splits overlap or are out of order: {splits}")
     for name, (first, last) in ranges.items():
         rows = frame.filter(pl.col("split") == name)
+        if allowed is not None and name == "train":
+            rows = rows.filter(~pl.col("uetr").is_in(allowed.implode()))
         stray = rows.filter(~pl.col("day").is_between(first, last)).height
         if stray:
             problems.append(f"{stray} {name} rows outside days {first}-{last}")
     unknown = frame.filter(~pl.col("split").is_in(list(ranges))).height
     if unknown:
         problems.append(f"{unknown} rows have no split")
-    return _verdict(bool(problems), len(problems), "windows disjoint and in time order",
-                    problems=problems)  # fmt: skip
+    return _verdict(bool(problems), len(problems), threshold, problems=problems, **details)
 
 
 def data_004(frame: pl.DataFrame) -> Outcome:
@@ -117,16 +157,29 @@ def _data_001(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     return data_001(ev.dataset.frame, load_feature_spec())
 
 
+def _allowed(ev: Evidence) -> pl.Series | None:
+    """The A3 rows, only when the version's recorded training rule declares recent_positives."""
+    if not ev.artifacts.meta.get("training_rule", {}).get("recent_positives"):
+        return None
+    ds = ev.dataset
+    labels = pl.read_parquet(
+        ev.run_dir / "labels.parquet", columns=["uetr", "is_fraud", "labelled_at"]
+    )
+    fraud = labels.filter("is_fraud").select("uetr", labelled_ms=epoch_ms("labelled_at"))
+    as_of_ms = run_start_ms(ev.run_dir) + ds.as_of_day * DAY_MS
+    return a3_rows(ds.frame, as_of_ms, ds.maturity_days, fraud)
+
+
 @suite_test("DATA-002")
 def _data_002(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     ds = ev.dataset
     as_of_ms = run_start_ms(ev.run_dir) + ds.as_of_day * DAY_MS
-    return data_002(ds.frame, as_of_ms, ds.maturity_days)
+    return data_002(ds.frame, as_of_ms, ds.maturity_days, _allowed(ev))
 
 
 @suite_test("DATA-003")
 def _data_003(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
-    return data_003(ev.dataset.frame, ev.dataset.splits)
+    return data_003(ev.dataset.frame, ev.dataset.splits, _allowed(ev))
 
 
 @suite_test("DATA-004")

@@ -11,7 +11,7 @@ from rg_train.dataset import Dataset, Splits
 from rg_train.labels import DAY_MS, run_start_ms
 from rg_wb.evidence import Evidence
 from rg_wb.suite import TESTS, load_thresholds
-from rg_wb.suite.data import data_001, data_002, data_003, data_004, data_005
+from rg_wb.suite.data import a3_rows, data_001, data_002, data_003, data_004, data_005
 
 
 def as_of_ms(ds: Dataset, small_run: Path) -> int:
@@ -133,3 +133,63 @@ def test_data_003_names_each_kind_of_split_problem(dev_dataset: Dataset) -> None
 def test_data_001_does_not_pass_an_empty_frame(dev_dataset: Dataset) -> None:
     out = data_001(dev_dataset.frame.head(0), load_feature_spec())
     assert out.status is TestStatus.FAIL and "no rows" in out.details["reason"]
+
+
+def _recent(
+    ds: Dataset, as_of: int, n: int, *, fraud: bool = True, split: str = "train"
+) -> pl.DataFrame:
+    """The first n rows moved to 1 day before the as-of time (immature), in `split`, with the
+    given fraud flag: what the M8 A3 rule adds to train, or a leak that looks like it."""
+    first = pl.int_range(pl.len()) < n
+    return ds.frame.with_columns(
+        event_ms=pl.when(first).then(as_of - DAY_MS).otherwise(pl.col("event_ms")),
+        day=pl.when(first).then(ds.as_of_day).otherwise(pl.col("day")),
+        split=pl.when(first).then(pl.lit(split)).otherwise(pl.col("split")),
+        is_fraud=pl.when(first).then(fraud).otherwise(pl.col("is_fraud")),
+    )
+
+
+def _labels(frame: pl.DataFrame, n: int, at_ms: int) -> pl.DataFrame:
+    return frame.head(n).select("uetr", labelled_ms=pl.lit(at_ms, pl.Int64))
+
+
+def test_a3_rows_pass_data_002_and_003_when_the_rule_declares_them(
+    dev_dataset: Dataset, small_run: Path
+) -> None:
+    as_of, maturity = as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days
+    frame = _recent(dev_dataset, as_of, 3)
+    allowed = a3_rows(frame, as_of, maturity, _labels(frame, 3, as_of))
+    assert allowed.len() == 3
+    out = data_002(frame, as_of, maturity, allowed)
+    assert out.status is TestStatus.PASS and out.value == 0
+    assert out.details["a3_rows_allowed"] == 3 and "3 A3 rows" in str(out.threshold)
+    assert "A3" in out.details["reason"]
+    out3 = data_003(frame, dev_dataset.splits, allowed)
+    assert out3.status is TestStatus.PASS and out3.details["a3_rows_allowed"] == 3
+    # without the rule (versions before M8) the same rows fail as before
+    assert data_002(frame, as_of, maturity).value == 3
+    assert data_003(frame, dev_dataset.splits).status is TestStatus.FAIL
+
+
+def test_immature_non_fraud_unlabelled_or_non_train_rows_still_fail(
+    dev_dataset: Dataset, small_run: Path
+) -> None:
+    as_of, maturity = as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days
+    for frame, labelled in (
+        (_recent(dev_dataset, as_of, 2, fraud=False), 2),  # not fraud
+        (_recent(dev_dataset, as_of, 2), 0),  # fraud flag but no label in the run
+        (_recent(dev_dataset, as_of, 2, split="valid"), 2),  # A3 rows are train only
+    ):
+        allowed = a3_rows(frame, as_of, maturity, _labels(frame, labelled, as_of))
+        out = data_002(frame, as_of, maturity, allowed)
+        assert out.status is TestStatus.FAIL and out.value == 2
+        assert data_003(frame, dev_dataset.splits, allowed).status is TestStatus.FAIL
+
+
+def test_a3_row_labelled_after_the_as_of_day_fails(dev_dataset: Dataset, small_run: Path) -> None:
+    as_of, maturity = as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days
+    frame = _recent(dev_dataset, as_of, 1)
+    allowed = a3_rows(frame, as_of, maturity, _labels(frame, 1, as_of + 1))
+    assert allowed.len() == 0
+    assert data_002(frame, as_of, maturity, allowed).status is TestStatus.FAIL
+    assert data_003(frame, dev_dataset.splits, allowed).status is TestStatus.FAIL

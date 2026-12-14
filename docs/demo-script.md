@@ -38,7 +38,9 @@ v1 becomes champion under the first-model exemption. The script waits until the 
 The script restarts the monitor with `RG_MONITOR_AUTO_CLOSE=0`, so the monitor logs payments but
 never closes a day; the script closes each day itself, and the two can't race. It replays days 1 to
 84 at `--speed max` and waits until `decision_log` plus `dlq_log` hold every payment of each day and
-`label_log` every label, checked by SQL. The wait fails after 10 minutes without a new row.
+`label_log` every label, checked by SQL. The wait fails after 10 minutes in which no new row
+arrives. That is 10 minutes without progress, not 10 minutes in all: logging the full world's 84
+warm-up days takes longer.
 
 ```
 rg-sim replay --run data/runs/full --from-day 1 --to-day 84 --speed max
