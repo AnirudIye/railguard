@@ -210,3 +210,67 @@ def test_worker_trains_real_challenger_on_small_run(
     rebuilt = build_dataset(small_run, mv.meta["label_as_of_day"], **mv.meta["training_rule"])
     assert rebuilt.sha256 == mv.dataset_sha256
     assert json.loads((tmp_path / "v1" / "model_meta.json").read_text())["version"] == 1
+
+
+def plant_running(session: Session, rid: int, *, lease_in: float) -> None:
+    req = session.get(RetrainRequest, rid)
+    assert req is not None
+    req.status, req.released_sim_day, req.release_reason = RetrainStatus.RUNNING, 100, "max_wait"
+    req.next_attempt_at = datetime.now(UTC) + timedelta(seconds=lease_in)
+    session.commit()
+
+
+def test_expired_running_lease_is_reclaimed(
+    factory: Any, registered: Model, session: Session
+) -> None:
+    rid = queue(session, registered)
+    plant_running(session, rid, lease_in=-60)  # the worker died mid-training
+    assert poll(factory, 100) == "failed"
+    session.expire_all()
+    req = session.get(RetrainRequest, rid)
+    assert req is not None and req.attempts == 1
+    assert req.last_error == "lease expired: worker stopped during training"
+    assert req.status is RetrainStatus.WAITING_FOR_LABELS and req.released_sim_day == 100
+    assert req.next_attempt_at is not None and req.next_attempt_at > datetime.now(UTC)
+    req.next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+    mv = ModelVersion(
+        model_id=registered.id, version=2, status=Status.SUBMITTED, artifact_uri="s3://x",
+        artifact_sha256="2" * 64, meta={}, feature_spec_version="1", developer="anirud.dev",
+        git_commit="abc", dataset_sha256="3" * 64,
+    )  # fmt: skip
+    session.add(mv)
+    session.commit()
+    assert poll(factory, 100, stub(mv.id)) == "done:v2"  # retrains on the next poll
+
+
+def test_live_running_lease_not_reclaimed(
+    factory: Any, registered: Model, session: Session
+) -> None:
+    rid = queue(session, registered)
+    plant_running(session, rid, lease_in=3600)
+    assert poll(factory, 100) == "idle"
+    session.expire_all()
+    req = session.get(RetrainRequest, rid)
+    assert req is not None and req.status is RetrainStatus.RUNNING and req.attempts == 0
+
+
+def test_running_sets_a_database_clock_lease(
+    factory: Any, registered: Model, session: Session
+) -> None:
+    rid = queue(session, registered)
+    assert poll(factory, 100) == "released:max_wait"
+    seen: list[datetime | None] = []
+
+    def trainer(run_dir: Path, **kw: Any) -> int:
+        session.expire_all()
+        req = session.get(RetrainRequest, rid)
+        assert req is not None and req.status is RetrainStatus.RUNNING
+        seen.append(req.next_attempt_at)
+        raise RuntimeError("stop")
+
+    assert poll_once(factory, run_dir=RUN, current_sim_day=100, artifacts=Path("a"),
+                     trainer=trainer, lease_s=600) == "failed"  # fmt: skip
+    lease = seen[0]
+    assert lease is not None
+    assert 500 < (lease - datetime.now(UTC)).total_seconds() <= 601

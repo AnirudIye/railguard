@@ -163,11 +163,12 @@ def worker_cmd(
     poll_s: Annotated[float, typer.Option("--poll-s", min=0.1)] = 10,
     sim_day: Annotated[int | None, typer.Option("--sim-day", min=1)] = None,
     artifacts: Annotated[Path, typer.Option("--artifacts", file_okay=False)] = Path("artifacts"),
+    lease_s: Annotated[int, typer.Option("--lease-s", min=1)] = 7200,
 ) -> None:
     """Poll the retrain queue: wait for labels, train a challenger, submit it."""
     engine = make_engine(Settings().database_url)  # type: ignore[call-arg]
     try:
         work(sessionmaker(engine), run_dir=run_dir, artifacts=artifacts, once=once,
-             poll_s=poll_s, sim_day=sim_day)  # fmt: skip
+             poll_s=poll_s, sim_day=sim_day, lease_s=lease_s)  # fmt: skip
     finally:
         engine.dispose()

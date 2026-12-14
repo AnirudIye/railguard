@@ -32,7 +32,8 @@ MIN_LABELS = 50
 MAX_WAIT_DAYS = 10
 MAX_ATTEMPTS = 3
 RECENCY_DAYS = 14
-CLAIMABLE = (RetrainStatus.QUEUED, RetrainStatus.WAITING_FOR_LABELS)
+CLAIMABLE = (RetrainStatus.QUEUED, RetrainStatus.WAITING_FOR_LABELS, RetrainStatus.RUNNING)
+LEASE_S = 7200  # a RUNNING request is a lease; a dead worker's expires and counts as a failure
 LABELS_SQL = text(
     "SELECT count(DISTINCT l.uetr) FROM label_log l JOIN decision_log d ON d.uetr = l.uetr "
     "WHERE l.is_fraud AND d.sim_day > :breach AND l.label_sim_day <= :day"
@@ -40,7 +41,8 @@ LABELS_SQL = text(
 
 
 def claim(session: Session) -> RetrainRequest | None:
-    """The oldest claimable request, row-locked until the caller commits."""
+    """The oldest claimable request, row-locked until the caller commits. RUNNING rows qualify
+    only once their lease (next_attempt_at) has expired."""
     return session.scalars(
         select(RetrainRequest)
         .where(
@@ -93,6 +95,26 @@ def run_and_submit(
         engine.dispose()
 
 
+def _fail(session: Session, req: RetrainRequest, error: str) -> None:
+    """One failed attempt: back to the released-waiting state with backoff, or FAILED after 3."""
+    req.attempts += 1
+    req.last_error = error[:500]
+    if req.attempts >= MAX_ATTEMPTS:
+        req.status = RetrainStatus.FAILED
+        audit(
+            session,
+            actor=ACTOR,
+            action="retrain.failed",
+            entity="retrain_request",
+            entity_id=req.id,
+            payload={"attempts": req.attempts, "error": req.last_error},
+        )
+    else:
+        req.status = RetrainStatus.WAITING_FOR_LABELS
+        req.next_attempt_at = datetime.now(UTC) + timedelta(seconds=2**req.attempts * 5)
+    session.commit()
+
+
 def poll_once(
     session_factory: sessionmaker[Session],
     *,
@@ -100,12 +122,16 @@ def poll_once(
     current_sim_day: int,
     artifacts: Path,
     trainer: Callable[..., int] = run_and_submit,
+    lease_s: int = LEASE_S,
 ) -> str:
     with session_factory() as session:
         req = claim(session)
         if req is None:
             return "idle"
         rid, day = req.id, current_sim_day
+        if req.status is RetrainStatus.RUNNING:  # claim() only returns it once its lease expired
+            _fail(session, req, "lease expired: worker stopped during training")
+            return "failed"
         if req.status is RetrainStatus.QUEUED:
             req.status = RetrainStatus.WAITING_FOR_LABELS
             audit(
@@ -139,6 +165,7 @@ def poll_once(
             session.commit()
             return f"released:{reason}"
         req.status = RetrainStatus.RUNNING
+        req.next_attempt_at = func.now() + timedelta(seconds=lease_s)  # Postgres clock
         finding_id = req.reason_finding_id
         session.commit()  # RUNNING is visible, and the claim lock is gone, while it trains
         try:
@@ -155,22 +182,7 @@ def poll_once(
             session.rollback()
             req = session.get(RetrainRequest, rid)
             assert req is not None
-            req.attempts += 1
-            req.last_error = str(exc)[:500]
-            if req.attempts >= MAX_ATTEMPTS:
-                req.status = RetrainStatus.FAILED
-                audit(
-                    session,
-                    actor=ACTOR,
-                    action="retrain.failed",
-                    entity="retrain_request",
-                    entity_id=rid,
-                    payload={"attempts": req.attempts, "error": req.last_error},
-                )
-            else:
-                req.status = RetrainStatus.WAITING_FOR_LABELS
-                req.next_attempt_at = datetime.now(UTC) + timedelta(seconds=2**req.attempts * 5)
-            session.commit()
+            _fail(session, req, str(exc))
             return "failed"
         req = session.get(RetrainRequest, rid)
         assert req is not None
@@ -196,6 +208,7 @@ def work(
     once: bool,
     poll_s: float,
     sim_day: int | None,
+    lease_s: int = LEASE_S,
 ) -> None:
     """Poll until stopped (or once). Without sim_day, the latest closed day in monitoring_runs."""
     while True:
@@ -207,7 +220,11 @@ def work(
             "idle"
             if day is None
             else poll_once(
-                session_factory, run_dir=run_dir, current_sim_day=day, artifacts=artifacts
+                session_factory,
+                run_dir=run_dir,
+                current_sim_day=day,
+                artifacts=artifacts,
+                lease_s=lease_s,
             )
         )
         print(result, flush=True)
