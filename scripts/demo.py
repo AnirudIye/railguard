@@ -93,10 +93,12 @@ def build_timeline(
     honesty: dict[str, Any] | None,
     gaps: dict[str, Any] | None,
     planted: bool,
+    shadow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The story from inventory rows: monitoring_runs (version, sim_day, mode, metrics, breaches),
     MONITORING findings, retrain_requests, and the sim days the demo took each workbench step on
-    (a step on day d runs after day d closes, before day d+1 replays)."""
+    (a step on day d runs after day d closes, before day d+1 replays). shadow: compare-shadow's
+    summary on the day v2 was promoted to champion."""
     champion = sorted((r for r in runs if r["mode"] == "CHAMPION"), key=lambda r: r["sim_day"])
     high = next(((r, b) for r in champion for b in r["breaches"] if b["severity"] == "HIGH"), None)
     first = high and {"day": high[0]["sim_day"], "metric": high[1]["metric"], "severity": "HIGH"}
@@ -139,9 +141,30 @@ def build_timeline(
         "before_swap": _recall(before[-1] if before else None),
         "after_swap": _recall(after[-1] if after else None),
     }
+    t["early_recall"]["lift"] = recall_lift(t["early_recall"])
+    t["shadow_comparison"] = shadow
     t["honesty"], t["gaps"], t["planted"] = honesty, gaps, planted
     t["missing"] = [k for k, v in t["days_from_drift"].items() if v is None]
     return t
+
+
+def recall_lift(er: dict[str, Any]) -> dict[str, Any]:
+    """A10: did v2's post-swap early recall (its last champion run) beat v1's pre-swap value (v1's
+    last champion run up to the swap)? A missing value (no run, or too few labels) is a no."""
+    pre, post = (r and r["value"] for r in (er["before_swap"], er["after_swap"]))
+    missing = [
+        f"{name} early recall is missing (no value, or too few labels by the last day)"
+        for name, v in (("v1's pre-swap", pre), ("v2's post-swap", post))
+        if v is None
+    ]
+    if missing:
+        return {"lifted": False, "reason": "; ".join(missing)}
+    if post > pre:
+        return {"lifted": True, "reason": f"v2 lifted early recall: {post:.3f} > {pre:.3f}"}
+    return {
+        "lifted": False,
+        "reason": f"v2's post-swap early recall {post:.3f} is not above v1's pre-swap {pre:.3f}",
+    }
 
 
 def timeline_table(t: dict[str, Any]) -> str:
@@ -178,6 +201,20 @@ def timeline_table(t: dict[str, Any]) -> str:
     er = t["early_recall"]
     lines.append(f"early recall before the swap: {recall(er['before_swap'])}")
     lines.append(f"early recall after the swap:  {recall(er['after_swap'])}")
+    lines.append(er["lift"]["reason"])
+    c = t["shadow_comparison"]
+    if c:
+        ce = c["early_recall"]
+
+        def na(v: float | None) -> str:
+            return "NA" if v is None else f"{v:.3f}"
+
+        psi = c["score_psi"]["value"]
+        lines.append(
+            f"shadow comparison over {c['sim_days']} sim-days: agreement {c['agreement']:.4f}, "
+            f"score PSI {'NA' if psi is None else f'{psi:.3f}'}, early recall champion "
+            f"{na(ce['champion'])}, challenger {na(ce['challenger'])} ({ce['labels']} labels)"
+        )
     h = t["honesty"]
     if h:
         for k in ("before", "after"):
@@ -223,6 +260,7 @@ class Demo:
         self.produced = 0
         self.steps: dict[str, int | None] = {"submitted": None, "shadow": None, "champion": None}
         self.v2: int | None = None
+        self.shadow: dict[str, Any] | None = None  # compare-shadow's summary
 
     def q(self, sql: str, **params: Any) -> list[dict[str, Any]]:
         with self.engine.connect() as c:
@@ -435,6 +473,7 @@ class Demo:
                 summary = json.loads("\n".join(out[:-1]))
                 summary.pop("top_disagreements", None)
                 print(json.dumps(summary, indent=2))
+                self.shadow = summary
                 if summary["sim_days"] < SHADOW_DAYS:
                     raise DemoError(f"compare-shadow covered {summary['sim_days']} sim-days")
                 self.promote(self.v2, "champion")
@@ -570,6 +609,7 @@ class Demo:
             honesty=honesty,
             gaps=gaps,
             planted=False,
+            shadow=self.shadow,
         )
         commit = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True
@@ -604,9 +644,12 @@ class Demo:
         return t
 
 
-def verdict(t: dict[str, Any]) -> list[str]:
-    """Why the demo failed, or nothing."""
+def verdict(t: dict[str, Any], *, smoke: bool) -> list[str]:
+    """Why the demo failed, or nothing. Full mode also fails unless v2 lifted early recall (A10);
+    smoke only prints that comparison."""
     why = []
+    if not smoke and not t["early_recall"]["lift"]["lifted"]:
+        why.append(t["early_recall"]["lift"]["reason"])
     if t["finding"] is None:
         why.append("no HIGH finding opened")
     if t["v2"]["champion_day"] is None:
@@ -635,7 +678,7 @@ def main() -> None:
         t = Demo(args.config, args.smoke).run()
     except DemoError as e:
         sys.exit(f"DEMO FAILED: {e}")
-    if why := verdict(t):
+    if why := verdict(t, smoke=args.smoke):
         sys.exit("DEMO FAILED: " + "; ".join(why))
     print("Demo passed.")
 

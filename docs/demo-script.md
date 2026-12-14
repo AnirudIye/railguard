@@ -75,7 +75,8 @@ same timeline.
   `anirud.validator`. "Champion and shadow" shows v2 as shadow.
 - Champion: once v2 has 3 closed shadow days (Tier 1), the script runs
   `rg-wb --as anirud.validator compare-shadow fraud_gbm 2`, prints the summary, and promotes v2 to
-  champion. The promotion closes v1's monitoring findings.
+  champion, as the validator would. The comparison is reported, not gated: no agreement, score PSI
+  or early-recall value in it stops the promotion. The promotion closes v1's monitoring findings.
 
 ## 4. The timeline (step 7)
 
@@ -86,12 +87,19 @@ rules-only decision between two model decisions. It then prints:
 - the first HIGH breach (day, metric), the finding that queued the request and its open day, the
   release day and condition, and the days v2 was submitted, shadowed and made champion, each with
   the sim-days since the drift started;
-- early recall before and after the swap, as the monitor observed it in `monitoring_runs`;
+- early recall before and after the swap, as the monitor observed it in `monitoring_runs`: v1's
+  last champion day up to the swap, and v2's last champion day. A line under them says whether v2
+  lifted early recall, or which value is missing;
+- the shadow comparison from the promotion day: sim-days compared, agreement, score PSI, and the
+  champion's and challenger's early recall with their label count. `timeline.json` keeps the whole
+  summary under `shadow_comparison`;
 - the honesty appendix: ground-truth recall of STRUCTURING payments by the champion before and
   after the swap (`rg_wb.report.honesty.structuring_recall`). The monitor never sees these labels.
 
 The script exits non-zero, naming the reason, if a step fails, if no HIGH finding opens, or if v2
-never becomes champion.
+never becomes champion. In full mode it also exits non-zero if v2's post-swap early recall is not
+above v1's pre-swap value, or if either value is missing (no champion run, or too few labels by the
+last day to compute it), and says which. Smoke mode prints that comparison but never fails on it.
 
 ## The smoke world
 
