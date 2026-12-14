@@ -3,7 +3,8 @@
 Offsets are committed only after write_batch commits: a crash in between redelivers the batch,
 which adds nothing (R4). A database error ends the process (compose restarts it) rather than
 skipping the batch. Every 15 s it refreshes the drift gauges from monitoring_runs (P1), the lag,
-and calls the close hook for closed live days that have no run yet (T5a).
+and calls the close hook (close_day by default) for closed live days that have no run yet
+(T5a, T6b).
 """
 
 import logging
@@ -14,6 +15,7 @@ from confluent_kafka import Consumer
 from prometheus_client import Counter, Gauge, start_http_server
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from rg_common.inventory import make_engine
 from rg_monitor.consumer import (
@@ -25,6 +27,7 @@ from rg_monitor.consumer import (
     sim_day,
     write_batch,
 )
+from rg_monitor.daily import close_day
 from rg_monitor.settings import MonitorSettings
 
 log = logging.getLogger(__name__)
@@ -35,6 +38,7 @@ BATCH_MAX = 5_000
 BATCH_WAIT_S = 0.5
 REFRESH_S = 15.0
 SCHEMA_WAIT_S = 5.0
+CLOSE_WARN_S = 60.0  # T6b: a day's close runs on the poll thread
 
 DECISIONS = Counter(
     "railguard_monitor_decisions",
@@ -88,9 +92,20 @@ def days_to_close(today: int, *, live_start_day: int, done: set[int]) -> list[in
     return [d for d in range(live_start_day, today) if d not in done]
 
 
-def log_close(day: int) -> None:
-    # Task 6 wires close_day in here.
-    log.info("sim day %d is closed; no close_day yet", day)
+def close_with(engine: Engine, *, live_start_day: int) -> CloseHook:
+    """serve's close hook: close_day in its own session per day, committed (T6b)."""
+
+    def close(day: int) -> None:
+        started = time.monotonic()
+        with Session(engine) as session:
+            runs = close_day(session, day, live_start_day=live_start_day)
+            session.commit()
+        took = time.monotonic() - started
+        log.info("closed sim day %d: %d monitoring runs in %.1f s", day, len(runs), took)
+        if took > CLOSE_WARN_S:
+            log.warning("closing sim day %d took %.0f s on the poll thread", day, took)
+
+    return close
 
 
 def wait_for_schema(engine: Engine) -> None:
@@ -145,10 +160,11 @@ def _count(stats: BatchStats) -> None:
         log.warning("duplicate decisions by sim day: %s", stats.duplicates)
 
 
-def serve(settings: MonitorSettings, close_hook: CloseHook = log_close) -> None:
+def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> None:
     start_http_server(settings.rg_monitor_port)  # answers every path, /healthz included
     engine = make_engine(settings.database_url)
     wait_for_schema(engine)
+    close_hook = close_hook or close_with(engine, live_start_day=settings.rg_live_start_day)
     consumer = Consumer(
         {
             "bootstrap.servers": settings.rg_kafka_bootstrap,
