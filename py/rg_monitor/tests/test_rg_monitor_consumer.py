@@ -8,7 +8,7 @@ from sqlalchemy import Connection, text
 
 from rg_common.inventory import make_engine
 from rg_monitor.consumer import KafkaRecord, write_batch
-from rg_monitor.service import days_to_close, today
+from rg_monitor.service import closed_through, days_to_close, seed_partition_max, today
 
 START = 1_799_020_800_000  # 2027-01-04T00:00:00Z, the run start
 DAY = 86_400_000
@@ -157,3 +157,39 @@ def test_days_to_close_from_live_start_without_a_run() -> None:
     assert days_to_close(90, live_start_day=85, done={86}) == [85, 87, 88, 89]
     assert days_to_close(85, live_start_day=85, done=set()) == []
     assert days_to_close(40, live_start_day=85, done=set()) == []
+
+
+def test_closed_through_is_the_slowest_decision_partition() -> None:
+    late, early = START + 3 * DAY + 20 * 60_000, START + 3 * DAY - 60_000
+    # partition 1 still sits in day 3, so day 3 is not closed despite partition 0
+    assert closed_through({0: late, 1: early}, {0, 1}) == early
+    assert today(early, START) == 3
+    # both past day 3 plus the grace: day 3 closes
+    assert today(closed_through({0: late, 1: late}, {0, 1}) or 0, START) == 4
+    # an assigned partition with no records yet: nothing is closed
+    assert closed_through({0: late}, {0, 1}) is None
+    assert closed_through({}, set()) is None
+
+
+def test_batch_tracks_max_event_per_decision_partition(conn: Connection) -> None:
+    batch = [
+        decision(uetr(), START + 5_000, 0),
+        decision(uetr(), START + DAY + 9, 1)._replace(partition=2),
+        decision(uetr(), START + 7_000, 2),
+    ]
+    assert write_batch(conn, batch, START).partition_max == {0: START + 7_000, 2: START + DAY + 9}
+
+
+def test_seed_partition_max_from_decision_log(conn: Connection) -> None:
+    """A restart after the replay ended still knows how far each partition got."""
+    assert seed_partition_max(conn) == {}
+    write_batch(
+        conn,
+        [
+            decision(uetr(), START + 5_000, 0),
+            decision(uetr(), START + 2 * DAY + 9, 1),
+            decision(uetr(), START + DAY + 4, 2)._replace(partition=3),
+        ],
+        START,
+    )
+    assert seed_partition_max(conn) == {0: START + 2 * DAY + 9, 3: START + DAY + 4}

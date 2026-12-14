@@ -79,7 +79,8 @@ class BatchStats:
     counts: Counter[str] = field(default_factory=Counter)  # parsed records per topic
     duplicates: dict[int, int] = field(default_factory=dict)  # sim_day -> new duplicate rows
     outcomes: Counter[tuple[str, str, str]] = field(default_factory=Counter)  # decision, mode, v
-    max_event_ms: int | None = None  # latest decision event time in the batch
+    # decision partition -> its latest event time in the batch; days close on the slowest one
+    partition_max: dict[int, int] = field(default_factory=dict)
 
 
 def sim_day(event_ms: int, run_start_ms: int) -> int:
@@ -131,7 +132,7 @@ def write_batch(conn: Connection, records: Sequence[KafkaRecord], run_start_ms: 
         if isinstance(m, Decision):
             stats.outcomes[(m.decision, m.mode, str(m.model_version or ""))] += 1
             ms = _ms(m.event_time)
-            stats.max_event_ms = max(ms, stats.max_event_ms or ms)
+            stats.partition_max[rec.partition] = max(ms, stats.partition_max.get(rec.partition, ms))
     if not any(staged.values()):
         return stats
 

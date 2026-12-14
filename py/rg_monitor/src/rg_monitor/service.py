@@ -12,11 +12,19 @@ from collections.abc import Callable
 
 from confluent_kafka import Consumer
 from prometheus_client import Counter, Gauge, start_http_server
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from rg_common.inventory import make_engine
-from rg_monitor.consumer import LABELS_TOPIC, TOPICS, BatchStats, KafkaRecord, sim_day, write_batch
+from rg_monitor.consumer import (
+    DECISIONS_TOPIC,
+    LABELS_TOPIC,
+    TOPICS,
+    BatchStats,
+    KafkaRecord,
+    sim_day,
+    write_batch,
+)
 from rg_monitor.settings import MonitorSettings
 
 log = logging.getLogger(__name__)
@@ -50,6 +58,29 @@ CloseHook = Callable[[int], None]
 def today(max_event_ms: int, run_start_ms: int) -> int:
     """§4.2: the sim day of the latest event time seen less the grace."""
     return sim_day(max_event_ms - GRACE_MS, run_start_ms)
+
+
+def closed_through(partition_max: dict[int, int], assigned: set[int]) -> int | None:
+    """The event time every assigned decision partition has reached: the slowest one's latest.
+
+    None while any assigned partition has no decision yet, so nothing closes early.
+    """
+    if not assigned or not assigned <= partition_max.keys():
+        return None
+    return min(partition_max[p] for p in assigned)
+
+
+def seed_partition_max(conn: Connection) -> dict[int, int]:
+    """Each decision partition's latest event time already logged, for a restart (T5 fix 2)."""
+    # shortcut: scans every decision_log partition once at startup; index it if startup slows
+    rows = conn.execute(
+        text(
+            "SELECT kafka_partition, (extract(epoch FROM max(event_time)) * 1000)::bigint "
+            "FROM decision_log GROUP BY kafka_partition"
+        )
+    ).all()
+    conn.commit()
+    return {int(p): int(ms) for p, ms in rows}
 
 
 def days_to_close(today: int, *, live_start_day: int, done: set[int]) -> list[int]:
@@ -129,7 +160,8 @@ def serve(settings: MonitorSettings, close_hook: CloseHook = log_close) -> None:
     )
     consumer.subscribe(list(TOPICS))
     run_start_ms = settings.run_start_ms
-    max_event_ms: int | None = None
+    with engine.connect() as conn:
+        partition_max = seed_partition_max(conn)
     closed: set[int] = set()  # days handed to the hook by this process
     next_refresh = 0.0
     log.info("consuming %s as group %s", ", ".join(TOPICS), GROUP)
@@ -147,8 +179,8 @@ def serve(settings: MonitorSettings, close_hook: CloseHook = log_close) -> None:
                     stats = write_batch(conn, records, run_start_ms)
                     consumer.commit(asynchronous=False)
                     _count(stats)
-                    if stats.max_event_ms is not None:
-                        max_event_ms = max(stats.max_event_ms, max_event_ms or 0)
+                    for p, ms in stats.partition_max.items():
+                        partition_max[p] = max(ms, partition_max.get(p, ms))
                 if time.monotonic() < next_refresh:
                     continue
                 next_refresh = time.monotonic() + REFRESH_S
@@ -158,10 +190,14 @@ def serve(settings: MonitorSettings, close_hook: CloseHook = log_close) -> None:
                 except SQLAlchemyError:
                     log.exception("gauge refresh failed; retrying in %.0f s", REFRESH_S)
                     continue
-                if not settings.rg_monitor_auto_close or max_event_ms is None:
+                through = closed_through(
+                    partition_max,
+                    {tp.partition for tp in consumer.assignment() if tp.topic == DECISIONS_TOPIC},
+                )
+                if not settings.rg_monitor_auto_close or through is None:
                     continue
                 for day in days_to_close(
-                    today(max_event_ms, run_start_ms),
+                    today(through, run_start_ms),
                     live_start_day=settings.rg_live_start_day,
                     done=done | closed,
                 ):
