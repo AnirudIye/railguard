@@ -161,6 +161,17 @@ def test_retry_with_backoff_then_failed(factory: Any, registered: Model, session
     session.expire_all()
     assert session.scalars(select(RetrainRequest)).one().status is RetrainStatus.FAILED
     assert session.scalars(select(AuditLog).where(AuditLog.action == "retrain.failed")).one()
+    trail = session.scalars(
+        select(AuditLog).where(AuditLog.action.like("retrain.%")).order_by(AuditLog.id)
+    ).all()
+    assert [a.action for a in trail] == [
+        "retrain.waiting", "retrain.release", "retrain.running", "retrain.retry",
+        "retrain.running", "retrain.retry", "retrain.running", "retrain.failed",
+    ]  # fmt: skip
+    running, retry = trail[2], trail[3]
+    assert running.payload["attempt"] == 1 and running.payload["sim_day"] == 100
+    assert retry.payload["attempts"] == 1 and retry.payload["reason"] == "error"
+    assert retry.payload["next_attempt_at"] and len(retry.payload["error"]) == 500
     assert poll(factory, 100) == "idle"
 
 
@@ -232,6 +243,8 @@ def test_expired_running_lease_is_reclaimed(
     req = session.get(RetrainRequest, rid)
     assert req is not None and req.attempts == 1
     assert req.last_error == "lease expired: worker stopped during training"
+    retry = session.scalars(select(AuditLog).where(AuditLog.action == "retrain.retry")).one()
+    assert retry.payload["reason"] == "lease_expired"
     assert req.status is RetrainStatus.WAITING_FOR_LABELS and req.released_sim_day == 100
     assert req.next_attempt_at is not None and req.next_attempt_at > datetime.now(UTC)
     req.next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)

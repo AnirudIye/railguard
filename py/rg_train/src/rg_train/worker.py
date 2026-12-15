@@ -97,7 +97,7 @@ def run_and_submit(
         engine.dispose()
 
 
-def _fail(session: Session, req: RetrainRequest, error: str) -> None:
+def _fail(session: Session, req: RetrainRequest, error: str, reason: str = "error") -> None:
     """One failed attempt: back to the released-waiting state with backoff, or FAILED after 3."""
     req.attempts += 1
     req.last_error = error[:500]
@@ -114,6 +114,19 @@ def _fail(session: Session, req: RetrainRequest, error: str) -> None:
     else:
         req.status = RetrainStatus.WAITING_FOR_LABELS
         req.next_attempt_at = datetime.now(UTC) + timedelta(seconds=2**req.attempts * 5)
+        audit(
+            session,
+            actor=ACTOR,
+            action="retrain.retry",
+            entity="retrain_request",
+            entity_id=req.id,
+            payload={
+                "attempts": req.attempts,
+                "error": req.last_error,
+                "reason": reason,
+                "next_attempt_at": req.next_attempt_at.isoformat(),
+            },
+        )
     session.commit()
 
 
@@ -132,7 +145,9 @@ def poll_once(
             return "idle"
         rid, day = req.id, current_sim_day
         if req.status is RetrainStatus.RUNNING:  # claim() only returns it once its lease expired
-            _fail(session, req, "lease expired: worker stopped during training")
+            _fail(
+                session, req, "lease expired: worker stopped during training", "lease_expired"
+            )
             return "failed"
         if req.status is RetrainStatus.QUEUED:
             req.status = RetrainStatus.WAITING_FOR_LABELS
@@ -169,6 +184,14 @@ def poll_once(
         req.status = RetrainStatus.RUNNING
         req.next_attempt_at = func.now() + timedelta(seconds=lease_s)  # Postgres clock
         finding_id = req.reason_finding_id
+        audit(
+            session,
+            actor=ACTOR,
+            action="retrain.running",
+            entity="retrain_request",
+            entity_id=rid,
+            payload={"sim_day": day, "lease_s": lease_s, "attempt": req.attempts + 1},
+        )
         session.commit()  # RUNNING is visible, and the claim lock is gone, while it trains
         try:
             version_id = trainer(
