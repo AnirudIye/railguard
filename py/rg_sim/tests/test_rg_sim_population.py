@@ -24,7 +24,7 @@ def small(**overrides: object) -> SimConfig:
 
 def test_full_config_matches_spec_values() -> None:
     full = load_config(CONFIGS / "full.yaml")
-    assert full.days == 120
+    assert full.days == 130  # M8 A4: extended from 120 for the drift story
     assert (full.accounts.retail, full.accounts.business) == (90_000, 10_000)
     assert full.accounts.new_accounts_per_day == 40
     assert full.behaviour.business_payments_per_day_mean == 6.0
@@ -37,6 +37,7 @@ def test_full_config_matches_spec_values() -> None:
         100,
         "structuring",
     )
+    assert full.drift.extra_proceeds_per_day == 16  # M8 A1
 
 
 @pytest.mark.parametrize("name", ["dev.yaml", "e2e.yaml", "full.yaml"])

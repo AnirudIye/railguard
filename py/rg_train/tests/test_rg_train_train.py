@@ -1,6 +1,8 @@
 """Seeded search, the isotonic calibration table and the hold and block thresholds (spec 8.5,
 8.6; M3 plan D3)."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 from hypothesis import given, settings
@@ -149,3 +151,29 @@ def test_calibrate_equals_isotonic_predict_for_any_data(
     table = fit_calibration(raw, y)
     want = IsotonicRegression(out_of_bounds="clip").fit(raw, y).predict(np.array(probe))
     np.testing.assert_allclose(calibrate(np.array(probe), table), want, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("sample", [1.0, 0.5])
+def test_base_weight_reaches_the_final_fit(monkeypatch: pytest.MonkeyPatch, sample: float) -> None:
+    from rg_train import train
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(400, 3)).astype(np.float32)
+    y = (x[:, 0] + rng.normal(scale=0.5, size=400) > 1).astype(np.int64)
+    base = np.where(np.arange(400) % 2 == 0, 2.0, 1.0)
+    calls: list[Any] = []
+    real = train._fit
+
+    def spy(params: Any, x: Any, y: Any, xv: Any, yv: Any, seed: Any, weight: Any = None) -> Any:
+        calls.append((len(y), weight))
+        return real(params, x, y, xv, yv, seed, weight)
+
+    monkeypatch.setattr(train, "_fit", spy)
+    train.search(x, y, x, y, seed=1, trials=1, search_sample=sample, base_weight=base)
+    size, weight = calls[-1]  # the final fit: the refit on all rows, or the best trial at 1.0
+    assert size == 400 if sample < 1.0 else True
+    assert weight is not None and weight.size == size
+    if sample < 1.0:
+        assert len(calls) == 2 and np.array_equal(weight, base)
+    else:
+        assert np.array_equal(weight, base)

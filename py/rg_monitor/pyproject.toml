@@ -2,7 +2,22 @@
 name = "rg-monitor"
 version = "0.1.0"
 requires-python = "==3.12.*"
-dependencies = []
+dependencies = [
+    "rg-common",
+    "confluent-kafka==2.16.2",
+    "numpy==2.5.5",
+    "polars==2.2.0",
+    "prometheus-client==0.26.0",
+    "psycopg[binary]==3.3.9",
+    "sqlalchemy==2.1.9",
+    "typer==0.29.3",
+]
+
+[project.scripts]
+rg-monitor = "rg_monitor.cli:app"
+
+[tool.uv.sources]
+rg-common = { workspace = true }
 
 [build-system]
 requires = ["uv_build==0.13.10"]

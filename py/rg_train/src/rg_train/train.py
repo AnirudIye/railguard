@@ -73,6 +73,7 @@ def search(
     seed: int,
     trials: int = 30,
     search_sample: float = 1.0,
+    base_weight: npt.NDArray[np.float64] | None = None,
 ) -> SearchResult:
     if not y_train.any():
         raise ValueError(
@@ -86,8 +87,10 @@ def search(
         )
     rng = np.random.default_rng(seed)
     rows, weight = search_rows(y_train, search_sample, seed=seed)
+    if base_weight is not None:  # the training rule's recency weights (M8)
+        weight = weight * base_weight[rows]
     xs, ys = (x_train, y_train) if search_sample >= 1.0 else (x_train[rows], y_train[rows])
-    ws = None if search_sample >= 1.0 else weight
+    ws = weight if search_sample < 1.0 or base_weight is not None else None
     log: list[dict[str, Any]] = []
     best: tuple[float, HistGradientBoostingClassifier | None, dict[str, Any]] = (-1.0, None, {})
     for trial in range(trials):
@@ -109,5 +112,5 @@ def search(
             best = (ap, model, params)
     _, model, params = best
     if search_sample < 1.0 or model is None:
-        model = _fit(params, x_train, y_train, x_valid, y_valid, seed)
+        model = _fit(params, x_train, y_train, x_valid, y_valid, seed, base_weight)
     return SearchResult(model, params, log, search_sample)

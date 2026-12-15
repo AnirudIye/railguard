@@ -7,6 +7,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from rg_common.drift import bin_edges, psi
 from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
 from rg_wb.evidence import Evidence
@@ -19,7 +20,6 @@ from rg_wb.suite import (
 )
 from rg_wb.suite.perf import perf_004
 from rg_wb.suite.registry import Outcome
-from rg_wb.suite.stab import bin_edges, psi
 
 
 def fake_evidence(

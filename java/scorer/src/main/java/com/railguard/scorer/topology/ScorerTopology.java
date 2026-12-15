@@ -10,14 +10,19 @@ import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.state.KeyValueStore;
+import org.apache.kafka.streams.state.StoreBuilder;
 import org.apache.kafka.streams.state.Stores;
 
 /**
@@ -30,7 +35,26 @@ public final class ScorerTopology {
   static final String DEDUPE = "dedupe";
   static final String DLQ = "dlq";
 
+  /**
+   * Changelog settings for every state store. The cleaner never compacts the segment being written,
+   * and Kafka's default 1 GiB segment kept each changelog partition uncompacted for most of a
+   * replay, which filled the disk (PROGRESS Open 22). 64 MiB segments let compaction keep each
+   * changelog near its live state; tombstones go after 1 hour, not 24. No byte cap: retention.bytes
+   * would delete live keys (90-day pair windows) that a restore needs.
+   */
+  static final Map<String, String> CHANGELOG_CONFIG =
+      Map.of(
+          "segment.bytes", String.valueOf(64 << 20),
+          "delete.retention.ms", String.valueOf(Duration.ofHours(1).toMillis()));
+
   private ScorerTopology() {}
+
+  /** A persistent key-value store whose changelog uses {@link #CHANGELOG_CONFIG}. */
+  public static <K, V> StoreBuilder<KeyValueStore<K, V>> persistentStore(
+      String name, Serde<K> keys, Serde<V> values) {
+    return Stores.keyValueStoreBuilder(Stores.persistentKeyValueStore(name), keys, values)
+        .withLoggingEnabled(CHANGELOG_CONFIG);
+  }
 
   public static Topology build(
       ScorerProperties props,
@@ -50,10 +74,7 @@ public final class ScorerTopology {
         DEDUPE,
         () -> new UetrDedupeProcessor(DEDUPE_STORE, props.dedupeRetention(), meters, entriesKept),
         "ingest");
-    topology.addStateStore(
-        Stores.keyValueStoreBuilder(
-            Stores.persistentKeyValueStore(DEDUPE_STORE), Serdes.String(), Serdes.Long()),
-        DEDUPE);
+    topology.addStateStore(persistentStore(DEDUPE_STORE, Serdes.String(), Serdes.Long()), DEDUPE);
     // Hop 1 is keyed by creditor, hop 2 by debtor (M4 plan D1); the hop topics carry HopMessages.
     topology.addProcessor("fan-out", HopFanOut::new, DEDUPE);
     topology.addSink(

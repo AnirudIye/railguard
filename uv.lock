@@ -1467,6 +1467,28 @@ requires-dist = [
 name = "rg-monitor"
 version = "0.1.0"
 source = { editable = "py/rg_monitor" }
+dependencies = [
+    { name = "confluent-kafka" },
+    { name = "numpy" },
+    { name = "polars" },
+    { name = "prometheus-client" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "rg-common" },
+    { name = "sqlalchemy" },
+    { name = "typer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "confluent-kafka", specifier = "==2.16.2" },
+    { name = "numpy", specifier = "==2.5.5" },
+    { name = "polars", specifier = "==2.2.0" },
+    { name = "prometheus-client", specifier = "==0.26.0" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.9" },
+    { name = "rg-common", editable = "py/rg_common" },
+    { name = "sqlalchemy", specifier = "==2.1.9" },
+    { name = "typer", specifier = "==0.29.3" },
+]
 
 [[package]]
 name = "rg-sim"
@@ -1549,6 +1571,7 @@ dependencies = [
     { name = "polars" },
     { name = "pyyaml" },
     { name = "rg-common" },
+    { name = "rg-monitor" },
     { name = "rg-train" },
     { name = "scikit-learn" },
     { name = "shap" },
@@ -1566,6 +1589,7 @@ requires-dist = [
     { name = "polars", specifier = "==2.2.0" },
     { name = "pyyaml", specifier = "==6.0.4" },
     { name = "rg-common", editable = "py/rg_common" },
+    { name = "rg-monitor", editable = "py/rg_monitor" },
     { name = "rg-train", editable = "py/rg_train" },
     { name = "scikit-learn", specifier = "==1.9.1" },
     { name = "shap", specifier = "==0.54.1" },

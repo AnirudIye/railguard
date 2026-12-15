@@ -55,7 +55,7 @@ class IncidentLog:
 
     def next_id(self, kind: str) -> str:
         self.counts[kind] += 1
-        prefix = "ATO" if kind == "ATO" else "APP"
+        prefix = {"ATO": "ATO", "STRUCTURING": "STR"}.get(kind, "APP")
         return f"{prefix}-{self.counts[kind]:06d}"
 
 

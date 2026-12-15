@@ -540,9 +540,16 @@ def _headers(raw: Any) -> dict[str, str]:
 
 
 def collect(
-    bootstrap: str, run_id: str, expect_unique: int | None, idle_s: float, timeout_s: float
+    bootstrap: str,
+    run_id: str,
+    expect_unique: int | None,
+    idle_s: float,
+    timeout_s: float,
+    window_ms: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
-    """Read decisions and DLQ records for run_id from the start of both topics.
+    """Read decisions and DLQ records for run_id from the start of both topics; with window_ms,
+    only records whose Kafka timestamp (event time, kept from the inbound payment) is in
+    [start, end).
 
     Stops once expect_unique distinct UETRs have been seen (or none were expected) and no
     record of this run has arrived for idle_s seconds, or when timeout_s runs out.
@@ -573,6 +580,8 @@ def collect(
             headers = _headers(message.headers())
             raw = message.value()
             if headers.get("rg-run-id") != run_id or raw is None:
+                continue
+            if window_ms and not window_ms[0] <= message.timestamp()[1] < window_ms[1]:
                 continue
             last_record = time.monotonic()
             value = json.loads(raw)

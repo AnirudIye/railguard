@@ -6,7 +6,7 @@ from typing import Annotated
 
 import polars as pl
 import typer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from rg_common.inventory import make_engine
 from rg_common.objectstore import s3_client
@@ -18,6 +18,7 @@ from rg_train.export import score_fixture
 from rg_train.honesty import ground_truth_summary
 from rg_train.run import ParityError, run
 from rg_train.submit import SubmitError, submit
+from rg_train.worker import work
 
 app = typer.Typer(help="Railguard training and baselines. All data is synthetic.")
 
@@ -151,5 +152,23 @@ def submit_cmd(
     except SubmitError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
+    finally:
+        engine.dispose()
+
+
+@app.command("worker")
+def worker_cmd(
+    run_dir: Annotated[Path, typer.Option("--run", exists=True, file_okay=False)],
+    once: Annotated[bool, typer.Option("--once")] = False,
+    poll_s: Annotated[float, typer.Option("--poll-s", min=0.1)] = 10,
+    sim_day: Annotated[int | None, typer.Option("--sim-day", min=1)] = None,
+    artifacts: Annotated[Path, typer.Option("--artifacts", file_okay=False)] = Path("artifacts"),
+    lease_s: Annotated[int, typer.Option("--lease-s", min=1)] = 7200,
+) -> None:
+    """Poll the retrain queue: wait for labels, train a challenger, submit it."""
+    engine = make_engine(Settings().database_url)  # type: ignore[call-arg]
+    try:
+        work(sessionmaker(engine), run_dir=run_dir, artifacts=artifacts, once=once,
+             poll_s=poll_s, sim_day=sim_day, lease_s=lease_s)  # fmt: skip
     finally:
         engine.dispose()

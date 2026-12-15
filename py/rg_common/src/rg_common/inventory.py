@@ -11,18 +11,26 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    Connection,
     DateTime,
     Engine,
     Enum,
     Float,
     ForeignKey,
+    Index,
+    Integer,
     String,
+    Table,
     Text,
     UniqueConstraint,
     create_engine,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -80,6 +88,14 @@ class ApprovalDecision(enum.Enum):
 class DeploymentMode(enum.Enum):
     CHAMPION = "CHAMPION"
     SHADOW = "SHADOW"
+
+
+class RetrainStatus(enum.Enum):
+    QUEUED = "QUEUED"
+    WAITING_FOR_LABELS = "WAITING_FOR_LABELS"  # 18 chars: its column is wider than _enum's
+    RUNNING = "RUNNING"
+    DONE = "DONE"
+    FAILED = "FAILED"
 
 
 class LifecycleAction(enum.Enum):
@@ -163,6 +179,17 @@ class TestResult(Base):
 
 class Finding(Base):
     __tablename__ = "findings"
+    __table_args__ = (
+        Index(
+            "uq_findings_open_monitoring",
+            "model_id",
+            "version_id",
+            "metric",
+            text("coalesce(feature, '')"),
+            unique=True,
+            postgresql_where=text("source = 'MONITORING' AND status = 'OPEN'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))
@@ -176,6 +203,13 @@ class Finding(Base):
     closed_at: Mapped[datetime | None] = mapped_column(_TS)
     closed_by: Mapped[str | None] = mapped_column(String)
     resolution: Mapped[str | None] = mapped_column(Text)
+    # Monitoring findings (migration 0003). One OPEN per (model, version, metric, feature).
+    metric: Mapped[str | None] = mapped_column(Text)
+    feature: Mapped[str | None] = mapped_column(Text)
+    evidence: Mapped[list[Any]] = mapped_column(_JSONB, default=list, server_default=text("'[]'"))
+    first_sim_day: Mapped[int | None]
+    last_sim_day: Mapped[int | None]
+    closed_by_deployment_id: Mapped[int | None] = mapped_column(ForeignKey("deployments.id"))
 
 
 class Approval(Base):
@@ -237,6 +271,112 @@ class ShadowComparison(Base):
     report_sha256: Mapped[str] = mapped_column(String)
     created_by: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
+
+
+class MonitoringRun(Base):
+    __tablename__ = "monitoring_runs"
+    __table_args__ = (UniqueConstraint("version_id", "sim_day", "mode"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
+    sim_day: Mapped[int]
+    mode: Mapped[DeploymentMode] = mapped_column(_enum(DeploymentMode))
+    metrics: Mapped[dict[str, Any]] = mapped_column(_JSONB)
+    breaches: Mapped[list[Any]] = mapped_column(_JSONB)
+    created_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
+
+
+class RetrainRequest(Base):
+    __tablename__ = "retrain_requests"
+    __table_args__ = (
+        Index(
+            "uq_retrain_one_active",
+            "model_id",
+            unique=True,
+            postgresql_where=text("status IN ('QUEUED', 'WAITING_FOR_LABELS', 'RUNNING')"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))
+    reason_finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
+    requested_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
+    status: Mapped[RetrainStatus] = mapped_column(Enum(RetrainStatus, native_enum=False, length=32))
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    locked_by: Mapped[str | None] = mapped_column(String)
+    locked_at: Mapped[datetime | None] = mapped_column(_TS)
+    result_version_id: Mapped[int | None] = mapped_column(ForeignKey("model_versions.id"))
+    requested_sim_day: Mapped[int]
+    breach_sim_day: Mapped[int]
+    released_sim_day: Mapped[int | None]
+    release_reason: Mapped[str | None] = mapped_column(Text)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(_TS)
+
+
+# The monitoring logs are Core tables: they are written with COPY, never through the ORM.
+# decision_log is range-partitioned on sim_day in migration 0003 (see ensure_partition).
+decision_log = Table(
+    "decision_log",
+    Base.metadata,
+    Column("sim_day", Integer, primary_key=True),
+    Column("uetr", Text, primary_key=True),
+    Column("event_time", _TS, nullable=False),
+    Column("decision", Text, nullable=False),
+    Column("score", Float),
+    Column("model_name", Text),
+    Column("model_version", Integer),
+    Column("mode", Text, nullable=False),
+    Column("rules_fired", ARRAY(Text), nullable=False),
+    Column("features", ARRAY(Float), nullable=False),
+    Column("amount_cents", BigInteger, nullable=False),
+    Column("kafka_partition", Integer, nullable=False),
+    Column("kafka_offset", BigInteger, primary_key=True),
+)
+shadow_log = Table(
+    "shadow_log",
+    Base.metadata,
+    Column("sim_day", Integer, nullable=False),
+    Column("uetr", Text, primary_key=True),
+    Column("event_time", _TS, nullable=False),
+    Column("model_name", Text, nullable=False),
+    Column("model_version", Integer, primary_key=True),
+    Column("score", Float, nullable=False),
+    Column("would_decide", Text, nullable=False),
+    Column("champion_version", Integer),
+    Column("champion_decision", Text, nullable=False),
+    Column("kafka_partition", Integer, nullable=False),
+    Column("kafka_offset", BigInteger, primary_key=True),
+    Index("ix_shadow_log_version_day", "model_version", "sim_day"),
+)
+label_log = Table(
+    "label_log",
+    Base.metadata,
+    Column("uetr", Text, primary_key=True),
+    Column("is_fraud", Boolean, nullable=False),
+    Column("fraud_type", Text),
+    Column("labelled_at", _TS, nullable=False),
+    Column("label_sim_day", Integer, nullable=False),
+    Column("source", Text, nullable=False),
+)
+dlq_log = Table(
+    "dlq_log",
+    Base.metadata,
+    Column("sim_day", Integer, nullable=False),
+    Column("error_code", Text, nullable=False),
+    Column("kafka_partition", Integer, primary_key=True),
+    Column("kafka_offset", BigInteger, primary_key=True),
+)
+
+
+def ensure_partition(conn: Connection, sim_day: int) -> None:
+    n = int(sim_day)
+    conn.execute(
+        text(
+            f"CREATE TABLE IF NOT EXISTS decision_log_d{n} "
+            f"PARTITION OF decision_log FOR VALUES FROM ({n}) TO ({n + 1})"
+        )
+    )
 
 
 def make_engine(url: str) -> Engine:

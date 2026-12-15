@@ -10,9 +10,12 @@ from rg_common.inventory import (
     Deployment,
     DeploymentMode,
     Finding,
+    FindingSource,
+    FindingStatus,
     LifecycleEvent,
     Model,
     ModelVersion,
+    Severity,
     ShadowComparison,
     Status,
 )
@@ -306,3 +309,42 @@ def test_a_shadow_row_on_a_version_that_is_not_deployed_cannot_be_promoted(
     session.commit()
     with pytest.raises(ActionError, match=r"status is RETIRED"):
         go(session, 2, CHAMPION)
+
+
+def add_finding(
+    session: Session, version: ModelVersion, source: FindingSource,
+    severity: Severity = Severity.HIGH,
+) -> Finding:  # fmt: skip
+    f = Finding(
+        model_id=version.model_id, version_id=version.id, source=source, severity=severity,
+        title="t", detail="d", metric="score_psi" if source is FindingSource.MONITORING else None,
+    )  # fmt: skip
+    session.add(f)
+    session.flush()
+    return f
+
+
+def test_champion_promotion_closes_monitoring_findings(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion
+) -> None:
+    found = add_finding(session, champion_v1, FindingSource.MONITORING)
+    go(session, 2, SHADOW)
+    add_comparison(session, version=2, sim_days=3)
+    dep = go(session, 2, CHAMPION)
+    assert found.status is FindingStatus.CLOSED and found.closed_at is not None
+    assert found.closed_by == VALIDATOR and found.closed_by_deployment_id == dep.id
+    assert found.resolution == f"replaced by v2 (deployment {dep.id})"
+    close = [a for a in audits(session) if a.action == "finding.close"]
+    assert [(a.entity, a.entity_id, a.actor) for a in close] == [("finding", found.id, VALIDATOR)]
+
+
+def test_promotion_leaves_validation_findings_alone(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion
+) -> None:
+    validation = add_finding(session, champion_v1, FindingSource.VALIDATION)
+    shadows_own = add_finding(session, approved_v2, FindingSource.MONITORING, Severity.MEDIUM)
+    go(session, 2, SHADOW)
+    add_comparison(session, version=2, sim_days=3)
+    go(session, 2, CHAMPION)
+    assert validation.status is FindingStatus.OPEN and shadows_own.status is FindingStatus.OPEN
+    assert "finding.close" not in [a.action for a in audits(session)]

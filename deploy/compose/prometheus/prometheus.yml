@@ -10,6 +10,9 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["registry-api:8081"]
+  - job_name: monitor
+    static_configs:
+      - targets: ["monitor:9102"]
   - job_name: pushgateway
     honor_labels: true
     static_configs:

@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = "==3.12.*"
 dependencies = [
     "rg-common",
+    "rg-monitor",
     "rg-train",
     "alembic==1.20.1",
     "confluent-kafka==2.16.2",
@@ -23,6 +24,7 @@ rg-wb = "rg_wb.cli:app"
 
 [tool.uv.sources]
 rg-common = { workspace = true }
+rg-monitor = { workspace = true }
 rg-train = { workspace = true }
 
 [build-system]
