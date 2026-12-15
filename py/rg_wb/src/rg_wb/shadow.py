@@ -18,7 +18,6 @@ from rg_common.inventory import (
 )
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
-from rg_monitor.metrics import EARLY_RECALL_WINDOW
 from rg_train.evaluate import BANNER
 from rg_wb.actions import ActionError, _find, current_deployment
 from rg_wb.identity import refuse_developer
@@ -67,12 +66,11 @@ def summarise(
         differ.sort(key=lambda p: abs(p[0]["score"] - p[1]["score"]), reverse=True)
     else:  # rules-only: no champion score at all, so rank by the challenger's
         differ.sort(key=lambda p: p[0]["score"], reverse=True)
-    # PROGRESS Open 17: labels received by the latest closed day, for payments 7 or more days old
+    # spec 11.4: fraud labels received by the latest closed shadow day, for every compared payment
     latest = max(closed, default=None)
     labelled = [] if latest is None else [
         (r, d) for r, d in pairs
-        if r["sim_day"] <= latest - EARLY_RECALL_WINDOW[1]
-        and fraud_labels.get(r["uetr"], latest + 1) <= latest
+        if fraud_labels.get(r["uetr"], latest + 1) <= latest
     ]  # fmt: skip
     return {
         "payments": len(pairs),

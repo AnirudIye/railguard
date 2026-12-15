@@ -192,20 +192,19 @@ def test_compare_reads_logs_and_reports_early_recall(
     session: Session, s3: Any, settings: Settings, shadow_v2: int,
     champion_v1: ModelVersion, logs: Logs,
 ) -> None:  # fmt: skip
-    logs.close(2, 8, 9, 10)  # latest closed day 10: payments of day 3 or earlier are 7 days old
+    logs.close(2, 8, 9, 10)  # the shadow's own days; latest closed day 10
     logs.close(1, 11, mode=DeploymentMode.CHAMPION)  # the champion's runs don't count
-    logs.pay("u1", 1, would="HOLD", decided="ALLOW")
-    logs.label("u1", 4)
-    logs.pay("u2", 2, would="HOLD", decided="ALLOW")
-    logs.label("u2", 5)
-    logs.pay("u3", 3, would="ALLOW", decided="HOLD")
+    logs.pay("u1", 8, would="HOLD", decided="ALLOW")
+    logs.label("u1", 9)
+    logs.pay("u2", 9, would="HOLD", decided="ALLOW")
+    logs.label("u2", 10)
+    logs.pay("u3", 8, would="ALLOW", decided="HOLD")
     logs.label("u3", 10)
-    logs.pay("u4", 3, would="HOLD", decided="HOLD")
+    logs.pay("u4", 9, would="HOLD", decided="HOLD")
     logs.label("u4", 11)  # not received by day 10
-    logs.pay("u5", 8, would="HOLD", decided="HOLD")
-    logs.label("u5", 9)  # payment under 7 days old
-    logs.pay("u6", 2, would="HOLD", decided="ALLOW")
-    logs.label("u6", 5, fraud=False)  # not fraud: recall ignores it
+    logs.pay("u5", 10, would="HOLD", decided="HOLD")  # no label at all
+    logs.pay("u6", 9, would="HOLD", decided="ALLOW")
+    logs.label("u6", 10, fraud=False)  # not fraud: recall ignores it
     logs.pay("u7", 2, champion=7)  # scored under another champion
     logs.pay("u8", 2, model="other")  # another model's shadow
     logs.pay("u9", 2, version=5)  # another version
