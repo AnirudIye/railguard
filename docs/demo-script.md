@@ -132,31 +132,43 @@ the full mode's early-recall check can exit non-zero.
 
 ## Measured so far
 
-### The full run stopped in the warm-up
+### Full run
 
-One full run (`caffeinate -i make bootstrap demo` in a clean clone, `~/railguard-m8-clean`, branch
-`m8-monitoring` at commit 3a3be98), synthetic data, measured on one laptop (Apple M5 Pro laptop,
-Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), on AC power, nothing else running, 14 Dec 2026:
+One full run (`caffeinate -is make bootstrap demo` in a clean clone, `~/railguard-m8-clean4`,
+branch `m8-monitoring` at commit 0729937), synthetic data, measured on one laptop (Apple M5 Pro
+laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), on AC power, nothing else running,
+15 Dec 2026:
 
-- `make` exited 2 after 4,386 s. The script printed:
-  `DEMO FAILED: the monitor logged no new row for 600 s; days short (logged, replayed): ...`
-  It stopped before day 85, so it printed no timeline.
-- Generating the world (25,002,012 payments), training v1 as of sim-day 85 and validating it
-  worked: v1's validation was PASS (CAL-001 slope 0.997, STAB-001 0.022; WARN on STAB-002, ROB-001,
-  ROB-002 and EXPL-002), and v1 became champion.
-- The replay sent days 1 to 84 at `--speed max`: 16,069,859 payments. The scorer decided
-  11,297,892 of them. The other 4,771,967, on 56 days (7, 8 and 11 to 64), got no decision.
-- The cause is in the scorer's logs. The scorer fell behind on its `scorer.hop1.v1` topic, whose
-  partitions keep at most 1 GiB each (`SIM_TOPIC_RETENTION_BYTES`). Kafka deleted the oldest
-  segments before the scorer read them, so its consumers logged "out of range" and reset to the
-  end of the log, skipping about 4.4 million hop-1 records. Partition 5 was hit first and hardest
-  (log-end offset 7.65 million against 4.7 to 6.2 million on the others). No container ran out of
-  memory or restarted, and every consumer group had a lag of 0 at the end.
-- Peak memory: 6.27 GB for the largest host process (`/usr/bin/time -l`), and in samples every 2
-  minutes, 9.8 GiB for the Colima VM, with the scorer at 1.22 of 2 GiB, Kafka 1.29 of 1.5 GiB and
-  Postgres 885 MiB of 1 GiB.
+- `make` exited 0 after 11,159 s, the script after 11,067 s. Its last line was `Demo passed.`
+- Generating the world (25,002,012 payments), training v1 as of sim-day 85 (test PR-AUC 0.420
+  [0.385, 0.460]), validating it (PASS; WARN on STAB-002, ROB-001, ROB-002 and EXPL-002), and
+  replaying and logging days 1 to 84 three days at a time took 4,878 s from the script's start.
+  The monitor logged every warm-up payment.
+- Each live day took 73 to 107 s, except sim-day 115, which took 2,388 s: the worker trained v2,
+  then the validator ran and v2 started its shadow.
+- Drift starts on sim-day 100. The first HIGH breach (early recall) came on sim-day 109, 9 days
+  later, and opened finding #15 and retrain request #1, which waited for labels.
+- The worker released the request on sim-day 115 by the label rule and submitted v2 the same day.
+  v2 passed validation with WARN on STAB-001 (0.227), STAB-002, ROB-001, ROB-002 and EXPL-002.
+  DATA-002 and DATA-003 allowed 2,085 recent fraud rows and 5,859,874 recent legitimate rows, as
+  its training rule declares.
+- After 3 shadow days the comparison on sim-day 118 covered 572,851 payments: agreement 0.9949,
+  score PSI 0.057, hold rate 1.03% for v1 and 0.67% for v2, early recall NA for both (0 labels).
+  v2 became champion on sim-day 118, 18 days after the drift started.
+- Days 118 and 119 had 322,157 decisions for 322,157 payments: none lost, no duplicate, no
+  rules-only decision between the models.
+- Early recall rose from 0.133 (v1, sim-day 118, 727 labels) to 0.261 (v2, sim-day 130, 479
+  labels), so full mode's check passed. The ground-truth structuring recall, information a real
+  bank would not have, rose from 0.157 (1,608 of 10,229, days 100 to 118) to 0.188 (1,104 of
+  5,886, days 119 to 130).
+- Peak memory: 9.12 GB for the largest host process (`/usr/bin/time -l`). Docker's disk peaked at
+  65 GB used of 98 GB in samples every 5 minutes.
 
-No §11.5 number exists from the full world yet: no finding opened, and v2 was never trained.
+Three earlier full runs failed. At 3a3be98 the scorer fell behind the warm-up replay and Kafka's
+1 GiB per-partition cap deleted 4,771,967 payments it hadn't read; the demo now replays the
+warm-up 3 days at a time. At 34e1e6b Kafka filled Docker's disk with uncompacted state-store
+changelogs; the changelogs now use 64 MiB segments. At 0729937 the laptop ran on battery and slept
+on sim-day 95. PROGRESS Open 22 has the details.
 
 ### Smoke run
 
