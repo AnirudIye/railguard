@@ -174,7 +174,9 @@ def test_eval_report_states_the_training_rule(tmp_path: Path) -> None:
     }  # fmt: skip
     html = render_eval(result, tmp_path).read_text()
     assert "2100 labelled immature fraud payments added as train positives (weight 2)" in html
-    assert "5860000 immature payments with no fraud label by the as-of day added as negatives" in html
+    assert (
+        "5860000 immature payments with no fraud label by the as-of day added as negatives" in html
+    )
     result["run"]["training_rule"] = {**rule, "recent_negatives": False}
     html = render_eval(result, tmp_path).read_text()
     assert "labelled immature fraud payments" in html and "added as negatives" not in html

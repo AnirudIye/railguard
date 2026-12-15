@@ -145,9 +145,7 @@ def poll_once(
             return "idle"
         rid, day = req.id, current_sim_day
         if req.status is RetrainStatus.RUNNING:  # claim() only returns it once its lease expired
-            _fail(
-                session, req, "lease expired: worker stopped during training", "lease_expired"
-            )
+            _fail(session, req, "lease expired: worker stopped during training", "lease_expired")
             return "failed"
         if req.status is RetrainStatus.QUEUED:
             req.status = RetrainStatus.WAITING_FOR_LABELS
