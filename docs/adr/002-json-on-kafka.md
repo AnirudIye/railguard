@@ -18,6 +18,7 @@ Railguard's Kafka values are produced and consumed by both Python (simulator, co
   - From 4 Jan 2027, the wall clock passes the simulated dates. Time-based retention would then delete records as soon as they were written.
   - Kafka 4.4.0 also rejects timestamps more than an hour ahead by default (`log.message.timestamp.after.max.ms=3600000`, confirmed in M0), so the broker sets it to the maximum.
   - Kafka Streams state uses key-value stores with their own eviction, never windowed stores, so changelogs are compact-only.
+  - Changelogs use 64 MiB segments and keep tombstones for 1 hour (`ScorerTopology.CHANGELOG_CONFIG`, M8). The cleaner never compacts the segment being written. At Kafka's default 1 GiB segment, a full replay's changelogs grew to about 40 GB uncompacted and filled the disk. They have no `retention.bytes`, which would delete live keys a restore needs.
 
 ## Alternatives considered
 
@@ -29,4 +30,4 @@ Railguard's Kafka values are produced and consumed by both Python (simulator, co
 
 - A contract change touches the schema, the samples, the pydantic model and the Java record in one commit, and the tests in both languages catch any drift.
 - JSON is larger than Avro. Producers use zstd compression.
-- A scorer that falls more than `retention.bytes` per partition behind on the inbound topic loses its oldest input. `rg-load collect` would show that as `lost`. M7 tunes the cap against measured lag.
+- A scorer that falls more than `retention.bytes` per partition behind on the inbound topic loses its oldest input. `rg-load collect` would show that as `lost`. M7 tunes the cap against measured lag. The same holds for the hop topics: in M8's first full demo the warm-up replay outran the scorer on `scorer.hop1.v1`, so `scripts/demo.py` now replays the warm-up 3 days at a time.

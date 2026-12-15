@@ -4,6 +4,7 @@ import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.features.WindowedRole.Role;
 import com.railguard.scorer.features.WindowedRole.Summary;
 import com.railguard.scorer.ingest.PaymentEvent;
+import com.railguard.scorer.topology.ScorerTopology;
 import com.railguard.scorer.topology.StageTimers;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -21,7 +22,6 @@ import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
 import org.apache.kafka.streams.state.KeyValueStore;
-import org.apache.kafka.streams.state.Stores;
 
 /**
  * Hop 1 (spec 9.3, M4 plan D1): keyed by the account receiving money. For a payment it reads the
@@ -70,9 +70,7 @@ public final class CreditorFeatureProcessor
     topology.addProcessor(NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder), parent);
     for (String store : STORES) {
       topology.addStateStore(
-          Stores.keyValueStoreBuilder(
-              Stores.persistentKeyValueStore(store), Serdes.Bytes(), Serdes.ByteArray()),
-          NAME);
+          ScorerTopology.persistentStore(store, Serdes.Bytes(), Serdes.ByteArray()), NAME);
     }
   }
 
