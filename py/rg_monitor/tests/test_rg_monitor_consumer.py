@@ -8,7 +8,13 @@ from sqlalchemy import Connection, text
 
 from rg_common.inventory import make_engine
 from rg_monitor.consumer import KafkaRecord, write_batch
-from rg_monitor.service import closed_through, days_to_close, seed_partition_max, today
+from rg_monitor.service import (
+    close_days,
+    closed_through,
+    days_to_close,
+    seed_partition_max,
+    today,
+)
 
 START = 1_799_020_800_000  # 2027-01-04T00:00:00Z, the run start
 DAY = 86_400_000
@@ -193,3 +199,18 @@ def test_seed_partition_max_from_decision_log(conn: Connection) -> None:
         START,
     )
     assert seed_partition_max(conn) == {0: START + 2 * DAY + 9, 3: START + DAY + 4}
+
+
+def test_close_days_stops_at_the_first_failed_day() -> None:
+    closed: set[int] = set()
+    tried: list[int] = []
+
+    def hook(day: int) -> None:
+        tried.append(day)
+        if day == 2 and tried.count(2) == 1:
+            raise RuntimeError("transient")
+
+    close_days([1, 2, 3], hook, closed)
+    assert tried == [1, 2] and closed == {1}  # day 3 waits behind day 2
+    close_days([2, 3], hook, closed)
+    assert tried == [1, 2, 2, 3] and closed == {1, 2, 3}

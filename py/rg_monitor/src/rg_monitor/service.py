@@ -166,6 +166,18 @@ def _count(stats: BatchStats) -> None:
         log.warning("duplicate decisions by sim day: %s", stats.duplicates)
 
 
+def close_days(days: list[int], close_hook: CloseHook, closed: set[int]) -> None:
+    """Close days in order. A failed day stops the rest: closing a later day first would hide
+    the earlier day from the hold-rate rule and move findings' first day forward."""
+    for day in days:
+        try:
+            close_hook(day)
+        except Exception:  # retried at the next refresh; the logs keep flowing
+            log.exception("closing sim day %d failed", day)
+            return
+        closed.add(day)
+
+
 def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> None:
     start_http_server(settings.rg_monitor_port)  # answers every path, /healthz included
     engine = make_engine(settings.database_url)
@@ -218,16 +230,14 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
                 )
                 if not settings.rg_monitor_auto_close or through is None:
                     continue
-                for day in days_to_close(
-                    today(through, run_start_ms),
-                    live_start_day=settings.rg_live_start_day,
-                    done=done | closed,
-                ):
-                    try:
-                        close_hook(day)
-                    except Exception:  # retried at the next refresh; the logs keep flowing
-                        log.exception("closing sim day %d failed", day)
-                        continue
-                    closed.add(day)
+                close_days(
+                    days_to_close(
+                        today(through, run_start_ms),
+                        live_start_day=settings.rg_live_start_day,
+                        done=done | closed,
+                    ),
+                    close_hook,
+                    closed,
+                )
     finally:
         consumer.close()

@@ -108,7 +108,9 @@ def _record(session: Session, mv: ModelVersion, name: str, b: Breach, sim_day: i
     )
     if finding is not None:  # R6: open until promotion or a human closes it
         finding.evidence = [*finding.evidence, entry]  # a new list, so the JSON change is seen
-        finding.last_sim_day = sim_day
+        finding.last_sim_day = max(
+            finding.last_sim_day or sim_day, sim_day
+        )  # CLI may run days out of order
         session.flush()
         audit(session, actor=ACTOR, action="finding.evidence", entity="finding",
               entity_id=finding.id, payload=entry)  # fmt: skip
