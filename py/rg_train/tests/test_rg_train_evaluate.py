@@ -160,6 +160,26 @@ def test_eval_report_says_synthetic(tmp_path: Path) -> None:
     assert html.count("data:image/png;base64,") >= 3
 
 
+def test_eval_report_states_the_training_rule(tmp_path: Path) -> None:
+    frame = sample_frame()
+    models = [probability("champion", frame, 1), binary_model("r", np.zeros(frame.height, bool))]
+    honesty = {"note": NOTE, "n_fraud": 3, "never_reported_share": 0.2,
+               "not_reported_by_t_share": 0.5, "models": {}, "by_type": {}}  # fmt: skip
+    result = evaluate(frame, models, seed=5, splits=Splits.for_as_of(85), honesty=honesty)
+    rule = {"recent_positives": True, "recent_negatives": True, "recency_weight_days": 7}
+    result["run"] = {
+        "model_name": "fraud_gbm", "version": 2, "run_id": "r", "as_of_day": 85,
+        "maturity_days": 14, "dataset_sha256": "x", "training_rule": rule,
+        "recent_positives": 2_100, "recent_negatives": 5_860_000,
+    }  # fmt: skip
+    html = render_eval(result, tmp_path).read_text()
+    assert "2100 labelled immature fraud payments added as train positives (weight 2)" in html
+    assert "5860000 immature payments with no fraud label by the as-of day added as negatives" in html
+    result["run"]["training_rule"] = {**rule, "recent_negatives": False}
+    html = render_eval(result, tmp_path).read_text()
+    assert "labelled immature fraud payments" in html and "added as negatives" not in html
+
+
 def iso(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 

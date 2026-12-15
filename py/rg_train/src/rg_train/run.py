@@ -218,7 +218,8 @@ def run(
         "dataset_sha256": dataset.sha256,
         "onnx_parity_max_abs_diff": parity,
         "training_rule": rule,
-        "recent_rows": int(dataset.frame["recent"].sum()),
+        "recent_positives": int((dataset.frame["recent"] & dataset.frame["is_fraud"]).sum()),
+        "recent_negatives": int((dataset.frame["recent"] & ~dataset.frame["is_fraud"]).sum()),
     }
     search_log = {"seed": seed, "search_sample": found.search_sample, "trials": found.trials,
                   "best": found.params}  # fmt: skip
