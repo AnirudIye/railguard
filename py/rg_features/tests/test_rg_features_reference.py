@@ -189,3 +189,21 @@ def test_reference_speed_on_10k_payments() -> None:
     features(stream)
     # 1.3 s on the laptop; CI's small runner with coverage on takes up to 19 s.
     assert time.perf_counter() - started < 60
+
+
+def test_v2_is_v1_with_age_capped_at_14() -> None:
+    v1, v2 = load_feature_spec("v1"), load_feature_spec("v2")
+    assert v2.version == "v2" and v2.names == v1.names
+    assert v2.caps == {"dbt_age_days": 14.0, "cdt_age_days": 14.0}
+    assert v1.caps == {} and all(f.cap is None for f in v1.features)
+
+    def same(f: Any) -> tuple[Any, ...]:
+        return (f.index, f.dtype, f.entity, f.window, f.missing_value, f.expected_direction,
+                f.reason_code, f.null_rate_max, f.sentinel_rate)  # fmt: skip
+
+    assert [same(f) for f in v1.features] == [same(f) for f in v2.features]
+    assert (v1.timezone, v1.windows_ms, v1.remit_keywords) == (
+        v2.timezone,
+        v2.windows_ms,
+        v2.remit_keywords,
+    )

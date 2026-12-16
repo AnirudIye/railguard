@@ -66,6 +66,7 @@ def run_and_submit(
     recency_weight_days: int,
     recent_negatives: bool = False,
     retrain: dict[str, Any],
+    feature_spec: str = "v2",
     seed: int = 20270104,
     trials: int = 30,
     settings: Settings | None = None,
@@ -84,6 +85,7 @@ def run_and_submit(
         recent_negatives=recent_negatives,
         recency_weight_days=recency_weight_days,
         retrain=retrain,
+        feature_spec=feature_spec,
     )
     engine = make_engine(settings.database_url)
     try:
@@ -198,7 +200,8 @@ def poll_once(
                 developer=Settings().rg_developer_identity,  # type: ignore[call-arg]
                 artifacts_dir=artifacts,
                 recent_positives=True,
-                recent_negatives=True,  # M8 A8
+                recent_negatives=False,  # ADR-014: stationary ages, so A3 needs no A8 negatives
+                feature_spec="v2",
                 recency_weight_days=RECENCY_DAYS,
                 retrain={"request_id": rid, "finding_id": finding_id},
             )

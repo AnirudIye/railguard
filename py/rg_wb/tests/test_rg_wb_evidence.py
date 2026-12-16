@@ -128,3 +128,18 @@ def test_evidence_rebuilds_a_recent_negatives_dataset(
     ev = gathered(version, s3, settings)
     assert ev.dataset_matches is True
     assert (ev.dataset.frame["recent"] & ~ev.dataset.frame["is_fraud"]).any()
+
+
+def test_evidence_rebuilds_an_old_meta_as_v1(
+    settings: Settings, session: Session, s3: Any, registered: Model, small_run: Path,
+    tmp_path: Path,
+) -> None:  # fmt: skip
+    """A meta from before features.v2 has no feature_spec_version; it rebuilds on v1 (ADR-014)."""
+    out = run(small_run, 60, developer="anirud.dev", seed=5, trials=1, artifacts_dir=tmp_path,
+              feature_spec="v1")  # fmt: skip
+    version = submit(out, session, s3, "railguard", developer="anirud.dev")
+    version.meta = {k: v for k, v in version.meta.items() if k != "feature_spec_version"}
+    session.commit()
+    ev = gathered(version, s3, settings)
+    assert ev.dataset_matches is True
+    assert ev.dataset.feature_spec == "v1"

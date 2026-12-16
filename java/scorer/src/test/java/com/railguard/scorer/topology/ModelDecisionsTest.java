@@ -150,4 +150,79 @@ class ModelDecisionsTest {
     plain.close();
     withShadow.close();
   }
+
+  /** The test model with its meta's feature_spec_version set to version, in its own folder. */
+  static Path asSpec(String version, Path dir) throws IOException {
+    Files.createDirectories(dir);
+    Files.copy(TEST_MODEL.resolve("model.onnx"), dir.resolve("model.onnx"));
+    tools.jackson.databind.node.ObjectNode meta =
+        (tools.jackson.databind.node.ObjectNode)
+            JSON.readTree(Files.readString(TEST_MODEL.resolve("model_meta.json")));
+    meta.put("feature_spec_version", version);
+    Files.writeString(dir.resolve("model_meta.json"), JSON.writeValueAsString(meta));
+    return dir;
+  }
+
+  static double age(JsonNode decision, int index) {
+    return decision.get("features").get(index).asDouble();
+  }
+
+  static final int DBT_AGE = FeatureSpec.load().index("dbt_age_days");
+  static final int CDT_AGE = FeatureSpec.load().index("cdt_age_days");
+
+  /** The capped copy of a logged v1 vector, as float32: the input a v2 model sees. */
+  static float[] capped(JsonNode v1Decision) {
+    float[] x = new float[FeatureSpec.SIZE];
+    for (int i = 0; i < x.length; i++) {
+      double v = v1Decision.get("features").get(i).asDouble();
+      x[i] = (float) (i == DBT_AGE || i == CDT_AGE ? Math.min(v, 14.0) : v);
+    }
+    return x;
+  }
+
+  @Test
+  void aV2ChampionScoresCappedAgesAndLogsItsOwnVector() throws Exception {
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL); // ages reach 90 days
+    ModelHolder v1Holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1));
+    v1Holder.swapChampion(LoadedModel.load(TEST_MODEL, FeatureSpec.load()));
+    Run v1 = run(cases, v1Holder, stateDir.resolve("a"));
+    ModelHolder v2Holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1));
+    LoadedModel v2Model = LoadedModel.load(asSpec("v2", stateDir.resolve("m")), FeatureSpec.load());
+    v2Holder.swapChampion(v2Model);
+    Run v2 = run(cases, v2Holder, stateDir.resolve("b"));
+    assertThat(v1.decisions()).anyMatch(d -> age(d, DBT_AGE) > 14.0); // the fixture can tell
+    assertThat(v1.decisions()).allMatch(d -> d.get("feature_spec_version").asString().equals("v1"));
+    for (int i = 0; i < cases.size(); i++) {
+      JsonNode a = v1.decisions().get(i);
+      JsonNode b = v2.decisions().get(i);
+      assertThat(b.get("feature_spec_version").asString()).isEqualTo("v2");
+      assertThat(ScorerTopologyTest.schema("decision").validate(b)).isEmpty();
+      assertThat(age(b, DBT_AGE)).isEqualTo(Math.min(age(a, DBT_AGE), 14.0));
+      assertThat(age(b, CDT_AGE)).isEqualTo(Math.min(age(a, CDT_AGE), 14.0));
+      assertThat(b.get("score").asDouble()).isEqualTo(v2Model.calibrated(v2Model.raw(capped(a))));
+      assertThat(b.get("rules_fired")).isEqualTo(a.get("rules_fired")); // rules read v1's vector
+    }
+    v1Holder.close();
+    v2Holder.close();
+  }
+
+  @Test
+  void aV2ShadowScoresItsOwnVectorBesideAV1Champion() throws Exception {
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL); // ages reach 90 days
+    ModelHolder plain = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1));
+    plain.swapChampion(LoadedModel.load(TEST_MODEL, FeatureSpec.load()));
+    Run without = run(cases, plain, stateDir.resolve("a"));
+    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1));
+    holder.swapChampion(LoadedModel.load(TEST_MODEL, FeatureSpec.load()));
+    LoadedModel shadow = LoadedModel.load(asSpec("v2", stateDir.resolve("m")), FeatureSpec.load());
+    holder.setShadow(shadow);
+    Run with = run(cases, holder, stateDir.resolve("b"));
+    assertThat(with.decisions()).isEqualTo(without.decisions());
+    for (int i = 0; i < cases.size(); i++) {
+      assertThat(with.shadow().get(i).get("score").asDouble())
+          .isEqualTo(shadow.calibrated(shadow.raw(capped(with.decisions().get(i)))));
+    }
+    plain.close();
+    holder.close();
+  }
 }

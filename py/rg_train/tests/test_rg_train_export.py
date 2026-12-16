@@ -140,7 +140,8 @@ def test_run_end_to_end_on_a_small_world(small_run: Path, tmp_path: Path) -> Non
     assert meta["developer"] == "anirud.dev" and meta["run_id"] == small_run.name
     assert meta["onnx_parity_max_abs_diff"] <= 1e-5
     assert meta["sklearn_sha256"] == hashlib.sha256((v1 / "model.joblib").read_bytes()).hexdigest()
-    assert meta["dataset_sha256"] == build_dataset(small_run, 70).sha256
+    assert meta["feature_spec_version"] == "v2"
+    assert meta["dataset_sha256"] == build_dataset(small_run, 70, feature_spec="v2").sha256
     assert meta["train_days"] == [15, 26] and meta["test_days"] == [34, 40]
     assert meta["feature_names"] == load_feature_spec().names
     evaluation = json.loads((v1 / "eval.json").read_text())
@@ -233,3 +234,36 @@ def test_onnx_scores_do_not_depend_on_the_batch() -> None:
     whole = onnx_probability(onnx_bytes, x[:500])
     one_at_a_time = [onnx_probability(onnx_bytes, x[i : i + 1])[0] for i in range(500)]
     assert whole.tolist() == one_at_a_time
+
+
+def test_score_fixture_caps_ages_for_a_v2_model(tmp_path: Path) -> None:
+    """A fixture holds raw v1 vectors; a features.v2 model scores them capped (ADR-014)."""
+    ages = [load_feature_spec().names.index(n) for n in ("dbt_age_days", "cdt_age_days")]
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(4_000, 25)).astype(np.float32)
+    x[:, ages] = rng.uniform(0.0, 40.0, size=(4_000, 2))
+    y = (x[:, ages[0]] > 20.0).astype(np.int64)  # older than 20 days: a model that reads age
+    model = HistGradientBoostingClassifier(max_iter=20, random_state=0).fit(x, y)
+    onnx_bytes = export_onnx(model)
+    raw = onnx_probability(onnx_bytes, x[:500])
+    table = fit_calibration(raw, (raw > np.median(raw)).astype(int))
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "model.onnx").write_bytes(onnx_bytes)
+    meta = {"calibration": {"thresholds": table.thresholds, "values": table.values},
+            "feature_spec_version": "v2"}  # fmt: skip
+    (tmp_path / "model" / "model_meta.json").write_text(json.dumps(meta))
+    rows = x[:50].astype(np.float64)
+    rows[:, ages] = 30.0
+    (tmp_path / "fx").mkdir()
+    (tmp_path / "fx" / "expected.jsonl").write_text(
+        "".join(
+            json.dumps({"uetr": f"u{i}", "features": r.tolist()}) + "\n" for i, r in enumerate(rows)
+        )
+    )
+    out = tmp_path / "scored.jsonl"
+    score_fixture(tmp_path / "fx", tmp_path / "model", out)
+    capped = rows.copy()
+    capped[:, ages] = 14.0
+    want = onnx_probability(onnx_bytes, capped.astype(np.float32))
+    assert (want != onnx_probability(onnx_bytes, rows.astype(np.float32))).all()  # age matters
+    assert [json.loads(line)["raw"] for line in out.read_text().splitlines()] == want.tolist()

@@ -91,7 +91,7 @@ M5 results, from the validation report of model v6 (`make demo-m5` on 4 Dec 2026
 
 The four warnings each opened a MEDIUM finding, and none of them blocks approval:
 
-- STAB-002: the account-age features drift between the training days (15 to 41) and the test days (49 to 55), with a CSI of 8.18 for `cdt_age_days` and 6.14 for `dbt_age_days`. An account's age counts from the first time the run sees it, and most accounts exist from the first sim-day, so nearly every account is older on the test days.
+- STAB-002: the account-age features drift between the training days (15 to 41) and the test days (49 to 55), with a CSI of 8.18 for `cdt_age_days` and 6.14 for `dbt_age_days`. An account's age counts from the first time the run sees it, and most accounts exist from the first sim-day, so nearly every account is older on the test days. features.v2 caps both ages at 14 days to remove this drift; models trained since ADR-014 use it.
 - ROB-001: flipping `is_round_amount` on every test payment changes the held status of 65.9 times as many payments as were held, against a limit of 5%, and flipping `is_night` changes 1.4 times as many.
 - ROB-002: 6 features have partial dependence against their `expected_direction` in `features.v1.yaml`, among them `amount_log` and `dbt_out_count_1h`.
 - EXPL-002: of the 2,000 held test payments sampled, 835 have no model reason code at all, and each of those scores 0.

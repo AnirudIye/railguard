@@ -28,13 +28,15 @@ public final class LoadedModel implements AutoCloseable {
   private final OrtEnvironment env;
   private final OrtSession session;
   private final ModelMeta meta;
+  private final FeatureSpec spec;
   private final Calibration calibration;
   private volatile boolean closed;
 
-  private LoadedModel(OrtEnvironment env, OrtSession session, ModelMeta meta) {
+  private LoadedModel(OrtEnvironment env, OrtSession session, ModelMeta meta, FeatureSpec spec) {
     this.env = env;
     this.session = session;
     this.meta = meta;
+    this.spec = spec;
     this.calibration =
         new Calibration(meta.calibration().thresholds(), meta.calibration().values());
   }
@@ -89,13 +91,14 @@ public final class LoadedModel implements AutoCloseable {
       throws ModelLoadException {
     try {
       ModelMeta meta = JSON.readValue(metaJson, ModelMeta.class);
-      check(meta, bytes, spec);
+      FeatureSpec own = ownSpec(meta, spec);
+      check(meta, bytes, own);
       OrtEnvironment env = OrtEnvironment.getEnvironment();
       try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
         // One thread: onnxruntime sums trees in a different order across threads (M4 Task 2).
         options.setIntraOpNumThreads(1);
         options.setInterOpNumThreads(1);
-        LoadedModel model = new LoadedModel(env, env.createSession(bytes, options), meta);
+        LoadedModel model = new LoadedModel(env, env.createSession(bytes, options), meta, own);
         List<String> failures = goldenSmokeTest ? GoldenSmokeTest.run(model) : List.of();
         if (!failures.isEmpty()) {
           model.close();
@@ -107,6 +110,22 @@ public final class LoadedModel implements AutoCloseable {
       }
     } catch (JacksonException | OrtException e) {
       throw new ModelLoadException("can't load " + what + ": " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * The spec of the model's feature_spec_version (ADR-014): scorer's own (v1) when the meta names
+   * it or names none, else that version's file. A version the scorer can't find is refused.
+   */
+  private static FeatureSpec ownSpec(ModelMeta meta, FeatureSpec scorer) throws ModelLoadException {
+    String version = meta.featureSpecVersion();
+    if (version == null || version.equals(scorer.version())) {
+      return scorer;
+    }
+    try {
+      return FeatureSpec.load(version);
+    } catch (IllegalArgumentException e) {
+      throw new ModelLoadException("unknown feature_spec_version " + version, e);
     }
   }
 
@@ -162,6 +181,11 @@ public final class LoadedModel implements AutoCloseable {
 
   public ModelMeta meta() {
     return meta;
+  }
+
+  /** The feature spec this model scores on (its feature_spec_version; v1 if none). */
+  public FeatureSpec spec() {
+    return spec;
   }
 
   public boolean isClosed() {
