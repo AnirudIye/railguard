@@ -13,6 +13,7 @@ import onnxruntime as ort
 from skl2onnx import convert_sklearn
 from skl2onnx.common.data_types import FloatTensorType
 
+from rg_common.features import load_feature_spec
 from rg_train.calibration import CalibrationTable, calibrate
 
 TARGET_OPSET = 22  # highest opset skl2onnx 1.20.0 supports; ADR-001
@@ -95,7 +96,8 @@ def missing_meta_fields(meta: dict[str, Any]) -> list[str]:
 
 def score_fixture(fixture_dir: Path, model_dir: Path, out: Path) -> int:
     """Score a parity fixture's expected features with a model folder: one {uetr, raw,
-    calibrated} line per row, raw from onnxruntime on the float32 vector. Returns the row count."""
+    calibrated} line per row, raw from onnxruntime on the float32 vector of the model's own feature
+    spec. Returns the row count."""
     path = fixture_dir / "expected.jsonl"
     text = (
         gzip.decompress(path.with_name(path.name + ".gz").read_bytes()).decode()
@@ -105,7 +107,12 @@ def score_fixture(fixture_dir: Path, model_dir: Path, out: Path) -> int:
     rows = [json.loads(line) for line in text.splitlines()]
     meta = json.loads((model_dir / "model_meta.json").read_text())
     table = CalibrationTable(**meta["calibration"])
-    x = np.array([r["features"] for r in rows], dtype=np.float32).reshape(len(rows), 25)
+    x = np.array([r["features"] for r in rows], dtype=np.float64).reshape(len(rows), 25)
+    spec = load_feature_spec(meta.get("feature_spec_version", "v1"))
+    for name, cap in spec.caps.items():  # fixture rows are v1 vectors (ADR-014)
+        i = spec.names.index(name)
+        x[:, i] = np.minimum(x[:, i], cap)
+    x = x.astype(np.float32)
     raw = onnx_probability((model_dir / "model.onnx").read_bytes(), x)
     calibrated = calibrate(raw, table)
     out.parent.mkdir(parents=True, exist_ok=True)

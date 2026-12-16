@@ -128,7 +128,7 @@ public final class Cli {
     int failures = 0;
     List<String> lines = new ArrayList<>(rows.size());
     for (Row row : rows) {
-      double raw = model.raw(floats(row.features()));
+      double raw = model.raw(modelInput(row.features(), spec, model.spec()));
       double calibrated = model.calibrated(raw);
       boolean failed = false;
       if (row.raw() != null) {
@@ -218,6 +218,18 @@ public final class Cli {
     result.put("checksum", sink); // keeps the scoring calls from being optimised away
     System.out.println(JSON.writeValueAsString(result));
     return 0;
+  }
+
+  /**
+   * A fixture row (a v1 vector, as export-fixture writes it) as the model's own spec sees it
+   * (ADR-014). Golden vectors are already model inputs; min() leaves them as they are.
+   */
+  static float[] modelInput(List<Double> row, FeatureSpec v1, FeatureSpec target) {
+    double[] values = new double[row.size()];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = row.get(i);
+    }
+    return new FeatureVector(v1, values).forSpec(target).asFloats();
   }
 
   private static float[] floats(List<Double> values) {

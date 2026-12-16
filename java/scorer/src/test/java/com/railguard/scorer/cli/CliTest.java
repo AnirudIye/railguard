@@ -141,6 +141,17 @@ class CliTest {
   }
 
   @Test
+  void parityGivesAV2ModelAFixtureRowWithCappedAges() {
+    FeatureSpec v1 = FeatureSpec.load();
+    List<Double> row = new ArrayList<>(java.util.Collections.nCopies(FeatureSpec.SIZE, 30.0));
+    float[] v2 = Cli.modelInput(row, v1, FeatureSpec.load("v2"));
+    assertThat(v2[v1.index("dbt_age_days")]).isEqualTo(14.0f);
+    assertThat(v2[v1.index("cdt_age_days")]).isEqualTo(14.0f);
+    assertThat(v2[v1.index("amount_log")]).isEqualTo(30.0f);
+    assertThat(Cli.modelInput(row, v1, v1)[v1.index("dbt_age_days")]).isEqualTo(30.0f);
+  }
+
+  @Test
   void aFixtureWithAWrongExpectedScoreFails() throws Exception {
     JsonNode meta = JSON.readTree(Files.readString(Path.of(META)));
     ObjectNode row = (ObjectNode) meta.get("golden_vectors").get(0).deepCopy();
