@@ -21,7 +21,9 @@ from typing import Any
 
 import polars as pl
 
+from rg_common.drift import psi
 from rg_train.dataset import build_dataset
+from rg_train.export import onnx_probability
 from rg_wb.report.honesty import structuring_recall
 
 # shortcut: scripts/ isn't a package, so load drift-dryrun's scorer by path; move score() into a
@@ -34,8 +36,11 @@ dryrun = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(dryrun)
 
 
-def noise(run_dir: Path, meta: dict[str, Any]) -> dict[str, int]:
-    """Ground-truth STRUCTURING payments in the model's train split, and those trained as legit."""
+def noise(run_dir: Path, folder: Path, meta: dict[str, Any]) -> dict[str, Any]:
+    """Ground-truth STRUCTURING payments in the model's train split, and those trained as legit.
+    Also CAL-001 as the developer's eval.json records it (rg-wb validate recomputes it within
+    tolerance) and STAB-001 as stab_001 computes it: raw-score PSI, train against test, 10 bins,
+    floor 1e-4 (thresholds.yaml), so a challenger can be judged without the registry stack."""
     data = build_dataset(
         run_dir,
         meta["label_as_of_day"],
@@ -49,9 +54,14 @@ def noise(run_dir: Path, meta: dict[str, Any]) -> dict[str, int]:
         .collect()["uetr"]
     )
     train = data.frame.filter((pl.col("split") == "train") & pl.col("uetr").is_in(truth.implode()))
+    onnx = (folder / "model.onnx").read_bytes()
+    raw = {s: onnx_probability(onnx, data.matrix(s)[0]) for s in ("train", "test")}
+    champion = json.loads((folder / "eval.json").read_text())["models"]["champion"]
     return {
         "structuring_in_train": train.height,
         "structuring_trained_as_legit": int((~train["is_fraud"]).sum()),
+        "cal_001": [champion["calibration_slope"], champion["calibration_intercept"]],
+        "stab_001": psi(raw["train"], raw["test"], 10, 1e-4),
     }
 
 
@@ -67,9 +77,20 @@ def measure(run_dir: Path, folder: Path, days: tuple[int, int], with_noise: bool
         "t_hold": meta["t_hold"],
         "hold_rate": decisions.filter(pl.col("decision") != "ALLOW").height / decisions.height,
         "structuring": structuring_recall(run_dir, decisions.select("uetr", "decision"), days),
+        # the model alone, no rules: score >= t_hold (t_block is never below it)
+        "structuring_model_only": structuring_recall(
+            run_dir,
+            decisions.select(
+                "uetr",
+                decision=pl.when(pl.col("score") >= meta["t_hold"])
+                .then(pl.lit("HOLD"))
+                .otherwise(pl.lit("ALLOW")),
+            ),
+            days,
+        ),
     }
     if with_noise:
-        out |= noise(run_dir, meta)
+        out |= noise(run_dir, folder, meta)
     return out
 
 
@@ -87,11 +108,18 @@ def main() -> None:
         r = measure(args.run, folder, days, args.noise)
         s = r["structuring"]
         recall = "n/a" if s["recall"] is None else f"{s['recall']:.4f}"
+        alone = r["structuring_model_only"]["recall"]
+        recall += f" (model alone {'n/a' if alone is None else f'{alone:.4f}'})"
         print(
             f"{folder}: {r['feature_spec_version']} {r['training_rule']} "
             f"structuring {s['held']}/{s['payments']} = {recall}, "
             f"hold rate {r['hold_rate']:.4f}"
-            + (f", trained as legit {r['structuring_trained_as_legit']}" if args.noise else ""),
+            + (
+                f", trained as legit {r['structuring_trained_as_legit']}, "
+                f"CAL-001 {r['cal_001']}, STAB-001 {r['stab_001']:.4f}"
+                if args.noise
+                else ""
+            ),
             flush=True,
         )
         results.append(r)
