@@ -144,3 +144,15 @@ def test_early_recall_window_and_drop() -> None:
     # 0.5 against a test recall of 0.8 is a 37.5% drop: HIGH
     b, _ = breaches({"early_recall": 0.5}, None, REF)
     assert [(x.metric, x.severity.value) for x in b] == [("early_recall", "HIGH")]
+
+
+def test_a_v2_reference_bins_raw_ages_as_capped() -> None:
+    """ADR-014: the monitor needn't cap logged ages for a features.v2 version. Its reference's
+    edges all sit below the reference's maximum, 14, so a raw age past 14 shares 14's open top bin.
+    A v1 champion's logged ages therefore give a v2 shadow the same CSI as capped ones would."""
+    rng = np.random.default_rng(3)
+    raw = rng.uniform(0.0, 120.0, size=5000)
+    reference = np.minimum(rng.uniform(0.0, 120.0, size=5000), 14.0)
+    edges = bin_edges(reference, 10)
+    assert edges.max() < 14.0
+    assert np.array_equal(shares(raw, edges), shares(np.minimum(raw, 14.0), edges))

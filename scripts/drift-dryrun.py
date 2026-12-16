@@ -67,18 +67,19 @@ def model(run_dir: Path, artifacts: Path) -> tuple[Path, float]:
 
 
 def score(run_dir: Path, folder: Path, first_day: int) -> pl.DataFrame:
-    """uetr, sim_day, decision, score and features for every payment from first_day on."""
+    """uetr, sim_day, decision, score and features for every payment from first_day on. As the
+    scorer does (ADR-014), the model sees its own feature spec's vector and the rules see v1's."""
     meta = json.loads((folder / "model_meta.json").read_text())
     names = load_feature_spec().names
+    caps = load_feature_spec(meta.get("feature_spec_version", "v1")).caps
     start = run_start_ms(run_dir)
     frame = (
         run_features(run_dir, start + 10_000 * DAY_MS)
         .with_columns(sim_day=((pl.col("event_ms") - start) // DAY_MS + 1).cast(pl.Int64))
         .filter(pl.col("sim_day") >= first_day)
     )
-    raw = onnx_probability(
-        (folder / "model.onnx").read_bytes(), frame.select(names).to_numpy().astype(np.float32)
-    )
+    seen = frame.select(names).with_columns(pl.col(n).clip(upper_bound=c) for n, c in caps.items())
+    raw = onnx_probability((folder / "model.onnx").read_bytes(), seen.to_numpy().astype(np.float32))
     scores = calibrate(raw, CalibrationTable(**meta["calibration"]))
     t_hold, t_block = meta["t_hold"], meta["t_block"]
     below = scores < t_hold
@@ -92,7 +93,7 @@ def score(run_dir: Path, folder: Path, first_day: int) -> pl.DataFrame:
         "sim_day",
         decision=pl.Series(decision),
         score=pl.Series(scores),
-        features=pl.concat_list(names),
+        features=seen.select(features=pl.concat_list(names))["features"],
     )
 
 
