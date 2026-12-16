@@ -18,7 +18,9 @@ def test_reference_matches_validation_split(small_run: Path, small_artifacts: Pa
     meta = json.loads((small_artifacts / "model_meta.json").read_text())
     ref = meta["monitoring_reference"]
     assert (ref["bins"], ref["floor"]) == (10, 1e-4)
-    data = build_dataset(small_run, meta["label_as_of_day"])
+    data = build_dataset(
+        small_run, meta["label_as_of_day"], feature_spec=meta["feature_spec_version"]
+    )
     xv, _ = data.matrix("valid")
     scores = calibrate(
         onnx_probability((small_artifacts / "model.onnx").read_bytes(), xv),
@@ -60,11 +62,18 @@ def test_evidence_rebuilds_with_training_rule(small_run: Path, tmp_path: Path) -
         "recency_weight_days": 14,
     }
     assert meta["retrain"] == {"request_id": 3, "finding_id": 4}
-    rebuilt = build_dataset(small_run, meta["label_as_of_day"], **meta["training_rule"])
+    assert meta["feature_spec_version"] == "v2"  # run() trains on features.v2 (ADR-014)
+    ages = [load_feature_spec().names.index(n) for n in ("dbt_age_days", "cdt_age_days")]
+    assert all(g["features"][i] <= 14.0 for g in meta["golden_vectors"] for i in ages)
+    rebuilt = build_dataset(
+        small_run, meta["label_as_of_day"], feature_spec="v2", **meta["training_rule"]
+    )
     assert rebuilt.sha256 == meta["dataset_sha256"]
     assert rebuilt.frame["recent"].sum() > 0
     assert (rebuilt.frame["recent"] & ~rebuilt.frame["is_fraud"]).sum() > 0
     rule_a3 = meta["training_rule"] | {"recent_negatives": False}
-    assert build_dataset(small_run, 60, **rule_a3).sha256 != meta["dataset_sha256"]
-    assert build_dataset(small_run, 60).sha256 != meta["dataset_sha256"]
+    assert (
+        build_dataset(small_run, 60, feature_spec="v2", **rule_a3).sha256 != meta["dataset_sha256"]
+    )
+    assert build_dataset(small_run, 60, **meta["training_rule"]).sha256 != meta["dataset_sha256"]
     assert pytest.approx(1.0) == sum(meta["monitoring_reference"]["score"]["expected"])

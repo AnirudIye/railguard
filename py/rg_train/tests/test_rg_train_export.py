@@ -140,7 +140,8 @@ def test_run_end_to_end_on_a_small_world(small_run: Path, tmp_path: Path) -> Non
     assert meta["developer"] == "anirud.dev" and meta["run_id"] == small_run.name
     assert meta["onnx_parity_max_abs_diff"] <= 1e-5
     assert meta["sklearn_sha256"] == hashlib.sha256((v1 / "model.joblib").read_bytes()).hexdigest()
-    assert meta["dataset_sha256"] == build_dataset(small_run, 70).sha256
+    assert meta["feature_spec_version"] == "v2"
+    assert meta["dataset_sha256"] == build_dataset(small_run, 70, feature_spec="v2").sha256
     assert meta["train_days"] == [15, 26] and meta["test_days"] == [34, 40]
     assert meta["feature_names"] == load_feature_spec().names
     evaluation = json.loads((v1 / "eval.json").read_text())

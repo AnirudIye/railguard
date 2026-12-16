@@ -220,7 +220,13 @@ def test_worker_trains_real_challenger_on_small_run(
     assert mv.meta["training_rule"]["recent_negatives"] is True
     assert mv.meta["retrain"] == {"request_id": req.id, "finding_id": req.reason_finding_id}
     # What rg-wb validate recomputes: the dataset rebuilt under the recorded training rule.
-    rebuilt = build_dataset(small_run, mv.meta["label_as_of_day"], **mv.meta["training_rule"])
+    assert mv.meta["feature_spec_version"] == "v2"  # ADR-014
+    rebuilt = build_dataset(
+        small_run,
+        mv.meta["label_as_of_day"],
+        feature_spec=mv.meta["feature_spec_version"],
+        **mv.meta["training_rule"],
+    )
     assert rebuilt.sha256 == mv.dataset_sha256
     assert json.loads((tmp_path / "v1" / "model_meta.json").read_text())["version"] == 1
 

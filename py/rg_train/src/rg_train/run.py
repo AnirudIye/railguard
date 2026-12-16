@@ -114,6 +114,7 @@ def run(
     recent_negatives: bool = False,
     recency_weight_days: int = 0,
     retrain: dict[str, Any] | None = None,
+    feature_spec: str = "v2",
 ) -> Path:
     """Train, evaluate and export model v<N>; returns the new artifacts/v<N> folder."""
     rule: dict[str, Any] = {
@@ -121,7 +122,7 @@ def run(
         "recent_negatives": recent_negatives,
         "recency_weight_days": recency_weight_days,
     }
-    dataset = build_dataset(run_dir, as_of_day, **rule)
+    dataset = build_dataset(run_dir, as_of_day, feature_spec=feature_spec, **rule)
     x, y = dataset.matrix("train")
     xv, yv = dataset.matrix("valid")
     weight = dataset.frame.filter(pl.col("split") == "train")["weight"].to_numpy()
@@ -168,7 +169,7 @@ def run(
         "model_name": MODEL_NAME,
         "version": version,
         "run_id": dataset.run_id,
-        "feature_spec_version": load_feature_spec().version,
+        "feature_spec_version": feature_spec,
         "feature_names": load_feature_spec().names,
         "train_days": list(dataset.splits.train),
         "valid_days": list(dataset.splits.valid),

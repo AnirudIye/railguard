@@ -53,6 +53,7 @@ class Dataset:
     maturity_days: int
     splits: Splits
     sha256: str
+    feature_spec: str = "v1"
 
     def matrix(self, split: str) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         """The split's features as float32 (the one cast at the model boundary) and its labels."""
@@ -83,6 +84,7 @@ def build_dataset(
     as_of_day: int,
     maturity_days: int = MATURITY_DAYS,
     *,
+    feature_spec: str = "v1",
     recent_positives: bool = False,
     recent_negatives: bool = False,
     recency_weight_days: int = 0,
@@ -93,7 +95,8 @@ def build_dataset(
     T join train as `recent` fraud rows; with recent_negatives too, so do the other immature
     payments (no label known by T) as `recent` non-fraud rows. Valid and test stay matured-only.
     weight is 1 for recent negatives; 2 for recent positives and for matured train rows in the
-    newest recency_weight_days train days; else 1."""
+    newest recency_weight_days train days; else 1. feature_spec names the features.<v>.yaml whose
+    caps apply to the v1 features (ADR-014); v1, the default, is what metas without one mean."""
     if recent_negatives and not recent_positives:
         raise ValueError("recent_negatives needs recent_positives")
     splits = Splits.for_as_of(as_of_day, maturity_days)
@@ -109,8 +112,10 @@ def build_dataset(
     labels = pl.read_parquet(run_dir / "labels.parquet", columns=["uetr", "labelled_at"])
     known = known_by(labels, as_of_ms)
     split, cutoff = pl.col("day"), as_of_ms - maturity_days * DAY_MS
+    caps = load_feature_spec(feature_spec).caps
     frame = (
         run_features(run_dir, as_of_ms if recent_positives else cutoff)
+        .with_columns(pl.col(n).clip(upper_bound=c) for n, c in caps.items())
         .with_columns(
             day=((pl.col("event_ms") - start) // DAY_MS + 1).cast(pl.Int64),
             is_fraud=pl.col("uetr").is_in(known.implode()),
@@ -156,5 +161,11 @@ def build_dataset(
     if problems:
         raise ValueError("data checks failed: " + "; ".join(problems))
     return Dataset(
-        frame, str(manifest["run_id"]), as_of_day, maturity_days, splits, dataset_sha256(frame)
+        frame,
+        str(manifest["run_id"]),
+        as_of_day,
+        maturity_days,
+        splits,
+        dataset_sha256(frame),
+        feature_spec,
     )
