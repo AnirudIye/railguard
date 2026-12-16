@@ -1063,6 +1063,7 @@ EXIT 0
 - Decisions, each Anirud's: a new v2 spec rather than editing v1, a 14-day cap, each model scored on its own spec version (16 Dec 2026), and the worker's rule, A3 alone on v2, after the measurement below.
 - Measured offline on the full world (seed 20270104, as of sim-day 116, days 117 to 130, 2,681,352 payments, 6,886 structuring). Synthetic data, measured on one laptop (Apple M5 Pro, AC power), commit 1159c66. The v2 challenger trained on A3 alone held 98.16% of structuring by the model alone, against 2.95% for the M8 challenger (3bccc2f); 0.36% of legitimate payments by the model alone (0.73% with the rules) against 0.0003% (0.38%); CAL-001 0.997 and -0.073; STAB-001 0.011 against 0.082; 0 structuring payments trained as legitimate against 7,849. ADR-014 has the table and how ADR-011's figures were reproduced first.
 - Not run: the full `rg-wb validate` on the v2 challenger (CAL-001 is its training run's number, STAB-001 was recomputed offline) and a `make demo` rerun with v2.
-- Commands: `make check` clean; `make py-test` and `make java-test` (counts in the final line below).
+- Commands: `make check` clean, `make py-test` 743 passed and `make java-test` 212 tests with 0 failures, at the final commit. A fresh reviewer read the whole branch and found nothing Critical or Important; its fixture-scoring note was fixed (v2 models get capped ages in `score_fixture` and `scorer.jar parity --fixture`).
+- Deferred minors: `rg-train build-dataset` has no `--feature-spec` option, and a comment in `rg_monitor/daily.py` still says the shadow scores the champion's vector.
 - Open: item 23 is closed.
 

@@ -112,8 +112,7 @@ def score_fixture(fixture_dir: Path, model_dir: Path, out: Path) -> int:
     for name, cap in spec.caps.items():  # fixture rows are v1 vectors (ADR-014)
         i = spec.names.index(name)
         x[:, i] = np.minimum(x[:, i], cap)
-    x = x.astype(np.float32)
-    raw = onnx_probability((model_dir / "model.onnx").read_bytes(), x)
+    raw = onnx_probability((model_dir / "model.onnx").read_bytes(), x.astype(np.float32))
     calibrated = calibrate(raw, table)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
