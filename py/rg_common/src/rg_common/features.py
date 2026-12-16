@@ -21,6 +21,7 @@ class FeatureDef:
     reason_code: str | None  # decision.v1 reason this feature raises when unusual
     null_rate_max: float  # DATA-001: the most rows that may be null
     sentinel_rate: tuple[float, float] | None  # DATA-001: the range of rows at missing_value
+    cap: float | None = None  # v2+: the model sees min(v1 value, cap)
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,12 @@ class FeatureSpec:
     def names(self) -> list[str]:
         return [f.name for f in self.features]
 
+    @property
+    def caps(self) -> dict[str, float]:
+        """The features this version caps, by name; a vector of this version is the v1 vector
+        with min(value, cap) applied to each."""
+        return {f.name: f.cap for f in self.features if f.cap is not None}
+
 
 def load_feature_spec(version: str = "v1") -> FeatureSpec:
     raw: dict[str, Any] = yaml.safe_load(
@@ -42,7 +49,11 @@ def load_feature_spec(version: str = "v1") -> FeatureSpec:
     )
     features = tuple(
         FeatureDef(
-            **f | {"sentinel_rate": tuple(f["sentinel_rate"]) if f["sentinel_rate"] else None}
+            **f
+            | {
+                "sentinel_rate": tuple(f["sentinel_rate"]) if f["sentinel_rate"] else None,
+                "cap": float(f["cap"]) if f.get("cap") is not None else None,
+            }
         )
         for f in sorted(raw["features"], key=lambda f: f["index"])
     )
