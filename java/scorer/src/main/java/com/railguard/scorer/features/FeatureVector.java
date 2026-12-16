@@ -45,6 +45,15 @@ public final class FeatureVector {
     return out;
   }
 
+  /** This v1 vector as target's spec sees it: each capped feature at min(value, cap). */
+  public FeatureVector forSpec(FeatureSpec target) {
+    double[] out = values.clone();
+    target
+        .caps()
+        .forEach((name, cap) -> out[target.index(name)] = Math.min(out[target.index(name)], cap));
+    return new FeatureVector(target, out);
+  }
+
   public List<Double> asList() {
     return Arrays.stream(values).boxed().toList();
   }

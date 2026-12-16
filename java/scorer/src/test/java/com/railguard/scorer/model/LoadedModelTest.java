@@ -49,6 +49,31 @@ class LoadedModelTest {
   }
 
   @Test
+  void aModelServesItsOwnFeatureSpec() throws Exception {
+    try (LoadedModel v1 = LoadedModel.load(TEST_MODEL, SPEC)) {
+      assertThat(v1.spec().version()).isEqualTo("v1");
+    }
+    Path dir = copy();
+    editMeta(dir, m -> m.put("feature_spec_version", "v2"));
+    try (LoadedModel v2 = LoadedModel.load(dir, SPEC)) {
+      assertThat(v2.spec().version()).isEqualTo("v2"); // golden vectors are model inputs: they pass
+    }
+    editMeta(dir, m -> m.remove("feature_spec_version"));
+    try (LoadedModel old = LoadedModel.load(dir, SPEC)) {
+      assertThat(old.spec().version()).isEqualTo("v1"); // a meta without one means v1
+    }
+  }
+
+  @Test
+  void anUnknownFeatureSpecVersionIsRefused() throws Exception {
+    Path dir = copy();
+    editMeta(dir, m -> m.put("feature_spec_version", "v9"));
+    assertThatThrownBy(() -> LoadedModel.load(dir, SPEC))
+        .isInstanceOf(ModelLoadException.class)
+        .hasMessageContaining("unknown feature_spec_version v9");
+  }
+
+  @Test
   void aMissingFolderIsRefused() {
     assertThatThrownBy(() -> LoadedModel.load(tmp.resolve("nope"), SPEC))
         .isInstanceOf(ModelLoadException.class)

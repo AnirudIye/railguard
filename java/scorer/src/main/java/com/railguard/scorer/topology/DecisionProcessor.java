@@ -126,7 +126,8 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
       FeatureVector features,
       List<Rule> fired,
       Outcome ruleOutcome) {
-    double score = model.calibrated(model.raw(features.asFloats()));
+    FeatureVector seen = features.forSpec(model.spec()); // the rules saw v1's (ADR-014)
+    double score = model.calibrated(model.raw(seen.asFloats()));
     Outcome outcome =
         DecisionPolicy.mostSevere(
             DecisionPolicy.modelOutcome(score, model.meta().tHold(), model.meta().tBlock()),
@@ -136,9 +137,9 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
             ? List.of()
             : ReasonCodes.from(
                 fired.stream().map(Rule::code).toList(),
-                features,
+                seen,
                 model.meta().reasonReference(),
-                spec);
+                model.spec());
     return Decision.model(
         event,
         outcome,
@@ -147,8 +148,8 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
         model.meta().version(),
         fired,
         reasons,
-        features.asList(),
-        spec.version(),
+        seen.asList(),
+        model.spec().version(),
         wallClock.getAsLong());
   }
 
@@ -159,7 +160,7 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
       Outcome ruleOutcome,
       Optional<LoadedModel> champion,
       Decision decision) {
-    double score = shadow.calibrated(shadow.raw(features.asFloats()));
+    double score = shadow.calibrated(shadow.raw(features.forSpec(shadow.spec()).asFloats()));
     Outcome would =
         DecisionPolicy.mostSevere(
             DecisionPolicy.modelOutcome(score, shadow.meta().tHold(), shadow.meta().tBlock()),
