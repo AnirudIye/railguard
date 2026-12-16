@@ -303,7 +303,7 @@ def test_v2_dataset_caps_ages(dev_run: Path) -> None:
     v1 = build_dataset(dev_run, as_of_day=60)
     v2 = build_dataset(dev_run, as_of_day=60, feature_spec="v2")
     assert v2.feature_spec == "v2" and v1.feature_spec == "v1"
-    assert v1.frame["dbt_age_days"].max() > 14  # the dev world is old enough to tell
+    assert (v1.frame["dbt_age_days"] > 14).any()  # the dev world is old enough to tell
     for name in ("dbt_age_days", "cdt_age_days"):
         assert v2.frame[name].to_list() == [min(a, 14.0) for a in v1.frame[name].to_list()]
     assert v2.frame.drop("dbt_age_days", "cdt_age_days").equals(
