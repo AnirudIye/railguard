@@ -113,22 +113,23 @@ fraud rates), with the full world's drift strength from sim-day 81, live start (
 80, and the same script. A 66-day as-of left v1 eight training days, and v1 failed CAL-001, so the
 smoke world starts at 80. The smoke world never plants a finding.
 
-## Label noise and the age limit
+## The age limit, and why the challenger needs no recent negatives
 
-The retrain worker trains v2 on matured payments plus the recent payments that are still inside
-the 30-day maturity window. Recent payments with a fraud label by the as-of day are trained as
-fraud. Recent payments without one are trained as legitimate, so fraud whose label arrives later
-is trained as legitimate. The drift is recent fraud, so this hits it directly. In the full world
-as of sim-day 116, an offline measurement found 7,849 structuring payments trained as legitimate
-this way. Synthetic data, measured on one laptop, scored offline against the challenger trained
-at commit 3bccc2f.
+The retrain worker trains v2 on matured payments plus the recent payments, still inside the
+30-day maturity window, that have a fraud label by the as-of day. Recent payments without a label
+stay out of training, so fraud whose label arrives later isn't trained as legitimate.
 
-The recent legitimate rows are there because of the age limit. In this synthetic world, account
-age tracks the calendar, so recent payments come from older accounts than the matured training
-payments do. Given recent fraud but no recent legitimate payments, the model learns "older account
-means fraud" and fails CAL-001 and STAB-001. The recent legitimate rows remove that shortcut,
-and they bring the label noise above with them. So v2 can detect less fraud live than v1, and
-the full mode's early-recall check can exit non-zero.
+That works because v2 trains on features.v2 (ADR-014). In this synthetic world, account age
+tracks the calendar, and v1's ages taught a model trained on recent fraud alone that older
+accounts mean fraud, which failed CAL-001 and STAB-001. M8 added every unlabelled recent payment
+as legitimate to remove that shortcut, which trained 7,849 structuring payments as legitimate and
+left the challenger catching 2.95% of structuring offline. features.v2 caps both ages at 14 days,
+so every starting account looks the same age on every training and scoring day. Offline on the
+full world as of sim-day 116, the v2 challenger held 98.2% of structuring on days 117 to 130.
+Synthetic data, measured on one laptop.
+
+The runs measured below predate this change: their v2 trained on v1 features with the recent
+negatives.
 
 ## Measured so far
 

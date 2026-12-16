@@ -66,7 +66,7 @@ The queue is the `retrain_requests` table in the inventory (migration 0003), and
 - A9. Measure that v2 against v1 after the drift, offline and with no training (below).
 - A10. The demo reports the shadow comparison and promotes as the validator would, with no gate on the comparison. Full mode exits non-zero if v2's early recall after the swap isn't above v1's before it, or if either value is missing.
 - A11. "Settled negatives" (only payments older than the 90th-percentile label delay) was not trained: that delay is 38 days, longer than the 30-day maturity, so the rule yields no negatives and rebuilds the failing A6 dataset.
-- A12. Keep the A8 training rule. These docs state its label noise and the age limit, and making the age features stationary is proposed as follow-up work.
+- A12. Keep the A8 training rule. These docs state its label noise and the age limit, and making the age features stationary is proposed as follow-up work. Superseded on 16 Dec 2026 by ADR-014: the age features are stationary in features.v2, and the worker trains A3 alone on them.
 
 ## Alternatives considered
 
@@ -80,7 +80,7 @@ The queue is the `retrain_requests` table in the inventory (migration 0003), and
 
 - The challenger learns recent fraud only through labels, and A8 trains every recent payment without a label as legitimate. In the full world as of sim-day 116, 7,849 structuring payments sat in the challenger's train split as legitimate (ground truth, scored offline against the challenger trained at commit 3bccc2f), 85% of the structuring it saw. Synthetic data, measured on one laptop.
 - So the challenger barely improves on v1 after the drift. Offline on full-world days 117 to 130, v2 caught 2.95% of structuring payments against v1's 0.93%, and early recall on sim-day 127 was 0.176 against 0.040 (synthetic data, one laptop, commit 3bccc2f).
-- The age features (`dbt_age_days`, `cdt_age_days`) count days since the world started, so any training set whose newest days hold only fraud teaches the model that age means fraud. The recent negatives are there to remove that region, and they bring the label noise with them. Making the age features stationary changes the feature spec, the Java scorer and the golden vectors, so it's proposed as follow-up work, not done in M8.
+- The age features (`dbt_age_days`, `cdt_age_days`) count days since the world started, so any training set whose newest days hold only fraud teaches the model that age means fraud. The recent negatives are there to remove that region, and they bring the label noise with them. Making the age features stationary changes the feature spec, the Java scorer and the golden vectors, so it was left as follow-up work in M8. ADR-014 made them stationary and dropped A8: offline, the v2 challenger caught 98.2% of structuring on days 117 to 130.
 - A request that finishes DONE or FAILED while its HIGH finding stays open (R6) is not queued again. A new request needs a new HIGH finding.
 - A training run longer than the 2-hour lease would be retried while it's still running. The full world trains in about 25 minutes on this laptop.
 - MEDIUM CSI findings open from the first live day for `dbt_age_days`, `cdt_age_days` and `pair_count_90d`, which drift with the world's age (Task 4 dry run: CSI 5 to 8 on the two ages on days 85 to 99). They don't queue retraining.

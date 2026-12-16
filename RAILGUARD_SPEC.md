@@ -601,6 +601,8 @@ When `drift.enabled` and `sim_day >= drift.start_day`, the mule rings switch to 
 
 `contracts/features/features.v1.yaml` is the single source of truth. Each feature has: `name`, `index` (its position in the model input vector), `dtype` (always float64 in computation, cast to float32 for ONNX), `entity` (debtor, creditor, pair or payment), `window`, `definition` (one exact sentence), `missing_value` (the sentinel used when undefined), and `expected_direction` (`up`, `down` or `none`, used by validation test ROB-002).
 
+Recorded deviation (16 Dec 2026, ADR-014, approved by Anirud): `features.v2.yaml` is v1 with `dbt_age_days` and `cdt_age_days` capped at 14 days instead of 365. Each model scores on the spec version its `model_meta.json` names; v1 stays as specified here.
+
 Shared rules for every windowed feature:
 
 - Windows look back over event time and exclude the current payment. "Last 1 hour" means `created_at - 3600 s <= t < created_at`, compared on the `(event_time, uetr)` order.
