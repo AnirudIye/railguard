@@ -193,7 +193,8 @@ def test_done_links_version_and_finding(factory: Any, registered: Model, session
     assert req.result_version_id == mv.id
     assert calls[0]["retrain"] == {"request_id": rid, "finding_id": req.reason_finding_id}
     assert calls[0]["as_of_day"] == 100 and calls[0]["recent_positives"] is True
-    assert calls[0]["recent_negatives"] is True
+    assert calls[0]["recent_negatives"] is False  # ADR-014: v2 ages, so A3 needs no negatives
+    assert calls[0]["feature_spec"] == "v2"
     assert calls[0]["recency_weight_days"] == 14 and calls[0]["developer"] == "anirud.dev"
     done = session.scalars(select(AuditLog).where(AuditLog.action == "retrain.done")).one()
     assert done.payload["version_id"] == mv.id
@@ -217,7 +218,7 @@ def test_worker_trains_real_challenger_on_small_run(
     mv = session.get(ModelVersion, req.result_version_id)
     assert mv is not None and mv.status is Status.SUBMITTED
     assert mv.meta["training_rule"]["recent_positives"] is True
-    assert mv.meta["training_rule"]["recent_negatives"] is True
+    assert mv.meta["training_rule"]["recent_negatives"] is False
     assert mv.meta["retrain"] == {"request_id": req.id, "finding_id": req.reason_finding_id}
     # What rg-wb validate recomputes: the dataset rebuilt under the recorded training rule.
     assert mv.meta["feature_spec_version"] == "v2"  # ADR-014

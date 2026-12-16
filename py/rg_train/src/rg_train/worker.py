@@ -200,7 +200,8 @@ def poll_once(
                 developer=Settings().rg_developer_identity,  # type: ignore[call-arg]
                 artifacts_dir=artifacts,
                 recent_positives=True,
-                recent_negatives=True,  # M8 A8
+                recent_negatives=False,  # ADR-014: stationary ages, so A3 needs no A8 negatives
+                feature_spec="v2",
                 recency_weight_days=RECENCY_DAYS,
                 retrain={"request_id": rid, "finding_id": finding_id},
             )
