@@ -6,7 +6,7 @@ Railguard is a portfolio project with two halves. The first is a simulated real-
 
 ## Run it
 
-You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin). With Colima, keep the repo under your home folder, because Colima only shares that folder with Docker.
+You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin). With Colima, keep the repo under your home folder, because Colima only shares that folder with Docker. Validation reports also come as PDFs when pango is installed (`brew install pango` on macOS); the Makefile points uv at Homebrew's libraries, so run `rg-wb` through `make` or set `UV_ENV_FILE=deploy/macos-uv.env` yourself.
 
 ```bash
 make bootstrap

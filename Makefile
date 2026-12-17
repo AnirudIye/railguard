@@ -5,6 +5,12 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 
+# WeasyPrint (PDF validation reports) loads pango from Homebrew (`brew install pango`). macOS drops
+# DYLD_* variables when /bin/sh or caffeinate starts, so uv sets the path for Python itself.
+ifeq ($(shell uname -s),Darwin)
+export UV_ENV_FILE := $(CURDIR)/deploy/macos-uv.env
+endif
+
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
 	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7 demo demo-smoke
 
