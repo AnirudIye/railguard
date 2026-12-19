@@ -519,6 +519,9 @@ class Demo:
             str(live),
             "--artifacts",
             str(self.artifacts),
+            # v1 keeps v1 features; the worker's challenger trains on v2 (ADR-014).
+            "--feature-spec",
+            "v1",
         )
         sh(
             "rg-wb",

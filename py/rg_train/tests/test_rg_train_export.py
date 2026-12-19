@@ -179,6 +179,15 @@ def test_run_command_prints_the_summary(small_run: Path, tmp_path: Path) -> None
     assert "PAR-001" in result.output and str(tmp_path / "a" / "v1") in result.output
 
 
+def test_run_command_trains_on_the_chosen_feature_spec(small_run: Path, tmp_path: Path) -> None:
+    args = ["run", "--run", str(small_run), "--as-of-day", "70", "--trials", "1",
+            "--seed", "5", "--artifacts", str(tmp_path / "a"), "--feature-spec", "v1"]  # fmt: skip
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    meta = json.loads((tmp_path / "a" / "v1" / "model_meta.json").read_text())
+    assert meta["feature_spec_version"] == "v1"
+
+
 def test_shipped_onnx_reproduces_calibration_thresholds_and_golden_vectors(
     small_run: Path, tmp_path: Path
 ) -> None:

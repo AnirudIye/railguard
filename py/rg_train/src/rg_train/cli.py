@@ -89,6 +89,9 @@ def run_cmd(
     ] = 0.25,
     artifacts: Annotated[Path, typer.Option("--artifacts", file_okay=False)] = Path("artifacts"),
     open_report: Annotated[bool, typer.Option("--open/--no-open", help="Open eval.html")] = False,
+    feature_spec: Annotated[
+        str, typer.Option("--feature-spec", help="Feature spec version: v1, or v2 (capped ages)")
+    ] = "v2",
 ) -> None:
     """Train, evaluate and export the fraud model as of AS_OF_DAY into a new artifacts/v<N>/."""
     try:
@@ -100,6 +103,7 @@ def run_cmd(
             trials=trials,
             search_sample=search_sample,
             artifacts_dir=artifacts,
+            feature_spec=feature_spec,
         )
     except ParityError as exc:
         typer.echo(str(exc), err=True)
