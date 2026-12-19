@@ -47,4 +47,4 @@ The model's legitimate hold rate ranged from 0.0028 to 0.0059 by day, highest on
 - Models v1 to v9 keep scoring exactly as before; a v1 champion and a v2 shadow run side by side.
 - A v2 model logs capped ages, so its STAB-002 and the monitor's age CSI should stop reporting the calendar drift that v1 models show.
 - After a rollback to a v1 shadow under a v2 champion, the monitor compares the v1 model's reference with capped ages. Its age CSI is then wrong for ages above 14.
-- The full `make demo` hasn't rerun with v2; its recorded numbers (ADR-011, PROGRESS M8) are v1's.
+- The full `make demo` reran on 19 Dec 2026 with v1 on v1 features and the worker's challenger on v2 (9141cf0). Ground-truth structuring recall rose from 0.152 before the swap to 0.972 after it, against 0.157 to 0.188 in the M8 run; `docs/demo-script.md` has the run. Synthetic data, measured on one laptop (Apple M5 Pro).

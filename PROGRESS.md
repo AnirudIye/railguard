@@ -30,6 +30,19 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 
 None. M6 replaced the scorer's file model source with the registry client and its hash gate, and the health-only registry-api stub with the real service.
 
+## 2026-12-19 · Full demo with the features.v2 challenger
+- Done: `rg-train run --feature-spec` (the stationary-age design named it, but it was never added), and `scripts/demo.py` trains v1 with `--feature-spec v1`, so v1 keeps v1 features and the worker's challenger trains on v2 (9141cf0). A first attempt trained v1 on v2 by default and was stopped after 72 minutes, on Anirud's call.
+- MVP demo: `caffeinate -is make bootstrap demo` in a clean clone, `~/railguard-v2-demo2` (1f6cb86 plus the change that became 9141cf0), on AC power, 19 Dec 2026. Synthetic data, measured on one laptop: Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), nothing else running. Same world as M8 (seed 20270104, 130 days, structuring drift from sim-day 100).
+  - `make` exited 0 after 11,775 s. v1 test PR-AUC 0.420 [0.385, 0.460]. Live days took 68 to 117 s, except sim-day 115 (2,694 s).
+  - Timeline, the same days as M8: drift on 100, first HIGH breach (early recall) and finding #16 on 109, request released by labels and v2 submitted on 115, v2 in shadow on 115, champion on 118.
+  - v2's validation: PASS with WARN on ROB-001, ROB-002 and EXPL-002; CAL-001 0.997, STAB-001 0.012, STAB-002 0.231. This is the full `rg-wb validate` on a v2 challenger that ADR-014 hadn't run.
+  - Swap: days 118 and 119 had 322,157 decisions for 322,157 payments, 0 lost, 0 duplicates, 0 rules-only.
+  - Early recall 0.124 (v1, sim-day 118) before the swap and 0.983 (v2, sim-day 130) after. Ground-truth structuring recall 0.152 (1,555 of 10,229, days 100 to 118) before and 0.972 (5,721 of 5,886, days 119 to 130) after, against 0.157 and 0.188 in the M8 run. The offline 98.2% (ADR-014) holds within a point live.
+  - Held or blocked, rules included: 0.742% of payments on days 85 to 99, 1.114% on 100 to 118, 0.917% on 119 to 130. In the shadow comparison v2 held 1.31% against v1's 1.05%.
+  - Peak memory 9.28 GB for the largest host process; Docker volumes peaked at 61.4 GB.
+- Commands: `make check` clean and `make py-test` 744 passed at 9141cf0.
+- Open: none new.
+
 ## Open
 
 1. Colima shares only `$HOME` with Docker. Keep clones under the home folder.

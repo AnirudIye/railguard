@@ -128,12 +128,47 @@ so every starting account looks the same age on every training and scoring day. 
 full world as of sim-day 116, the v2 challenger held 98.2% of structuring on days 117 to 130.
 Synthetic data, measured on one laptop.
 
-The runs measured below predate this change: their v2 trained on v1 features with the recent
+The demo trains v1 on v1 features (`rg-train run --feature-spec v1`) and the worker trains v2 on
+features.v2, so the champion and the challenger run side by side, each on its own spec. The full
+run below shows the change live: structuring recall rose from 0.152 to 0.972 across the swap.
+The smoke run and the M8 full run predate it; their v2 trained on v1 features with the recent
 negatives.
 
 ## Measured so far
 
-### Full run
+### Full run, features.v2 challenger
+
+One full run (`caffeinate -is make bootstrap demo` in a clean clone, `~/railguard-v2-demo2`, commit
+1f6cb86 with the `--feature-spec` change that became 9141cf0), synthetic data, measured on one
+laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), on AC power, nothing
+else running, 19 Dec 2026:
+
+- `make` exited 0 after 11,775 s, the script after 11,670 s. Its last line was `Demo passed.`
+- Generating the world (25,002,012 payments), training v1 on v1 features as of sim-day 85 (test
+  PR-AUC 0.420 [0.385, 0.460]), validating it (PASS; WARN on STAB-002, ROB-001, ROB-002 and
+  EXPL-002), and the paced warm-up took 5,114 s.
+- Each live day took 68 to 117 s, except sim-day 115, which took 2,694 s: the worker trained v2,
+  then the validator ran and v2 started its shadow.
+- Drift starts on sim-day 100. The first HIGH breach (early recall) came on sim-day 109 and
+  opened finding #16 and retrain request #1, which waited for labels.
+- The worker released the request on sim-day 115 by the label rule and submitted v2 the same day.
+  v2 passed validation with WARN on ROB-001, ROB-002 and EXPL-002: CAL-001 0.997, STAB-001 0.012,
+  STAB-002 0.231 (PASS). DATA-002 and DATA-003 allowed 2,085 recent fraud rows and no recent
+  legitimate rows.
+- After 3 shadow days the comparison on sim-day 118 covered 572,851 payments: agreement 0.9940,
+  score PSI 0.000, hold rate 1.05% for v1 and 1.31% for v2, early recall 0.000 and 1.000 on a
+  single label. v2 became champion on sim-day 118, 18 days after the drift started.
+- Days 118 and 119 had 322,157 decisions for 322,157 payments: none lost, no duplicate, no
+  rules-only decision between the models.
+- Early recall rose from 0.124 (v1, sim-day 118, 727 labels) to 0.983 (v2, sim-day 130, 479
+  labels). The ground-truth structuring recall, information a real bank would not have, rose from
+  0.152 (1,555 of 10,229, days 100 to 118) to 0.972 (5,721 of 5,886, days 119 to 130).
+- Share of payments held or blocked, rules included, from the decision log: 0.742% on days 85 to
+  99, 1.114% on days 100 to 118 (v1, drift) and 0.917% on days 119 to 130 (v2).
+- Peak memory: 9.28 GB for the largest host process (`/usr/bin/time -l`). Docker volumes peaked
+  at 61.4 GB in samples every 5 minutes.
+
+### Full run, M8 challenger
 
 One full run (`caffeinate -is make bootstrap demo` in a clean clone, `~/railguard-m8-clean4`,
 branch `m8-monitoring` at commit 0729937), synthetic data, measured on one laptop (Apple M5 Pro
