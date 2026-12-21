@@ -24,6 +24,8 @@ check:
 	uv run ruff format --check .
 	uv run mypy py
 	cd java && $(GRADLE) spotlessCheck compileJava compileTestJava
+	@if [ -x "$$(brew --prefix helm@3 2>/dev/null)/bin/helm" ]; then scripts/k8s-chart-check.sh; \
+	else echo "check: skipped the Helm chart check (helm@3 is not installed)"; fi
 
 py-test:
 	uv run pytest

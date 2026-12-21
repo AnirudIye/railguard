@@ -1,0 +1,32 @@
+# Creates the railguard bucket after SeaweedFS is Ready (a hook, run after helm --wait's wait).
+# Idempotent: an existing bucket counts as success.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: objectstore-bucket
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "objectstore-bucket") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "railguard.labels" (dict "root" . "name" "objectstore-bucket") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      restartPolicy: Never
+      containers:
+        - name: create-bucket
+          image: {{ include "railguard.image" (dict "root" . "name" "seaweedfs") }}
+          command: [sh, -c]
+          args:
+            - >-
+              echo "s3.bucket.create -name railguard" | weed shell -master=objectstore:9333 2>&1
+              | tee /tmp/create.log; grep -qE "created bucket|already exists" /tmp/create.log
+          resources:
+            limits:
+              memory: 256Mi

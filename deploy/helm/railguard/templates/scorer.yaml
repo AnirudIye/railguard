@@ -1,0 +1,82 @@
+{{- if .Values.apps.enabled }}
+# Two instances of one Kafka Streams application (spec 12.5). Readiness is UP only while Streams is
+# RUNNING and a model or rules-only mode is active; liveness only fails on a dead Streams client.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scorer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "scorer") | nindent 4 }}
+spec:
+  replicas: {{ .Values.scorer.replicas }}
+  # A pod that reaches RUNNING and drops straight into a rebalance isn't counted available at once.
+  minReadySeconds: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "railguard.selector" (dict "root" . "name" "scorer") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "railguard.labels" (dict "root" . "name" "scorer") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      # ScorerStreams.stop() closes with LEAVE_GROUP and a 30 s timeout; this leaves a margin.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: scorer
+          image: {{ include "railguard.image" (dict "root" . "name" "scorer") }}
+          imagePullPolicy: Never
+          env:
+            - name: SCORER_KAFKA_BOOTSTRAPSERVERS
+              value: kafka:9092
+            - name: SCORER_STREAMS_STATEDIR
+              value: /var/lib/railguard/streams
+            - name: SCORER_STREAMS_COMMITINTERVALMS
+              value: {{ .Values.scorer.commitIntervalMs | quote }}
+            - name: SCORER_REORDER_GRACEMS
+              value: {{ .Values.scorer.reorderGraceMs | quote }}
+            - name: SCORER_REGISTRY_URL
+              value: http://registry-api:8081
+          ports:
+            - containerPort: 8080
+          # The first registry sync retries for about 31 s before the web server answers (spec 9.4).
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 2
+          resources:
+            # Compose's 2 GiB (ADR-010 "Scorer memory"), which BoundedRocksDbConfig's budget assumes (Q9).
+            requests:
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/railguard/streams
+      volumes:
+        # Every store is changelogged, so a new pod restores what it needs from Kafka.
+        - name: state
+          emptyDir: {}
+{{- end }}

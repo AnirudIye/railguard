@@ -1,0 +1,49 @@
+{{- if and .Values.apps.enabled .Values.trainerWorker.enabled }}
+# Off by default (Q10). No HTTP endpoint, so no probes, as in compose.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trainer-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "trainer-worker") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "railguard.selector" (dict "root" . "name" "trainer-worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "railguard.labels" (dict "root" . "name" "trainer-worker") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: trainer-worker
+          image: {{ include "railguard.image" (dict "root" . "name" "trainer") }}
+          imagePullPolicy: Never
+          command: [/app/.venv/bin/rg-train, worker, --run, /data/runs/{{ .Values.trainerWorker.run }}]
+          env:
+            {{- include "railguard.postgresEnv" . | nindent 12 }}
+            - name: POSTGRES_HOST
+              value: postgres
+            {{- include "railguard.s3Env" . | nindent 12 }}
+            - name: S3_ENDPOINT
+              value: http://objectstore:8333
+          volumeMounts:
+            - name: runs
+              mountPath: /data/runs
+              readOnly: true
+            - name: artifacts
+              mountPath: /app/artifacts
+      volumes:
+        # Paths on the kind node, which deploy/kind/cluster.yaml must mount from the host.
+        - name: runs
+          hostPath:
+            path: {{ .Values.trainerWorker.runsHostPath }}
+            type: Directory
+        - name: artifacts
+          hostPath:
+            path: {{ .Values.trainerWorker.artifactsHostPath }}
+            type: DirectoryOrCreate
+{{- end }}

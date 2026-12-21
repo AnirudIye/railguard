@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-topics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "kafka-topics") | nindent 4 }}
+data:
+  # A copy of deploy/compose/kafka/create-topics.sh; k8s-chart-check.sh keeps them identical.
+  create-topics.sh: |
+{{ .Files.Get "files/create-topics.sh" | indent 4 }}
+---
+# A hook, so it runs after the broker is Ready under helm --wait, on every install and upgrade.
+# The script is idempotent (--if-not-exists).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "kafka-topics") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "railguard.labels" (dict "root" . "name" "kafka-topics") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      restartPolicy: Never
+      containers:
+        - name: create-topics
+          image: {{ include "railguard.image" (dict "root" . "name" "kafka") }}
+          command: [bash, /scripts/create-topics.sh]
+          env:
+            - name: INBOUND_PARTITIONS
+              value: {{ .Values.kafka.partitions.inbound | quote }}
+            - name: DLQ_PARTITIONS
+              value: {{ .Values.kafka.partitions.dlq | quote }}
+            - name: DECISIONS_PARTITIONS
+              value: {{ .Values.kafka.partitions.decisions | quote }}
+            - name: SHADOW_PARTITIONS
+              value: {{ .Values.kafka.partitions.shadow | quote }}
+            - name: LABELS_PARTITIONS
+              value: {{ .Values.kafka.partitions.labels | quote }}
+            - name: SIM_TOPIC_RETENTION_BYTES
+              value: {{ .Values.kafka.simTopicRetentionBytes | int64 | quote }}
+          resources:
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: kafka-topics
