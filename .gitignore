@@ -8,6 +8,7 @@
 *.joblib
 sample_*.zip
 .venv/
+__pycache__/
 build/
 .gradle/
 node_modules/
