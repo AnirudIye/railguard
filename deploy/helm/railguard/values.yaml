@@ -25,6 +25,20 @@ images:
   seaweedfs:
     repository: chrislusf/seaweedfs
     tag: 4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+  # The railguard/* images are built and loaded by make k8s-up; k8s-1 and
+  # k8s-2 are the same scorer image under two tags, so the demo can roll from one to the other.
+  scorer:
+    repository: railguard/scorer
+    tag: k8s-1
+  registryApi:
+    repository: railguard/registry-api
+    tag: k8s
+  monitor:
+    repository: railguard/monitor
+    tag: k8s
+  trainer:
+    repository: railguard/trainer
+    tag: k8s
 
 # kind's default StorageClass (rancher local-path).
 storageClass: standard
@@ -47,3 +61,22 @@ postgres:
 
 objectstore:
   storage: 10Gi
+
+# Applications.
+scorer:
+  replicas: 2
+  # Exactly-once commit interval (ADR-008) and reorder grace (ADR-010), compose's defaults.
+  commitIntervalMs: 10
+  reorderGraceMs: 100
+
+monitor:
+  runStart: "2027-01-04T00:00:00Z"
+  autoClose: "1"
+
+# Rendered but off (Q10): full-world training doesn't fit the VM (ADR-011, R3). The host paths are
+# inside the kind node, so enabling it needs extraMounts in deploy/kind/cluster.yaml (runbook).
+trainerWorker:
+  enabled: false
+  run: full
+  runsHostPath: /railguard/data/runs
+  artifactsHostPath: /railguard/artifacts

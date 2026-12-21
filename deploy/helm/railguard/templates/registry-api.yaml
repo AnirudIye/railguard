@@ -1,0 +1,62 @@
+{{- if .Values.apps.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "registry-api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "railguard.selector" (dict "root" . "name" "registry-api") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "registry-api") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "railguard.selector" (dict "root" . "name" "registry-api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "railguard.labels" (dict "root" . "name" "registry-api") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: registry-api
+          image: {{ include "railguard.image" (dict "root" . "name" "registryApi") }}
+          # Loaded into the node with kind load docker-image; there is no registry to pull from.
+          imagePullPolicy: Never
+          env:
+            {{- include "railguard.postgresEnv" . | nindent 12 }}
+            - name: POSTGRES_HOST
+              value: postgres
+            - name: S3_ENDPOINT
+              value: http://objectstore:8333
+            {{- include "railguard.s3Env" . | nindent 12 }}
+            - name: RG_PUBLISHER
+              value: "1"
+            - name: RG_KAFKA_BOOTSTRAP
+              value: kafka:9092
+          ports:
+            - containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            limits:
+              memory: 512Mi
+{{- end }}

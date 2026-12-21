@@ -1,0 +1,47 @@
+{{- if .Values.apps.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitor
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "railguard.labels" (dict "root" . "name" "monitor") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "railguard.selector" (dict "root" . "name" "monitor") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "railguard.labels" (dict "root" . "name" "monitor") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      containers:
+        # A database error ends the process before its offset commit; the restart redelivers (R4).
+        - name: monitor
+          image: {{ include "railguard.image" (dict "root" . "name" "monitor") }}
+          imagePullPolicy: Never
+          env:
+            {{- include "railguard.postgresEnv" . | nindent 12 }}
+            - name: POSTGRES_HOST
+              value: postgres
+            {{- include "railguard.s3Env" . | nindent 12 }}
+            - name: RG_KAFKA_BOOTSTRAP
+              value: kafka:9092
+            - name: RG_RUN_START
+              value: {{ .Values.monitor.runStart | quote }}
+            - name: RG_MONITOR_AUTO_CLOSE
+              value: {{ .Values.monitor.autoClose | quote }}
+          ports:
+            - containerPort: 9102
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 9102
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            limits:
+              memory: 768Mi
+{{- end }}

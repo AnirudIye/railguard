@@ -161,6 +161,96 @@ for name in ("kafka-topics", "objectstore-bucket"):
     check(notes.get("helm.sh/hook-delete-policy") == "before-hook-creation", f"{name} hook-delete-policy")
     check(job["spec"].get("backoffLimit") == 6, f"{name} backoffLimit is not 6")
 
+# Applications (Task 5).
+worker_docs = load("worker.yaml")
+deployments = {d["metadata"]["name"]: d for d in everything if d["kind"] == "Deployment"}
+check(set(deployments) == {"registry-api", "scorer", "monitor"}, f"Deployments rendered: {sorted(deployments)}")
+check(not any(d["kind"] == "Deployment" and d["metadata"]["name"] == "trainer-worker" for d in everything),
+      "trainer-worker renders while trainerWorker.enabled is false")
+check(set(ports("registry-api")) == {8081}, "registry-api Service ports")
+
+for docs in (everything, worker_docs):
+    for d in docs:
+        spec = pod_spec(d)
+        for c in (spec or {}).get("containers", []):
+            if c["image"].startswith(LOCAL):
+                check(c.get("imagePullPolicy") == "Never", f"{d['metadata']['name']}: imagePullPolicy is not Never")
+
+
+def resolve(value: object) -> object:
+    """Compose's value with its ${X:-default} resolved; None for a ${X:?...} credential."""
+    text = str(value)
+    if text.startswith("${") and ":?" in text:
+        return None
+    if text.startswith("${") and ":-" in text:
+        return text[text.index(":-") + 2 : -1]
+    return text
+
+
+def check_env(deployment: dict, service: str) -> None:
+    chart = env(deployment)
+    want = {k: resolve(v) for k, v in compose[service]["environment"].items()}
+    check(set(chart) == set(want), f"{service} env names differ from compose: {sorted(set(chart) ^ set(want))}")
+    for k, v in want.items():
+        got = chart.get(k)
+        if v is None:
+            check(isinstance(got, dict) and "secretKeyRef" in got, f"{service} {k} is not read from the Secret")
+        else:
+            check(got == v, f"{service} {k} is {got!r}, compose has {v!r}")
+
+
+def http_probe(doc: dict, kind: str) -> dict:
+    return container(doc).get(kind, {})
+
+
+for name, port, limit in (("registry-api", 8081, "512Mi"), ("monitor", 9102, "768Mi")):
+    d = deployments.get(name)
+    if d is None:
+        continue
+    check_env(d, name)
+    get = http_probe(d, "readinessProbe").get("httpGet", {})
+    check(get.get("path") == "/healthz" and get.get("port") == port, f"{name} readiness is not /healthz on {port}")
+    check(memory_limit(d) == limit, f"{name} memory limit is not {limit}")
+
+scorer = deployments.get("scorer")
+if scorer is not None:
+    check_env(scorer, "scorer")
+    spec = scorer["spec"]
+    check(spec.get("replicas") == 2, "scorer replicas is not 2")
+    rolling = spec.get("strategy", {}).get("rollingUpdate", {})
+    check(rolling.get("maxUnavailable") == 0 and rolling.get("maxSurge") == 1, "scorer rollingUpdate is not 0/1")
+    check(spec.get("minReadySeconds") == 10, "scorer minReadySeconds is not 10")
+    ready = http_probe(scorer, "readinessProbe")
+    live = http_probe(scorer, "livenessProbe")
+    check(ready.get("httpGet", {}).get("path") == "/actuator/health/readiness", "scorer readiness path")
+    check(live.get("httpGet", {}).get("path") == "/actuator/health/liveness", "scorer liveness path")
+    check(
+        live.get("failureThreshold", 3) * live.get("periodSeconds", 10) >= 60,
+        "scorer liveness restarts a pod in under 60 s",
+    )
+    check(pod_spec(scorer).get("terminationGracePeriodSeconds", 30) >= 45, "scorer grace period under 45 s")
+    resources = container(scorer).get("resources", {})
+    check(resources.get("limits", {}).get("memory") == "2Gi", "scorer memory limit is not 2Gi")
+    check(resources.get("requests", {}).get("memory") == "1Gi", "scorer memory request is not 1Gi")
+    state_dir = env(scorer).get("SCORER_STREAMS_STATEDIR")
+    mounts = {m["mountPath"]: m["name"] for m in container(scorer).get("volumeMounts", [])}
+    volumes = {v["name"]: v for v in pod_spec(scorer).get("volumes", [])}
+    check("emptyDir" in volumes.get(mounts.get(state_dir, ""), {}), "scorer state directory is not an emptyDir")
+
+trainer = [d for d in worker_docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "trainer-worker"]
+check(len(trainer) == 1, "trainerWorker.enabled=true does not render trainer-worker")
+if trainer:
+    check_env(trainer[0], "trainer-worker")
+    mounts = {m["name"]: m["mountPath"] for m in container(trainer[0]).get("volumeMounts", [])}
+    host = {v["name"] for v in pod_spec(trainer[0]).get("volumes", []) if "hostPath" in v}
+    check(
+        {mounts.get(n) for n in host} == {"/data/runs", "/app/artifacts"},
+        "trainer-worker lacks hostPath volumes for data/runs and artifacts",
+    )
+
+for d in deployments.values():
+    check("readinessProbe" in container(d), f"{d['metadata']['name']} has no readiness probe")
+
 if failures:
     print("k8s-chart-check: FAIL", *failures, sep="\n  ", file=sys.stderr)
     sys.exit(1)
