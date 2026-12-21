@@ -74,7 +74,8 @@ None. M6 replaced the scorer's file model source with the registry client and it
   - Two deliberate checks failed as they should: no rollout (same tag), and a 2-day replay that ended before the rollout did. One run failed on a script bug (it read the wrong ReplicaSet after a rollback); the fix changed no check. ADR-015 lists every run.
   - The worker node peaked at 4,311 MiB of memory during a rollout under load; no pod was OOM-killed or unschedulable.
 - Merged into `main` on 20 Dec 2026 (719ea4c, 0a190a4) and pushed. On the merged tree `make check` is clean, `make java-test` passes and `make py-test` passed 747.
-- Next: Task 8 (README, runbook, threat model), then Task 10 (experience points, the definition-of-done check with the full demo, the final summary).
+- Task 8 (be10245, merged 1664d8c): `README.md` rewritten per §14 M9 (what it is, the synthetic-data notice, architecture, how to run on compose and kind, results with their hardware and commits, limitations giving Open 9, 10, 13 and 24 with their real numbers); `docs/runbook.md` (start, stop and reset for compose and kind, which volumes each reset deletes, common failures with their references); `docs/threat-model.md` (§12.6's seven threats plus the cluster Secret, each with its control, the tests that prove it and the residual risk). Checked by the coordinator: every relative link resolves, all 27 cited tests exist, every README number traced to PROGRESS, `bench/` or an ADR, and no "E-23 compliant". `make check` clean on the merged tree.
+- Next: Task 10 (experience points, the definition-of-done check with the full demo, the final summary).
 
 ## Open
 

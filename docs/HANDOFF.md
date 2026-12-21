@@ -13,10 +13,10 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
 
-## Where M9 stands (updated 21 Dec 2026, `main` at 033dc65)
+## Where M9 stands (updated 21 Dec 2026, after Task 8's merge)
 
-- Done and merged: Task 1 (decisions, tools, ADR-015), Task 2 (CI green on `main`: python, java, secrets, contracts, e2e), Task 3 (scorer liveness and readiness), Tasks 4 to 7 (Helm chart, kind, `make k8s-up`/`k8s-down`/`k8s-demo`, three passing rollout demos), Task 9 (`rg-wb due`). PROGRESS's M9 entry and ADR-015 hold the evidence.
-- Running: Task 8 (README, runbook, threat model).
+- Done and merged: Task 1 (decisions, tools, ADR-015), Task 2 (CI green on `main`: python, java, secrets, contracts, e2e), Task 3 (scorer liveness and readiness), Tasks 4 to 7 (Helm chart, kind, `make k8s-up`/`k8s-down`/`k8s-demo`, three passing rollout demos), Task 8 (README, `docs/runbook.md`, `docs/threat-model.md`), Task 9 (`rg-wb due`). PROGRESS's M9 entry and ADR-015 hold the evidence.
+- Running: Task 10.
 - Left: Task 10 (experience points, the definition-of-done run from a clean clone including the 3.3-hour `make demo`, the §15.3 summary).
 - Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
 
