@@ -294,7 +294,10 @@ def test_recent_negatives_join_train_only_at_weight_1(tmp_path: Path) -> None:
 
 def test_default_build_hash_unchanged(dev_run: Path, tmp_path: Path) -> None:
     data = build_dataset(dev_run, as_of_day=60)
-    assert data.sha256 == "d935acf9907e3514560eb86a8f90dec91285457f36332164e3b2ef78820c72c8"
+    # All weights 1.0, so the hash is G6's v1 hash (UETRs, features, labels) with no weight term.
+    # Not a pinned value: log1p's last bit differs between macOS arm64 and x86_64 glibc (CI).
+    assert data.frame.height == 308_209
+    assert data.sha256 == dataset_sha256(data.frame.drop("weight"))
     assert (data.frame["weight"] == 1.0).all() and not data.frame["recent"].any()
 
 
