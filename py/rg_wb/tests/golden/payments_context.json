@@ -1,0 +1,421 @@
+{
+ "banner": "Synthetic data. Portfolio project. Not a real bank model.",
+ "model": {
+  "name": "fraud_gbm",
+  "purpose": "Hold & block <fraud>",
+  "tier": 1,
+  "materiality": "HIGH",
+  "complexity": "HIGH"
+ },
+ "version": {
+  "number": 1,
+  "developer": "anirud.dev",
+  "git_commit": "abc1234",
+  "artifact_sha256": "bbe7edabf3135d5a35dc5bd8e98ebaef5d2ab1ad0970542e745661f689933995",
+  "dataset_sha256": "4029bc2064b3f72111b258b78f087518151c531ac2de7bea5f6749cfd730270f"
+ },
+ "run": {
+  "id": 7,
+  "validator": "anirud.validator",
+  "suite_version": "1",
+  "started_at": "2026-12-04T00:00+00:00",
+  "result": "PASS"
+ },
+ "meta": {
+  "run_id": "small",
+  "label_as_of_day": 70,
+  "maturity_days": 30,
+  "feature_names": [
+   "amount_log",
+   "is_round_amount",
+   "hour_local",
+   "is_night",
+   "cross_institution",
+   "remit_keyword",
+   "dbt_out_count_1h",
+   "dbt_out_count_24h",
+   "dbt_out_sum_log_24h",
+   "dbt_amount_ratio_median",
+   "dbt_new_payee",
+   "dbt_new_payees_24h",
+   "dbt_distinct_payees_24h",
+   "dbt_secs_since_last_out",
+   "dbt_age_days",
+   "dbt_in_sum_log_1h",
+   "dbt_secs_since_last_in",
+   "dbt_in_out_ratio_24h",
+   "cdt_in_count_1h",
+   "cdt_in_count_24h",
+   "cdt_distinct_senders_24h",
+   "cdt_age_days",
+   "cdt_out_count_1h",
+   "pair_count_90d",
+   "pair_secs_since_last"
+  ],
+  "hyperparameters": {
+   "learning_rate": 0.056481573276635645,
+   "max_leaf_nodes": 21,
+   "min_samples_leaf": 99,
+   "l2_regularization": 0.0015174024313727907,
+   "max_iter": 200,
+   "class_weight": "balanced",
+   "early_stopping": true,
+   "n_iter_no_change": 20,
+   "random_state": 5,
+   "n_iter": 200,
+   "search_trials": 2,
+   "search_sample": 0.25
+  },
+  "t_hold": 0.4642857142857143,
+  "t_block": 0.9375,
+  "sklearn_sha256": "5d607add9962e2a384371b6ffa24c4e73b626996f78e1431a20bce94873edb8e",
+  "onnx_opset": 22,
+  "library_versions": {
+   "python": "3.12.15",
+   "numpy": "2.5.5",
+   "polars": "2.2.0",
+   "scikit-learn": "1.9.1",
+   "skl2onnx": "1.20.0",
+   "onnx": "1.23.2",
+   "onnxruntime": "1.32.0",
+   "shap": "0.54.1"
+  }
+ },
+ "data": {
+  "splits": [
+   {
+    "name": "train",
+    "days": [
+     15,
+     26
+    ],
+    "split": "train",
+    "rows": 38461,
+    "fraud": 1516
+   },
+   {
+    "name": "valid",
+    "days": [
+     27,
+     33
+    ],
+    "split": "valid",
+    "rows": 22264,
+    "fraud": 853
+   },
+   {
+    "name": "test",
+    "days": [
+     34,
+     40
+    ],
+    "split": "test",
+    "rows": 21839,
+    "fraud": 958
+   }
+  ],
+  "warmup_days": 14,
+  "rebuilt_sha256": "4029bc2064b3f72111b258b78f087518151c531ac2de7bea5f6749cfd730270f",
+  "matches": true
+ },
+ "metrics": {
+  "champion": {
+   "pr_auc": 0.38382374928801116,
+   "pr_auc_ci.low": 0.3422808078091036,
+   "pr_auc_ci.high": 0.4397644860584986,
+   "roc_auc": 0.8678598398180204,
+   "log_loss": 0.3249649304634953,
+   "brier": 0.029426901568832667,
+   "calibration_slope": 0.3294521513435224,
+   "calibration_intercept": -0.44711378205250135,
+   "at_t_hold.hold_rate": 0.00352580246348276,
+   "at_t_hold.recall": 0.04384133611691023,
+   "at_t_hold.precision": 0.5454545454545454,
+   "at_t_hold.value_detection_rate": 0.24534130515379216,
+   "recall_at_rules_hold_rate.recall": 0.04801670146137787
+  },
+  "logistic_regression": {
+   "pr_auc": 0.41515648315858245,
+   "pr_auc_ci.low": 0.36119504887883636,
+   "pr_auc_ci.high": 0.45845592193226414,
+   "roc_auc": 0.9585444119720469,
+   "log_loss": 0.09235705030094636,
+   "brier": 0.028540998728037816,
+   "calibration_slope": 0.9433832951236509,
+   "calibration_intercept": -0.0398348828303475,
+   "at_t_hold.hold_rate": 0.005632126013095838,
+   "at_t_hold.recall": 0.05845511482254697,
+   "at_t_hold.precision": 0.45528455284552843,
+   "at_t_hold.value_detection_rate": 0.4177293485802893,
+   "recall_at_rules_hold_rate.recall": 0.04801670146137787
+  },
+  "rules_only": {
+   "pr_auc": 0.052989417817449515,
+   "pr_auc_ci.low": 0.03464029780137918,
+   "pr_auc_ci.high": 0.06969614844768779,
+   "roc_auc": 0.5138187126393433,
+   "log_loss": null,
+   "brier": null,
+   "calibration_slope": null,
+   "calibration_intercept": null,
+   "at_t_hold.hold_rate": 0.003846329960163011,
+   "at_t_hold.recall": 0.030271398747390398,
+   "at_t_hold.precision": 0.34523809523809523,
+   "at_t_hold.value_detection_rate": 0.20102090455401408,
+   "recall_at_rules_hold_rate.recall": null
+  }
+ },
+ "mismatches": [],
+ "tolerance": 1e-06,
+ "tests": [
+  {
+   "id": "DATA-001",
+   "title": "Feature null and sentinel rates within the ranges declared in the spec",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "DATA-002",
+   "title": "Label maturity: no training row created after the as-of day minus the maturity period",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "DATA-003",
+   "title": "Train, validation and test windows don't overlap and are in time order",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "DATA-004",
+   "title": "No duplicate UETRs in the dataset",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "DATA-005",
+   "title": "No `gt_` column reachable from the training code path (static check plus dataset column check)",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "PERF-001",
+   "title": "Test PR-AUC with day-block bootstrap 95% CI",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "PERF-002",
+   "title": "Recall and value detection rate at `t_hold`",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "PERF-003",
+   "title": "Champion against logistic regression baseline",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "PERF-004",
+   "title": "Daily recall across the test window",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "CAL-001",
+   "title": "Calibration slope and intercept",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "CAL-002",
+   "title": "Brier score against baseline",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "STAB-001",
+   "title": "Score PSI, train against test",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "STAB-002",
+   "title": "Per-feature CSI, train against test",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "ROB-001",
+   "title": "Sensitivity: perturb each feature by \u00b110% (or flip binaries), measure the share of HOLD decisions that change",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "ROB-002",
+   "title": "Direction check: partial dependence direction matches `expected_direction`",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "EXPL-001",
+   "title": "Global SHAP importance computed and charted",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "EXPL-002",
+   "title": "Reason-code agreement with SHAP top-3 on held test payments",
+   "status": "WARN",
+   "value": 0.1389,
+   "threshold": "WARN below 0.6",
+   "reason": null
+  },
+  {
+   "id": "PAR-001",
+   "title": "ONNX against scikit-learn, max absolute difference",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "PAR-002",
+   "title": "Java scorer against Python on the golden fixture (via `scorer.jar parity`)",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "OPS-001",
+   "title": "In-process scoring latency p99 (via `scorer.jar bench`)",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "FAIR-001",
+   "title": "Fairness",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  },
+  {
+   "id": "DOC-001",
+   "title": "Model card completeness (every `model_meta.json` field present and non-empty)",
+   "status": "PASS",
+   "value": 0.0,
+   "threshold": "stub",
+   "reason": null
+  }
+ ],
+ "counts": {
+  "PASS": 21,
+  "WARN": 1,
+  "FAIL": 0,
+  "NA": 0
+ },
+ "expl_002": 0.1389,
+ "findings": [
+  {
+   "id": 3,
+   "severity": "MEDIUM",
+   "status": "OPEN",
+   "title": "CAL-001 FAIL: Calibration slope and intercept",
+   "detail": "d",
+   "resolution": null
+  }
+ ],
+ "charts": {
+  "Precision-recall curves, champion and baselines": "iVBORw0KGgo=",
+  "Reliability diagram": "iVBORw0KGgo=",
+  "Score distributions, train against test": "iVBORw0KGgo=",
+  "CSI by feature, train against test": "iVBORw0KGgo=",
+  "Daily recall across the test window": "iVBORw0KGgo=",
+  "Global SHAP importance": "iVBORw0KGgo="
+ },
+ "libraries": {
+  "python": "3.12.15",
+  "numpy": "2.5.5",
+  "polars": "2.2.0",
+  "scikit-learn": "1.9.1",
+  "onnxruntime": "1.32.0",
+  "shap": "0.54.1",
+  "matplotlib": "3.11.2",
+  "jinja2": "3.1.6",
+  "weasyprint": "70.0"
+ },
+ "honesty": {
+  "note": "ground truth: information a real bank would not have",
+  "n_fraud": 2198,
+  "never_reported_share": 0.47361237488626023,
+  "not_reported_by_t_share": 0.5641492265696088,
+  "models": {
+   "champion": {
+    "recall": 0.03503184713375796,
+    "value_detection_rate": 0.18269133320792744
+   },
+   "logistic_regression": {
+    "recall": 0.054140127388535034,
+    "value_detection_rate": 0.37237592444299844
+   },
+   "rules_only": {
+    "recall": 0.0272975432211101,
+    "value_detection_rate": 0.11884892053637783
+   }
+  },
+  "by_type": {
+   "APP_SCAM": {
+    "payments": 28,
+    "never_reported_share": 0.35714285714285715,
+    "not_reported_by_t_share": 0.39285714285714285
+   },
+   "ATO": {
+    "payments": 103,
+    "never_reported_share": 0.10679611650485436,
+    "not_reported_by_t_share": 0.10679611650485436
+   },
+   "MULE": {
+    "payments": 2067,
+    "never_reported_share": 0.4934687953555878,
+    "not_reported_by_t_share": 0.5892597968069666
+   }
+  }
+ }
+}

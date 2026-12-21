@@ -29,6 +29,8 @@ def par_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
 def par_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     """FAIL when the scorer reports a failing golden row (its raw score, or the calibration check
     its load-time smoke test makes, Ruling R15) or max_raw_diff is above the limit."""
+    if ev.domain == "credit":
+        return Outcome(TestStatus.NA, details={"reason": scorer_jar.BATCH_ONLY})
     limit = thresholds["PAR-002"]["fail_above"]
     with scorer_jar.model_files(ev.artifacts.onnx, ev.artifacts.meta) as (onnx, meta):
         _, summary = scorer_jar.parity(ev.scorer_cmd, onnx, meta, golden=True)

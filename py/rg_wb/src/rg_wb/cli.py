@@ -1,4 +1,4 @@
-"""rg-wb: the model-risk workbench. All data is synthetic."""
+"""rg-wb: the model-risk workbench. Payments data is synthetic; loan data is Freddie Mac's."""
 
 import json
 import webbrowser
@@ -27,6 +27,8 @@ from rg_common.inventory import (
 )
 from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri, s3_client
 from rg_common.settings import Settings
+from rg_credit.dataset import date_of
+from rg_credit.run import BANNER as CREDIT_BANNER
 from rg_train.evaluate import BANNER
 from rg_wb import actions
 from rg_wb import db as wb_db
@@ -35,7 +37,11 @@ from rg_wb.scorer_jar import ScorerJarError
 from rg_wb.shadow import compare_shadow
 from rg_wb.validate import validate
 
-app = typer.Typer(help="Railguard model-risk workbench. All data is synthetic.")
+HELP = (
+    "Railguard model-risk workbench. The payments data is synthetic. "
+    "The loan data is Freddie Mac's, for non-commercial research."
+)
+app = typer.Typer(help=HELP)
 db_app = typer.Typer(help="Inventory database.")
 model_app = typer.Typer(help="Registered models.")
 version_app = typer.Typer(help="Model versions.")
@@ -50,14 +56,13 @@ app.add_typer(report_app, name="report")
 app.add_typer(audit_app, name="audit")
 
 
-@app.callback()
+@app.callback(help=HELP)
 def _wb(
     ctx: typer.Context,
     as_: Annotated[
         str | None, typer.Option("--as", help="Acting identity, else RG_IDENTITY.")
     ] = None,
 ) -> None:
-    """Railguard model-risk workbench. All data is synthetic."""
     ctx.obj = as_
 
 
@@ -97,6 +102,16 @@ def _version(session: Session, name: str, number: int) -> ModelVersion:
     return mv
 
 
+def _batch_only(session: Session, name: str, number: int) -> bool:
+    """Whether it's a credit version; False for one that doesn't exist, which the action refuses."""
+    mv = session.scalar(
+        select(ModelVersion)
+        .join(Model, Model.id == ModelVersion.model_id)
+        .where(Model.name == name, ModelVersion.version == number)
+    )
+    return mv is not None and actions.is_batch_only(mv)
+
+
 @db_app.command("upgrade")
 def upgrade_cmd() -> None:
     """Migrate the inventory database to the latest revision."""
@@ -122,6 +137,23 @@ def model_register(
             complexity=complexity,
         )
         typer.echo(f"registered {m.name}: Tier {m.risk_tier}")
+
+
+@model_app.command("list")
+def model_list(ctx: typer.Context) -> None:
+    """List the registered models: tier, materiality, complexity and number of versions."""
+    with _work(ctx) as (session, _):
+        rows = session.execute(
+            select(Model, func.count(ModelVersion.id))
+            .outerjoin(ModelVersion, ModelVersion.model_id == Model.id)
+            .group_by(Model.id)
+            .order_by(Model.name)
+        )
+        for m, n in rows:
+            typer.echo(
+                f"{m.name}  Tier {m.risk_tier}  materiality {m.materiality.value}  "
+                f"complexity {m.complexity.value}  {n} version{'' if n == 1 else 's'}"
+            )
 
 
 @version_app.command("list")
@@ -185,9 +217,9 @@ def version_show(ctx: typer.Context, name: str, version: int) -> None:
 @app.command("validate")
 def validate_cmd(ctx: typer.Context, name: str, version: int) -> None:
     """Run the validation suite on a submitted version and write its report."""
-    typer.echo(BANNER)
     settings = Settings()  # type: ignore[call-arg]
     with _work(ctx, write=True) as (session, actor):
+        typer.echo(CREDIT_BANNER if _batch_only(session, name, version) else BANNER)
         run = validate(
             session, s3_client(settings), settings, name=name, version=version, actor=actor
         )
@@ -210,7 +242,10 @@ def approve_cmd(
     with _work(ctx, write=True) as (session, actor):
         a = actions.approve(session, s3_client(settings), settings, name=name, version=version,
                             actor=actor, conditions=conditions)  # fmt: skip
-        typer.echo(f"approved {name} v{version}; revalidate by sim-day {a.revalidate_by_sim_day}")
+        day = a.revalidate_by_sim_day
+        assert day is not None  # approve always sets it
+        due = date_of(day) if _batch_only(session, name, version) else f"sim-day {day}"
+        typer.echo(f"approved {name} v{version}; revalidate by {due}")
 
 
 @app.command("reject")

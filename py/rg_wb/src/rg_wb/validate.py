@@ -35,7 +35,7 @@ from rg_wb.evidence import Evidence, gather, submitted_sha256
 from rg_wb.identity import refuse_developer
 from rg_wb.metrics import COMPARED
 from rg_wb.report.render import build_context, jsonable, render_html, render_pdf
-from rg_wb.suite import CATALOGUE, SUITE_VERSION, Outcome, load_thresholds, run_suite
+from rg_wb.suite import SUITE_VERSION, Outcome, catalogue, load_thresholds, run_suite
 
 SEVERITY = {TestStatus.FAIL: Severity.HIGH, TestStatus.WARN: Severity.MEDIUM}  # D10
 DETAIL = 600  # characters of a test's details quoted in its finding
@@ -69,7 +69,7 @@ def validate(
     run_dir = settings.rg_runs_dir / mv.meta["run_id"]
     if not run_dir.is_dir():  # refused before the version moves or a run row exists
         raise ActionError(
-            f"{name} v{version} was trained on the simulated run {mv.meta['run_id']!r}, but "
+            f"{name} v{version} was trained on the run {mv.meta['run_id']!r}, but "
             f"{run_dir} doesn't exist; set RG_RUNS_DIR to the folder that holds it"
         )
     if mv.status is Status.SUBMITTED:
@@ -124,13 +124,14 @@ def _record(
         open_finding(session, actor=actor, model=model, version=mv.version, severity=severity,
                      title=title, detail=detail)  # fmt: skip
 
+    titles = catalogue(ev.domain)
     for test_id, o in outcomes.items():
         if o.status in SEVERITY:  # D10
             value = "none" if o.value is None else f"{o.value:.6g}"
             details = json.dumps(jsonable(o.details))
             finding(
                 SEVERITY[o.status],
-                f"{test_id} {o.status.value}: {CATALOGUE[test_id]}",
+                f"{test_id} {o.status.value}: {titles[test_id]}",
                 f"Value {value}; threshold: {o.threshold}. Details, in full in run {run.id}'s "
                 f"test_results: {details if len(details) <= DETAIL else details[:DETAIL] + ' ...'}",
             )

@@ -43,6 +43,11 @@ class ActionError(Exception):
     pass
 
 
+def is_batch_only(version: ModelVersion) -> bool:
+    """A credit version scores loan files, never the payments stream (ADR-016)."""
+    return bool(version.meta.get("domain", "payments") != "payments")
+
+
 def register_model(
     session: Session, *, actor: str, name: str, purpose: str, materiality: Level, complexity: Level
 ) -> Model:
@@ -160,7 +165,8 @@ def monitor_sim_day(session: Session) -> int | None:
 
 def due_for_revalidation(session: Session, as_of_day: int) -> list[tuple[Model, ModelVersion, int]]:
     """Approved or deployed versions whose latest approval's revalidation day is on or before
-    as_of_day (spec 10.2, 10.5), as (model, version, due day), most overdue first."""
+    as_of_day (spec 10.2, 10.5), as (model, version, due day), most overdue first. A credit
+    version's day counts from 1999, not from the simulation's start, so it's left out."""
     latest = (
         select(func.max(Approval.id))
         .where(Approval.decision == ApprovalDecision.APPROVE)
@@ -177,7 +183,11 @@ def due_for_revalidation(session: Session, as_of_day: int) -> list[tuple[Model, 
         )
         .order_by(Approval.revalidate_by_sim_day, Model.name, ModelVersion.version)
     ).all()
-    return [(m, v, day) for m, v, day in rows if day is not None]  # the WHERE already drops NULLs
+    return [
+        (m, v, day)
+        for m, v, day in rows
+        if day is not None and not is_batch_only(v)  # the WHERE already drops NULLs
+    ]
 
 
 def approve(
@@ -331,6 +341,8 @@ def promote(
     model, mv = _find(session, name, version)
     refuse_developer(actor, mv.developer, "promote", what="promotion")
     label = f"{name} v{version}"
+    if is_batch_only(mv):
+        raise ActionError(f"{label} is a batch model; it is never deployed")
     shadow = current_deployment(session, model, DeploymentMode.SHADOW)
     is_shadow = shadow is not None and shadow.version_id == mv.id
     first = False
@@ -470,5 +482,6 @@ def retire(session: Session, *, name: str, version: int, actor: str) -> ModelVer
     ).all():
         _end(session, dep, actor)
     transition(session, mv, Status.RETIRED, actor=actor)
-    lifecycle_event(session, version=mv, action=LifecycleAction.RETIRED, actor=actor)
+    if not is_batch_only(mv):  # the scorer never knew about a batch model
+        lifecycle_event(session, version=mv, action=LifecycleAction.RETIRED, actor=actor)
     return mv

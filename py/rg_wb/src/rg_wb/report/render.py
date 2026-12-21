@@ -16,12 +16,15 @@ import jinja2
 import polars as pl
 
 from rg_common.inventory import Finding, Model, ModelVersion, TestStatus, ValidationRun
+from rg_credit.dataset import TEST_YEARS, TRAIN_YEARS, VALID_YEARS, date_of
+from rg_credit.run import BANNER as CREDIT_BANNER
+from rg_credit.run import hide_small
 from rg_train.evaluate import BANNER
 from rg_wb.evidence import Evidence
 from rg_wb.metrics import COMPARED
 from rg_wb.report.charts import charts
 from rg_wb.report.honesty import honesty_numbers
-from rg_wb.suite import CATALOGUE, Outcome
+from rg_wb.suite import Outcome, catalogue
 
 TEMPLATE = jinja2.Environment(autoescape=True, undefined=jinja2.StrictUndefined).from_string(
     (Path(__file__).parent / "templates" / "report.html.j2").read_text()
@@ -48,8 +51,10 @@ def build_context(
     ev, meta = evidence, evidence.artifacts.meta
     splits = ev.dataset.frame.group_by("split").agg(rows=pl.len(), fraud=pl.col("is_fraud").sum())
     volumes = {row["split"]: row for row in splits.to_dicts()}
+    titles = catalogue(ev.domain)
     context = {
-        "banner": BANNER,
+        "domain": ev.domain,
+        "banner": CREDIT_BANNER if ev.domain == "credit" else BANNER,
         "model": {"name": model.name, "purpose": model.purpose, "tier": model.risk_tier,
                   "materiality": model.materiality.value, "complexity": model.complexity.value},
         "version": {"number": version.version, "developer": version.developer,
@@ -75,7 +80,7 @@ def build_context(
         "mismatches": ev.mismatches,
         "tolerance": ev.tolerance,
         "tests": [
-            {"id": t, "title": CATALOGUE[t], "status": o.status.value, "value": o.value,
+            {"id": t, "title": titles[t], "status": o.status.value, "value": o.value,
              "threshold": o.threshold, "reason": o.details.get("reason")}
             for t, o in outcomes.items()
         ],
@@ -85,9 +90,29 @@ def build_context(
         "charts": charts(ev, outcomes),
         "libraries": {"python": platform.python_version()}
         | {name: package_version(name) for name in LIBRARIES},
-        "honesty": honesty_numbers(ev),
     }  # fmt: skip
+    if ev.domain == "credit":
+        context["credit"] = _credit_facts(ev)
+    else:
+        context["honesty"] = honesty_numbers(ev)
     return dict(jsonable(context))
+
+
+def _credit_facts(ev: Evidence) -> dict[str, Any]:
+    """What a loan report says that a payments one doesn't. Counts under 10 are hidden."""
+    meta = ev.artifacts.meta
+    years = json.loads((ev.run_dir / "manifest.json").read_text())["years"]
+    used = (TRAIN_YEARS, VALID_YEARS, TEST_YEARS)
+    unknown = sum(years[str(y)]["unknown"] for first, last in used for y in range(first, last + 1))
+    return {
+        "role": meta["role"],
+        "kind": meta["kind"],
+        "release": meta["data_release"],
+        "as_of": date_of(meta["label_as_of_day"]).isoformat(),
+        "quarters": meta["test_block_count"],
+        "unknown": hide_small(unknown),
+        "years": {"train": TRAIN_YEARS, "valid": VALID_YEARS, "test": TEST_YEARS},
+    }
 
 
 def findings_json(findings: Iterable[Finding]) -> list[dict[str, Any]]:
@@ -103,7 +128,8 @@ def findings_json(findings: Iterable[Finding]) -> list[dict[str, Any]]:
 def render_html(context: dict[str, Any], decision: dict[str, Any] | None = None) -> str:
     """The report. decision, once there is one, fills the sign-off and conditions: its keys are
     decision (APPROVE or REJECT), approver, decided_at and conditions."""
-    return TEMPLATE.render(c=context, decision=decision)
+    # A context stored before the credit model has no domain.
+    return TEMPLATE.render(c={"domain": "payments"} | context, decision=decision)
 
 
 def render_pdf(html: str) -> bytes | None:

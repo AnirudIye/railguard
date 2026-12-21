@@ -19,7 +19,10 @@ from rg_wb.suite.rob import sample
 
 
 def _shap(model: Any, x: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
-    """TreeSHAP values in raw log-odds, one row per payment, one column per feature."""
+    """SHAP values in raw log-odds, one row per payment or loan, one column per feature: the
+    model's own when it has them (the scorecard's are exact), else TreeSHAP."""
+    if hasattr(model, "shap_values"):
+        return np.asarray(model.shap_values(x), dtype=np.float64)
     return np.asarray(shap.TreeExplainer(model).shap_values(x), dtype=np.float64)
 
 
@@ -33,7 +36,7 @@ def expl_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     mean_abs = np.abs(_shap(ev.artifacts.model, x[rows])).mean(axis=0) if rows.size else None
     if mean_abs is None or not mean_abs.sum() > 0:  # nothing to chart is never a pass
         return Outcome(TestStatus.FAIL, None, threshold, {"reason": "no SHAP importance"})
-    importance = dict(zip(load_feature_spec().names, mean_abs.tolist(), strict=True))
+    importance = dict(zip(ev.dataset.spec.names, mean_abs.tolist(), strict=True))
     value = float(mean_abs.max() / mean_abs.sum())
     return Outcome(TestStatus.PASS, value, threshold, {"importance": importance, "rows": rows.size})
 
@@ -58,6 +61,8 @@ def shap_codes(row: npt.NDArray[np.float64], codes: Sequence[str | None]) -> lis
 def expl_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     """R is the scorer's model reason codes (scorer.jar parity), S is shap_codes, on up to
     max_payments held test payments."""
+    if ev.domain == "credit":
+        return Outcome(TestStatus.NA, details={"reason": scorer_jar.BATCH_ONLY})
     cfg = thresholds["EXPL-002"]
     threshold = f"WARN below {cfg['warn_below']}"
     held = np.flatnonzero(ev.held)

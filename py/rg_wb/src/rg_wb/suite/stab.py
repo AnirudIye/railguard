@@ -8,7 +8,6 @@ import numpy as np
 import polars as pl
 
 from rg_common.drift import psi
-from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
 from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
@@ -40,7 +39,7 @@ def stab_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
             cfg["bins"],
             cfg["floor"],
         )
-        for name in load_feature_spec().names
+        for name in ev.dataset.spec.names
     }
     over = sorted(n for n, v in csi.items() if not v <= cfg["warn"])  # a NaN CSI counts as over
     worst = float(np.nanmax(list(csi.values()))) if not np.isnan(list(csi.values())).all() else None

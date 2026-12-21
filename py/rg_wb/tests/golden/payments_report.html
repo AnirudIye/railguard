@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Validation report: fraud_gbm v1, run 7</title>
+<style>
+  @page { size: A4; margin: 18mm 15mm; }
+  body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; max-width: 1040px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+  .banner { background: #fff4ce; border: 1px solid #e0c15a; padding: .6rem .9rem; border-radius: 6px; font-weight: 600; }
+  .note { background: #f2f2f7; padding: .6rem .9rem; border-radius: 6px; }
+  table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
+  th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid #ddd; font-variant-numeric: tabular-nums; vertical-align: top; }
+  td.FAIL { color: #b3261e; font-weight: 600; }
+  td.WARN { color: #8a5a00; font-weight: 600; }
+  code { font-size: 13px; word-break: break-all; }
+  img { max-width: 100%; margin: .5rem 0 1.5rem; }
+  h2 { margin-top: 2rem; }
+  /* The PDF's page is 180 mm wide, so the metric tables need smaller text to fit. */
+  @media print {
+    body { font-size: 10.5px; margin: 0; padding: 0; }
+    th, td { padding: .2rem .35rem; }
+    code { font-size: 9.5px; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Validation report: fraud_gbm v1</h1>
+<h2>Cover</h2>
+<p class="banner">Synthetic data. Portfolio project. Not a real bank model.</p>
+<table>
+  <tr><th>Model, version</th><td>fraud_gbm v1</td></tr>
+  <tr><th>Risk tier</th><td>Tier 1 (materiality HIGH, complexity HIGH)</td></tr>
+  <tr><th>Overall result</th><td class="PASS">PASS</td></tr>
+  <tr><th>Validator</th><td>anirud.validator</td></tr>
+  <tr><th>Developer</th><td>anirud.dev</td></tr>
+  <tr><th>Wall date</th><td>2026-12-04T00:00+00:00</td></tr>
+  <tr><th>Sim as-of day</th><td>70 (simulated run small)</td></tr>
+  <tr><th>Validation run</th><td>7, suite version 1</td></tr>
+</table>
+<p class="note">The validation process is modelled on OSFI E-23's expectations for model risk management. This is a portfolio project on simulated payments, not a bank's validation, and no regulator has reviewed it.</p>
+
+<h2>Summary</h2>
+<p>Result: <strong>PASS</strong>. The 22 tests: 21 PASS, 1 WARN, 0 FAIL, 0 NA. Open findings: 1, of which 0 HIGH.</p>
+<p>Recommendation:
+ready for an independent approval decision, with 1 MEDIUM or LOW findings still open.
+</p>
+<table>
+  <tr><th>Model (test split)</th><th>PR-AUC [95% CI]</th><th>ROC-AUC</th><th>Hold rate</th><th>Recall</th><th>Precision</th><th>Value detection</th><th>Brier</th></tr>
+  
+  <tr><td>champion</td>
+      <td>0.3838 [0.3423, 0.4398]</td>
+      <td>0.8679</td>
+      <td>0.35%</td>
+      <td>4.38%</td>
+      <td>54.55%</td>
+      <td>24.53%</td>
+      <td>0.02943</td></tr>
+  
+  <tr><td>logistic_regression</td>
+      <td>0.4152 [0.3612, 0.4585]</td>
+      <td>0.9585</td>
+      <td>0.56%</td>
+      <td>5.85%</td>
+      <td>45.53%</td>
+      <td>41.77%</td>
+      <td>0.02854</td></tr>
+  
+  <tr><td>rules_only</td>
+      <td>0.05299 [0.03464, 0.0697]</td>
+      <td>0.5138</td>
+      <td>0.38%</td>
+      <td>3.03%</td>
+      <td>34.52%</td>
+      <td>20.10%</td>
+      <td>n/a</td></tr>
+  
+</table>
+<p>The workbench recomputed every number above from the submitted artifacts and the rebuilt dataset; it reads none of them from the developer's <code>eval.json</code>. Intervals are 95% day-block bootstrap intervals. Rates are at each model's own <code>t_hold</code>. The champion's calibration slope is 0.329 and its intercept -0.447 on the logit scale.</p>
+
+<h2>Model description</h2>
+<table>
+  <tr><th>Purpose</th><td>Hold &amp; block &lt;fraud&gt;</td></tr>
+  <tr><th>Features (25)</th><td>amount_log, is_round_amount, hour_local, is_night, cross_institution, remit_keyword, dbt_out_count_1h, dbt_out_count_24h, dbt_out_sum_log_24h, dbt_amount_ratio_median, dbt_new_payee, dbt_new_payees_24h, dbt_distinct_payees_24h, dbt_secs_since_last_out, dbt_age_days, dbt_in_sum_log_1h, dbt_secs_since_last_in, dbt_in_out_ratio_24h, cdt_in_count_1h, cdt_in_count_24h, cdt_distinct_senders_24h, cdt_age_days, cdt_out_count_1h, pair_count_90d, pair_secs_since_last</td></tr>
+  <tr><th>Training windows (sim days)</th><td>train 15 to 26; valid 27 to 33; test 34 to 40</td></tr>
+  <tr><th>Hyperparameters</th><td>learning_rate 0.056481573276635645, max_leaf_nodes 21, min_samples_leaf 99, l2_regularization 0.0015174024313727907, max_iter 200, class_weight balanced, early_stopping True, n_iter_no_change 20, random_state 5, n_iter 200, search_trials 2, search_sample 0.25</td></tr>
+  <tr><th>Thresholds</th><td><code>t_hold</code> 0.464286; <code>t_block</code> 0.937500</td></tr>
+  <tr><th>Git commit</th><td><code>abc1234</code></td></tr>
+</table>
+
+<h2>Data</h2>
+<table>
+  <tr><th>Split</th><th>Sim days</th><th>Payments</th><th>Labelled fraud</th><th>Fraud rate as observed</th></tr>
+  
+  <tr><td>train</td><td>15 to 26</td><td>38,461</td><td>1,516</td><td>3.942%</td></tr>
+  
+  <tr><td>valid</td><td>27 to 33</td><td>22,264</td><td>853</td><td>3.831%</td></tr>
+  
+  <tr><td>test</td><td>34 to 40</td><td>21,839</td><td>958</td><td>4.387%</td></tr>
+  
+</table>
+<p>Maturity: a payment is in the dataset only once it is 30 days old at the as-of day (70), and it counts as fraud only if its label arrived by then. Exclusions: days 1 to 14 only warm up the features and are in no split, and payments younger than the maturity period are left out.</p>
+<p>The workbench rebuilt the dataset from the simulated world. Its sha256 is <code>4029bc2064b3f72111b258b78f087518151c531ac2de7bea5f6749cfd730270f</code>, which matches the submitted <code>4029bc2064b3f72111b258b78f087518151c531ac2de7bea5f6749cfd730270f</code>.
+Every recomputed number agrees with the developer's to within 1e-06.</p>
+
+<h2>Test results</h2>
+<table>
+  <tr><th>ID</th><th>Test</th><th>Status</th><th>Value</th><th>Threshold</th><th>Note</th></tr>
+  
+  <tr><td>DATA-001</td><td>Feature null and sentinel rates within the ranges declared in the spec</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>DATA-002</td><td>Label maturity: no training row created after the as-of day minus the maturity period</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>DATA-003</td><td>Train, validation and test windows don&#39;t overlap and are in time order</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>DATA-004</td><td>No duplicate UETRs in the dataset</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>DATA-005</td><td>No `gt_` column reachable from the training code path (static check plus dataset column check)</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>PERF-001</td><td>Test PR-AUC with day-block bootstrap 95% CI</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>PERF-002</td><td>Recall and value detection rate at `t_hold`</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>PERF-003</td><td>Champion against logistic regression baseline</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>PERF-004</td><td>Daily recall across the test window</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>CAL-001</td><td>Calibration slope and intercept</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>CAL-002</td><td>Brier score against baseline</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>STAB-001</td><td>Score PSI, train against test</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>STAB-002</td><td>Per-feature CSI, train against test</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>ROB-001</td><td>Sensitivity: perturb each feature by ±10% (or flip binaries), measure the share of HOLD decisions that change</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>ROB-002</td><td>Direction check: partial dependence direction matches `expected_direction`</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>EXPL-001</td><td>Global SHAP importance computed and charted</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>EXPL-002</td><td>Reason-code agreement with SHAP top-3 on held test payments</td><td class="WARN">WARN</td><td>0.1389</td><td>WARN below 0.6</td><td></td></tr>
+  
+  <tr><td>PAR-001</td><td>ONNX against scikit-learn, max absolute difference</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>PAR-002</td><td>Java scorer against Python on the golden fixture (via `scorer.jar parity`)</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>OPS-001</td><td>In-process scoring latency p99 (via `scorer.jar bench`)</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>FAIR-001</td><td>Fairness</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+  <tr><td>DOC-001</td><td>Model card completeness (every `model_meta.json` field present and non-empty)</td><td class="PASS">PASS</td><td>0</td><td>stub</td><td></td></tr>
+  
+</table>
+
+<h2>Charts</h2>
+
+<h3>Precision-recall curves, champion and baselines</h3>
+<img alt="Precision-recall curves, champion and baselines" src="data:image/png;base64,iVBORw0KGgo=">
+
+<h3>Reliability diagram</h3>
+<img alt="Reliability diagram" src="data:image/png;base64,iVBORw0KGgo=">
+
+<h3>Score distributions, train against test</h3>
+<img alt="Score distributions, train against test" src="data:image/png;base64,iVBORw0KGgo=">
+
+<h3>CSI by feature, train against test</h3>
+<img alt="CSI by feature, train against test" src="data:image/png;base64,iVBORw0KGgo=">
+
+<h3>Daily recall across the test window</h3>
+<img alt="Daily recall across the test window" src="data:image/png;base64,iVBORw0KGgo=">
+
+<h3>Global SHAP importance</h3>
+<img alt="Global SHAP importance" src="data:image/png;base64,iVBORw0KGgo=">
+
+
+<h2>Findings</h2>
+
+<table>
+  <tr><th>#</th><th>Severity</th><th>Status</th><th>Finding</th><th>Detail</th><th>Resolution</th></tr>
+  
+  <tr><td>3</td><td>MEDIUM</td><td>OPEN</td><td>CAL-001 FAIL: Calibration slope and intercept</td><td>d</td><td></td></tr>
+  
+</table>
+<p>A FAIL opens a HIGH finding and a WARN a MEDIUM one. An open HIGH finding blocks approval until a validator closes it with a written resolution.</p>
+
+
+<h2>Limitations</h2>
+<ul>
+  <li>Synthetic data. Every payment, label and fraud case comes from a simulator, so these numbers say nothing about how the model would do on a real bank's payments.</li>
+  <li>Label noise and unreported fraud. A payment counts as fraud only if its label arrived by the as-of day. Of the test split's true fraud, 47.36% was never reported and 56.41% was not reported by then (appendix, ground truth).</li>
+  <li>The account-age proxy. Without an account-open date in pacs.008, an account's age is the time since it first appeared in the stream after the simulation started.</li>
+  <li>The reason-code approximation. The scorer's reason codes approximate SHAP. On held test payments, 13.9% of a payment's reason codes are among SHAP's top 3 features, on average (EXPL-002).</li>
+  <li>The partition-ordering mismatch. With the scorer's two-hop topology on 6 partitions, the online features of 10 of 50,000 payments (0.02%) differed from the offline reference (ADR-010).</li>
+</ul>
+
+<h2>Conditions of approval</h2>
+<p>None yet. Conditions are set at the approval decision.</p>
+
+
+<h2>Sign-off</h2>
+<table>
+  <tr><th>Validator</th><td>anirud.validator</td></tr>
+  
+  <tr><th>Decision</th><td>No decision recorded yet. <code>rg-wb approve</code> or <code>rg-wb reject</code> renders this report again with it.</td></tr>
+  
+</table>
+
+<h2>Appendix</h2>
+<h3>Configuration</h3>
+<table>
+  <tr><th>Suite version</th><td>1</td></tr>
+  <tr><th>Simulated run, as-of day, maturity</th><td>small, day 70, 30 days</td></tr>
+  <tr><th>ONNX opset</th><td>22</td></tr>
+</table>
+<h3>Hashes (sha256)</h3>
+<table>
+  <tr><th>Artifact (<code>model.onnx</code>)</th><td><code>bbe7edabf3135d5a35dc5bd8e98ebaef5d2ab1ad0970542e745661f689933995</code></td></tr>
+  <tr><th><code>model.joblib</code></th><td><code>5d607add9962e2a384371b6ffa24c4e73b626996f78e1431a20bce94873edb8e</code></td></tr>
+  <tr><th>Dataset, submitted</th><td><code>4029bc2064b3f72111b258b78f087518151c531ac2de7bea5f6749cfd730270f</code></td></tr>
+  <tr><th>Dataset, rebuilt</th><td><code>4029bc2064b3f72111b258b78f087518151c531ac2de7bea5f6749cfd730270f</code></td></tr>
+  <tr><th>This report</th><td>A report can't hold its own hash. <code>validation_runs.report_sha256</code> for run 7 records it, and <code>validation_runs.summary.report_pdf_sha256</code> the PDF's, when there is a PDF.</td></tr>
+</table>
+<h3>Library versions</h3>
+<table>
+  <tr><th>Library</th><th>Validation workbench</th><th>Training (<code>model_meta.json</code>)</th></tr>
+  
+  <tr><td>python</td><td>3.12.15</td><td>3.12.15</td></tr>
+  
+  <tr><td>numpy</td><td>2.5.5</td><td>2.5.5</td></tr>
+  
+  <tr><td>polars</td><td>2.2.0</td><td>2.2.0</td></tr>
+  
+  <tr><td>scikit-learn</td><td>1.9.1</td><td>1.9.1</td></tr>
+  
+  <tr><td>onnxruntime</td><td>1.32.0</td><td>1.32.0</td></tr>
+  
+  <tr><td>shap</td><td>0.54.1</td><td>0.54.1</td></tr>
+  
+  <tr><td>matplotlib</td><td>3.11.2</td><td></td></tr>
+  
+  <tr><td>jinja2</td><td>3.1.6</td><td></td></tr>
+  
+  <tr><td>weasyprint</td><td>70.0</td><td></td></tr>
+  
+</table>
+<h3>Honesty numbers</h3>
+<p class="note">ground truth: information a real bank would not have. The simulator knows which test-split payments were fraud whether or not anyone reported them; no number above uses this.</p>
+<table>
+  <tr><th>True fraud payments in the test split</th><td>2198</td></tr>
+  <tr><th>Never reported (no label at all)</th><td>47.36%</td></tr>
+  <tr><th>Not reported by the as-of day</th><td>56.41%</td></tr>
+  
+  <tr><th>champion: recall and value detection of true fraud</th><td>3.50%, 18.27%</td></tr>
+  
+  <tr><th>logistic_regression: recall and value detection of true fraud</th><td>5.41%, 37.24%</td></tr>
+  
+  <tr><th>rules_only: recall and value detection of true fraud</th><td>2.73%, 11.88%</td></tr>
+  
+</table>
+<table>
+  <tr><th>Fraud type</th><th>Payments</th><th>Never reported</th><th>Not reported by the as-of day</th></tr>
+  
+  <tr><td>APP_SCAM</td><td>28</td><td>35.71%</td><td>39.29%</td></tr>
+  
+  <tr><td>ATO</td><td>103</td><td>10.68%</td><td>10.68%</td></tr>
+  
+  <tr><td>MULE</td><td>2067</td><td>49.35%</td><td>58.93%</td></tr>
+  
+</table>
+</body>
+</html>

@@ -9,7 +9,7 @@ origination quarter, counted from 1 January 1999 as day 1.
 
 import hashlib
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,15 @@ SHORT_TERM_MONTHS = 180
 
 def day_of(when: date) -> int:
     return (when - START).days + 1
+
+
+def date_of(day: int) -> date:
+    return START + timedelta(days=day - 1)
+
+
+def quarter_of(day: int) -> str:
+    when = date_of(day)
+    return f"{when.year} Q{(when.month + 2) // 3}"
 
 
 def _days(years: tuple[int, int]) -> tuple[int, int]:

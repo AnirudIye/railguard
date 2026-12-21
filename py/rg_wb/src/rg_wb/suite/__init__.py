@@ -9,6 +9,7 @@ from rg_wb.suite.registry import (
     Outcome,
     SuiteTest,
     SuiteTestMissing,
+    catalogue,
     load_thresholds,
     run_suite,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "Outcome",
     "SuiteTest",
     "SuiteTestMissing",
+    "catalogue",
     "load_thresholds",
     "run_suite",
 ]
