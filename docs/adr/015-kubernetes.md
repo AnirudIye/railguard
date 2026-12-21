@@ -102,7 +102,7 @@ Spring Boot 4.2 reference pages relied on:
 
 `k8s-1` and `k8s-2` are the same image under two tags: the demo proves the rollout, not a code change. Rules only, from an empty inventory (D3). Synthetic data.
 
-### Runs (20 Dec 2026, same hardware, on AC power, nothing else running; branch commit 4404fdb plus `scripts/k8s-demo.sh` as committed with this section)
+### Runs (20 Dec 2026, same hardware, on AC power; branch commit 4404fdb plus `scripts/k8s-demo.sh` as committed with this section)
 
 | Run | Seed | Rollout | Rollout time | Payments | Lost | Duplicates | DLQ | Longest decision gap | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -112,6 +112,8 @@ Spring Boot 4.2 reference pages relied on:
 | 2 | 1797824830 | k8s-1 → k8s-2 | 41.6 s | 145,078 | 0 | 0 | 0 | 2,917 ms | pass |
 | 3 | 1797825061 | k8s-2 → k8s-1 | 43.7 s | 145,808 | 0 | 0 | 0 | 2,902 ms | pass |
 | 4 | 1797825288 | k8s-1 → k8s-2 | 37.9 s | 145,461 | 0 | 0 | 0 | 3,737 ms | pass |
+
+Background load: ten stray `yes` processes, left by the M9 CI session, held 10 of the laptop's 15 cores from 21:55 EST on 20 Dec until 21 Dec, so these runs were taken under that load, as were the times in "Measured" above. The pass and fail results and the lost, duplicate and DLQ counts don't depend on load. The clean rerun in M9 Task 10 (21 Dec 2026, `main` at 01eb125, load average about 2.5, seed 1797834655) passed with 145,946 payments, a 37.8 s rollout, 0 lost, 0 duplicates, an empty DLQ, no restarts and a longest pause of 3.1 s, so the load changed these numbers little; that run took 346 s from no cluster.
 
 Each `make k8s-demo` took 224 to 227 s, its `make k8s-up` rerun included. In every pass the scorer pods' restart counts were 0, and the `k8s-up` rerun at the start kept the pods the previous run left.
 

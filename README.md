@@ -106,7 +106,7 @@ Under the kill test, `make e2e-kill` killed the scorer mid-replay with SIGKILL: 
 
 ### The rolling update on kind
 
-Three passing runs of `make k8s-demo` (20 Dec 2026, branch commit 4404fdb, rules only) rolled the scorer in 41.6, 43.7 and 37.9 s while about 145,000 payments replayed at 1,000 a second. Each had 0 lost and 0 duplicate decisions, an empty dead-letter topic and no scorer restarts. Decisions paused for 2.9 to 3.7 s during each rollout. The two tags are the same image, so the demo proves the rollout, not a code change ([ADR-015](docs/adr/015-kubernetes.md)).
+A clean run of `make k8s-demo` (21 Dec 2026, commit 01eb125, rules only) rolled the scorer in 37.8 s while 145,946 payments replayed at 1,000 a second, with 0 lost and 0 duplicate decisions, an empty dead-letter topic and no scorer restarts; decisions paused for 3.1 s during the rollout. Three earlier passing runs (20 Dec, branch commit 4404fdb) gave the same counts, with rollouts of 37.9 to 43.7 s and pauses of 2.9 to 3.7 s, but ran while stray processes held most of the laptop's cores. The two tags are the same image, so the demo proves the rollout, not a code change ([ADR-015](docs/adr/015-kubernetes.md)).
 
 ## Limitations
 
