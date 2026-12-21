@@ -24,7 +24,18 @@ Answered by Anirud on 30 Nov 2026 (spec §16.2 plus the plan's M0 blockers).
 5. Java: stay on 21.
 6. JDK: Temurin 21 through Homebrew (`brew install --cask temurin@21`, which Anirud runs because it needs his password).
 7. Gradle: the wrapper may download the Gradle distribution from services.gradle.org, pinned by sha256.
-8. Commits: author `AnirudIye` with the GitHub noreply email. No AI co-author or attribution lines.
+8. Commits: author `AnirudIye`. No AI co-author or attribution lines. The email was the GitHub noreply address until Anirud changed it to his Gmail address on 3 Dec 2026; every commit since uses that.
+
+M9 decisions, answered by Anirud on 20 Dec 2026 (plan `docs/superpowers/plans/2026-12-20-railguard-m9.md`, Q1 to Q10; ADR-015):
+
+- Q1: install kind, Helm 3 (`helm@3`, not Homebrew's Helm 4), kubectl and cloc with Homebrew, and pull `kindest/node:v1.37.0` pinned by digest (355 MB arm64). Installed 20 Dec 2026: kind 0.33.0, Helm 3.22.2, kubectl 1.38.0, cloc 2.12. Raising Colima's inotify limits still needs his OK.
+- Q2: push diagnostic branches and run `e2e` by hand on them; push `main` after each local merge.
+- Q3: the Kubernetes rollout demo runs rules only. Q4: no Prometheus or Grafana in the cluster.
+- Q5: a standing OK for `inventory-reset` and `kafka-reset` through `make e2e`, `e2e-kill`, `demo-smoke` and `demo`, for `make k8s-down`, and for removing M9's clean-clone folder. Each is announced before it runs; every other deletion still asks.
+- Q6: rerun the full `make demo` from a clean clone at M9's final commit.
+- Q7: build `rg-wb due`. Q8: add a `contracts.yml` CI job.
+- Q9: the scorer gets a 2 GiB limit in the cluster; measure, and ask again if the VM can't hold a rollout.
+- Q10: the chart renders the trainer worker, off by default.
 
 ## Stubs in place
 
