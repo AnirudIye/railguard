@@ -52,9 +52,5 @@
       <td>{{ n(m.t_hold, "{:.6f}") }}</td><td>{{ pct(m.valid_hold_rate) }}</td></tr>
   {% endfor %}
 </table>
-{% for title, png in charts.items() if title != "Reliability diagram" %}
-<h2>{{ title }}</h2>
-<img alt="{{ title }}" src="data:image/png;base64,{{ png }}">
-{% endfor %}
 </body>
 </html>

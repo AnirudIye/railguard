@@ -24,7 +24,7 @@ from rg_common.objectstore import get_verified, parse_s3_uri
 from rg_common.settings import Settings
 from rg_credit.dataset import build_credit_dataset
 from rg_credit.policy import policy_held
-from rg_credit.run import credit_logistic
+from rg_credit.run import credit_logistic, dataset_facts, kind_of
 from rg_train.baseline import fit_logistic, rules_only
 from rg_train.calibration import CalibrationTable, calibrate
 from rg_train.dataset import Dataset, build_dataset
@@ -57,6 +57,7 @@ class Evidence:
     dataset_matches: bool
     scorer_cmd: str  # settings.rg_scorer_cmd: how PAR-002, OPS-001 and EXPL-002 run scorer.jar
     tolerance: float  # thresholds.yaml's recompute_tolerance, which the mismatches used
+    meta_mismatches: tuple[str, ...] = ()  # credit: meta fields the rebuilt dataset contradicts
     domain: str = "payments"  # the meta's; "credit" is the batch model on loan data (ADR-016)
 
 
@@ -110,8 +111,16 @@ def gather(
     # The inventory's seed, the one training passed to both the baseline and the bootstrap.
     seed = meta["hyperparameters"]["random_state"]
     domain = meta.get("domain", "payments")
+    meta_mismatches: tuple[str, ...] = ()
     if domain == "credit":
         dataset = build_credit_dataset(run_dir)
+        # A payments rebuild uses the meta's as-of day, so a false one changes the hash. This one
+        # doesn't, so the fields are checked by name.
+        meta_mismatches = tuple(
+            f"{name}: {meta.get(name)!r} vs {value!r}"
+            for name, value in dataset_facts(dataset, kind_of(artifacts.model)).items()
+            if meta.get(name) != value
+        )
         test = dataset.frame.filter(pl.col("split") == "test")
         rules_held = policy_held(test)
         logistic = credit_logistic(dataset, seed)
@@ -171,5 +180,6 @@ def gather(
         dataset_matches=dataset.sha256 == meta["dataset_sha256"] == version.dataset_sha256,
         scorer_cmd=settings.rg_scorer_cmd,
         tolerance=tolerance,
+        meta_mismatches=meta_mismatches,
         domain=domain,
     )

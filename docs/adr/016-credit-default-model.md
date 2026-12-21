@@ -21,14 +21,18 @@ On 21 Dec 2026 the plan's six recommendations were put to Anirud, who answered b
 - D8. `rate_spread` compares a loan's rate with the median of the sampled loans from its origination quarter and term band. That median covers the whole quarter, so it isn't known on the day a loan is made.
 - D9. DATA-001's missing-rate ranges come from the training years only: the lowest and highest yearly rate, widened by 0.05, rounded outward to two decimals and clipped to 0 and 1.
 - D10. The dataset reuses `rg_train.dataset.Dataset`, so its columns keep the payments names: `uetr` holds the loan ID padded to 36 characters, `is_fraud` the default flag and `amount_cents` the original balance. Renaming them would touch every suite test and the dataset hash. Nothing shown to a reader uses those words.
-- D11. The loan ID decides the origination year. `sample_2008.zip` holds one loan with a 2009 ID, which counts as 2009.
+- D11. The loan ID decides the origination year. A sample file can hold a few loans from the next year, which count in the year their ID says.
 - D12. The scorecard's bins are smoothed with half a default plus the matching share of good loans, 0.5 x goods / defaults. The plan added 0.5 to both counts, which at one default per 260 loans would score an almost empty bin as very risky. An empty bin is now neutral. This was set before any model was trained on the real data.
+- D13. After an independent review, `model_meta.json` lists the scorecard's bins without loan or default counts, and with weights of evidence rounded to two decimals. An exact weight and the split's totals would give a small count back. The credit evaluation page has no charts, and the report's reliability chart leaves out groups with 1 to 9 defaults.
+- D14. The workbench works out the as-of day, the maturity, the splits, the quarter count, the role and the kind of model itself. It opens a HIGH finding if `model_meta.json` says something else, and the report shows its own values.
 
 The outcome covers the calendar months from the first payment to 11 months later:
 
 1. Default: 90 or more days delinquent in any report, or REO, or a zero balance code of 02, 03 or 09.
-2. Unknown, and left out: sold, securitised or removed for a defect (codes 15, 16, 96) inside the window, or the reports stop with no reason, or every status is "not reported".
-3. No default: everything else, including a loan paid off early.
+2. Unknown, and left out: sold, securitised or removed for a defect (codes 15, 16, 96) before the window ends; no report in the window, which mostly means that the reports start after it; reports that stop with no reason; every status "not reported"; or a window that ends after June 2026.
+3. No default: everything else, including a loan paid off early or before its first payment was due. Some of these loans have fewer than 12 reports, because their reports start partway through the window. A default that was cured before the reports started wouldn't show.
+
+An independent review on 21 Dec 2026 found that the first build got two cases wrong: it counted a loan paid off before its first payment as unknown, and it counted a loan whose window ends after June 2026 if that loan had already defaulted or ended. Both are fixed, and the versions trained on the first build are superseded.
 
 ## The data and its terms
 
@@ -71,3 +75,16 @@ The files are pipe-delimited with no header. Origination files have 31 columns, 
 | sample_2024.zip | 16,843,435 | 50,000 | 1,074,005 | `757aa308feb66d4dd00061241cde08734f4a17d7daf3a96858e1ab8098d1bae4` |
 | sample_2025.zip | 8,436,255 | 50,000 | 541,883 | `1881f7b452212cae43849dddd3b31a192ad2522cde8a987dd9930b1e146876e0` |
 | sample_2026.zip | 1,386,012 | 25,000 | 63,330 | `09a72bbce1706a2246033fd48fd58ee0ac291fc7b954bb10a8a5ad832affa364` |
+
+## Alternatives considered
+
+- A random split instead of whole years: it would hide the change in default rates between years, which is what a lender faces.
+- Renaming the dataset's payments columns: more honest names, but it would touch every suite test and change the payments dataset hash (D10).
+- Changing a threshold so that a credit model passes: the thresholds were set for the workbench, not for this result, so a failure stays a failure.
+
+## Consequences
+
+- The workbench now handles two domains. `meta["domain"]` picks the dataset, the baselines and the report's words, and a missing value means payments.
+- A credit version can be approved but never deployed: `rg-wb promote` refuses it, and the scorer asks only for `fraud_gbm`.
+- The project holds real data for the first time, under terms that limit what can be published. The threat model has an entry for it.
+- The test years give eight quarters, so the confidence intervals are probably too narrow. The report says so.

@@ -29,7 +29,6 @@ from rg_train.scored import ScoredModel  # noqa: E402
 BANNER = "Synthetic data. Portfolio project. Not a real bank model."
 TEMPLATE = Path(__file__).parent / "templates" / "eval.html.j2"
 RESAMPLES = 1_000
-CHART_WORDS = {"event": "fraud", "other": "legitimate", "unit": "payments"}
 Floats = npt.NDArray[np.float64]
 Statistic = Callable[[Floats], float | None]
 
@@ -251,7 +250,7 @@ def _png(fig: Any) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _charts(evaluation: dict[str, Any], words: dict[str, str]) -> dict[str, str]:
+def _charts(evaluation: dict[str, Any]) -> dict[str, str]:
     charts = {}
     fig, ax = plt.subplots(figsize=(7, 4))
     for name, curve in evaluation["curves"].items():
@@ -268,7 +267,7 @@ def _charts(evaluation: dict[str, Any], words: dict[str, str]) -> dict[str, str]
             ax.plot([b["mean_score"] for b in table], [b["observed_rate"] for b in table],
                     marker="o", label=name)  # fmt: skip
     ax.set(title="Reliability (10 equal-width bins of calibrated scores)",
-           xlabel="mean calibrated score", ylabel=f"observed {words['event']} rate")  # fmt: skip
+           xlabel="mean calibrated score", ylabel="observed fraud rate")  # fmt: skip
     ax.legend()
     charts["Reliability diagram"] = _png(fig)
 
@@ -276,27 +275,18 @@ def _charts(evaluation: dict[str, Any], words: dict[str, str]) -> dict[str, str]
     for name, curve in evaluation["curves"].items():
         if "score_edges" in curve:
             centres = np.diff(curve["score_edges"]) / 2 + curve["score_edges"][:-1]
-            ax.step(
-                centres, np.maximum(curve["score_legit"], 0.5), label=f"{name}: {words['other']}"
-            )
-            ax.step(
-                centres, np.maximum(curve["score_fraud"], 0.5), label=f"{name}: {words['event']}"
-            )
+            ax.step(centres, np.maximum(curve["score_legit"], 0.5), label=f"{name}: legitimate")
+            ax.step(centres, np.maximum(curve["score_fraud"], 0.5), label=f"{name}: fraud")
     ax.set(title="Calibrated score distribution, test split", xlabel="calibrated score",
-           ylabel=words["unit"], yscale="log")  # fmt: skip
+           ylabel="payments", yscale="log")  # fmt: skip
     ax.legend(fontsize=8)
     charts["Score distributions"] = _png(fig)
     return charts
 
 
-def render_eval(
-    evaluation: dict[str, Any],
-    out_dir: Path,
-    template_path: Path = TEMPLATE,
-    words: dict[str, str] = CHART_WORDS,
-) -> Path:
+def render_eval(evaluation: dict[str, Any], out_dir: Path, template_path: Path = TEMPLATE) -> Path:
     """Write eval.html (charts embedded) into out_dir and return its path."""
     template = jinja2.Template(template_path.read_text(), autoescape=True)
     path = out_dir / "eval.html"
-    path.write_text(template.render(e=evaluation, charts=_charts(evaluation, words)))
+    path.write_text(template.render(e=evaluation, charts=_charts(evaluation)))
     return path

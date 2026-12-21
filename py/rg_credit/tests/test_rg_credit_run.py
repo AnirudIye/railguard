@@ -1,7 +1,7 @@
 """Training, evaluating and writing a credit version, on generated loans."""
 
 import json
-import re
+from dataclasses import replace
 from pathlib import Path
 
 import joblib
@@ -12,7 +12,7 @@ import pytest
 from rg_common.features import load_feature_spec
 from rg_credit.dataset import build_credit_dataset
 from rg_credit.policy import policy_held
-from rg_credit.run import REFERRAL_RATE, train
+from rg_credit.run import REFERRAL_RATE, credit_logistic, train
 from rg_train.export import missing_meta_fields, onnx_probability
 from rg_train.submit import SUBMITTED_FILES
 
@@ -75,19 +75,31 @@ def test_it_refers_at_most_five_percent_and_never_declines(
 
 def test_the_page_talks_about_loans(credit_artifacts: dict[str, Path]) -> None:
     for out in credit_artifacts.values():
-        page = re.sub(r"base64,[^\"]+", "", (out / "eval.html").read_text()).lower()
+        page = (out / "eval.html").read_text().lower()
+        assert "<img" not in page  # a chart of loans per score bin would show small counts
         assert "freddie mac loan data" in page and "defaults" in page
         for word in ("synthetic", "fraud", "payment", "uetr"):
             assert word not in page
         assert "honesty" not in json.loads((out / "eval.json").read_text())
 
 
-def test_scorecard_bins_hide_small_counts(credit_artifacts: dict[str, Path]) -> None:
+def test_scorecard_bins_hold_no_counts(credit_artifacts: dict[str, Path]) -> None:
+    """With exact weights of evidence and the split's totals, a count could be worked back."""
     meta = json.loads((credit_artifacts["scorecard"] / "model_meta.json").read_text())
-    bins = meta["scorecard"]["bins"]
-    counts = [b[k] for b in bins for k in ("loans", "defaults")]
-    assert "<10" in counts
-    assert not [c for c in counts if isinstance(c, int) and 0 < c < 10]
+    for row in meta["scorecard"]["bins"]:
+        assert not {"loans", "defaults"} & row.keys()
+        assert row["woe"] == round(row["woe"], 2)
+
+
+def test_the_logistic_baseline_reads_a_missing_value_as_the_median(credit_run: Path) -> None:
+    data = build_credit_dataset(credit_run)
+    known = data.frame.filter((pl.col("split") == "train") & (pl.col("dti") != -1))["dti"]
+    assert (data.frame["dti"] == -1).any()
+    filled = data.frame.with_columns(
+        pl.when(pl.col("dti") == -1).then(known.median()).otherwise(pl.col("dti")).alias("dti")
+    )
+    expected = credit_logistic(replace(data, frame=filled), seed=1).raw
+    np.testing.assert_allclose(credit_logistic(data, seed=1).raw, expected)
 
 
 def test_policy_ignores_missing_values() -> None:

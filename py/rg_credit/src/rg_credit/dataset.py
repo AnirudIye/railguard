@@ -16,7 +16,7 @@ from typing import Any
 import polars as pl
 
 from rg_common.features import load_feature_spec
-from rg_credit.freddie import load_year
+from rg_credit.freddie import AS_OF, load_year
 from rg_train.checks import duplicate_uetrs, maturity_leaks, split_problems
 from rg_train.dataset import Dataset, Splits, dataset_sha256
 from rg_train.labels import DAY_MS, run_start_ms
@@ -25,8 +25,9 @@ RELEASE = "R48"
 RUN_ID = "freddie-r48"
 FEATURE_SPEC = "credit1"
 START = date(1999, 1, 1)
-AS_OF = date(2026, 6, 30)  # the last month of activity in the release
-MATURITY_DAYS = 549  # up to six months from the quarter's start to first payment, then 12 reports
+# About six months from the quarter's start to the first payment, then 12 reports. The few loans
+# that take longer have an unknown outcome when their 12 months end after AS_OF.
+MATURITY_DAYS = 549
 TRAIN_YEARS = (1999, 2018)
 VALID_YEARS = (2021, 2022)  # calibration, the cutoff and the challenger's settings
 TEST_YEARS = (2023, 2024)

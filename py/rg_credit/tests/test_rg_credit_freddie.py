@@ -39,6 +39,33 @@ def test_outcome(
     assert load_year(path)["outcome"].to_list() == [expected, "NO_DEFAULT"]
 
 
+@pytest.mark.parametrize(
+    ("loan", "expected"),
+    [
+        ({"start": -2, "statuses": ["00"] * 2, "zero": "01"}, "NO_DEFAULT"),  # paid off first
+        ({"start": -2, "statuses": ["00"] * 2, "zero": "96"}, "UNKNOWN"),  # removed first
+        ({"start": -2, "statuses": ["00"] * 2}, "UNKNOWN"),
+        ({"start": 12, "statuses": ["00"] * 6}, "UNKNOWN"),  # reports start after the window
+        ({"start": 5, "statuses": ["00"] * 7}, "NO_DEFAULT"),  # seen at the window's end
+    ],
+)
+def test_outcome_when_reports_do_not_start_at_the_first_payment(
+    write_year: WriteYear, tmp_path: Path, loan: dict[str, Any], expected: str
+) -> None:
+    assert load_year(write_year(tmp_path, 2005, [loan]))["outcome"].to_list() == [expected]
+
+
+def test_a_window_past_the_last_month_of_data_is_unknown(
+    write_year: WriteYear, tmp_path: Path
+) -> None:
+    # Known only because it went bad early, so counting it would overstate the default rate.
+    bad = {"statuses": ["03"] * 3}
+    loans = [bad | {"first_payment": "202507"}, bad | {"first_payment": "202508"}]
+    assert load_year(write_year(tmp_path, 2025, loans))["outcome"].to_list() == [
+        "DEFAULT", "UNKNOWN",
+    ]  # fmt: skip
+
+
 def test_missing_codes_are_null(write_year: WriteYear, tmp_path: Path) -> None:
     codes = {
         "credit_score": "9999", "ltv": "999", "cltv": "999", "dti": "999", "mi_pct": "999",
@@ -60,7 +87,7 @@ def test_values_are_typed(write_year: WriteYear, tmp_path: Path) -> None:
     [
         (1999, "F99Q30000001", date(1999, 7, 1)),
         (2024, "A24Q40000001", date(2024, 10, 1)),
-        (2008, "F09Q10000001", date(2009, 1, 1)),  # the real 2008 file has one of these
+        (2008, "F09Q10000001", date(2009, 1, 1)),
         (2000, "F99Q40000001", date(1999, 10, 1)),
     ],
 )

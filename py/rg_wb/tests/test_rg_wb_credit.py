@@ -94,6 +94,28 @@ def test_an_edited_eval_is_a_mismatch(
     assert [m.split(":")[0] for m in ev.mismatches] == ["champion.pr_auc"]
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("label_as_of_day", 36_000), ("maturity_days", 5000), ("test_block_count", 400),
+     ("role", "challenger"), ("test_days", [1, 2])],
+)  # fmt: skip
+def test_a_false_meta_field_opens_a_high_finding(
+    session: Session, s3: Any, credit_settings: Settings, submit_credit: SubmitCredit,
+    stub_suite: Callable[..., None], field: str, value: Any,
+) -> None:  # fmt: skip
+    stub_suite()
+    version = submit_credit("scorecard")
+    version.meta = version.meta | {field: value}
+    session.commit()
+    run = validate(session, s3, credit_settings, name="credit_default", version=version.version,
+                   actor="anirud.validator")  # fmt: skip
+    found = session.scalars(select(Finding).where(Finding.severity == "HIGH")).one()
+    assert "model_meta.json" in found.title and field in found.detail
+    html = report_of(version, run, credit_settings)
+    assert "2026-06-30" in html and "8 origination quarters" in html
+    assert "<td>champion</td>" in html and "549 days" in html
+
+
 def test_an_unknown_domain_raises(
     session: Session, s3: Any, credit_settings: Settings, submit_credit: SubmitCredit
 ) -> None:
@@ -174,8 +196,17 @@ def test_credit_report_reads_as_a_loan_report(
     assert "Freddie Mac loan data" in html and "8 origination quarters" in html
     role = {"scorecard": "champion", "gbm": "challenger"}[kind]
     assert f"<td>{role}</td>" in html
+    assert "at most 5% of the 2021 and 2022 loans" in html
+    assert "credit score below 660, LTV above 95 or debt-to-income above 45" in html
+    assert "isn't known on the day a loan is made" in html
     if kind == "gbm":
         assert "champion" not in re.sub(r"base64,[^\"]+", "", html)
+
+
+def test_quarterly_recall_is_keyed_by_quarter(session: Session, run_credit: Any) -> None:
+    _, run = run_credit("scorecard")
+    details = results(session, run)["PERF-004"].details or {}
+    assert list(details["quarterly_recall"])[0] == "2023 Q1" and "daily_recall" not in details
 
 
 def test_performance_column_fails_data_005(
@@ -223,26 +254,18 @@ def test_promote_refuses_a_batch_model(
 
 def test_the_cli_validates_approves_and_lists_a_batch_model(
     session: Session, s3: Any, credit_settings: Settings, submit_credit: SubmitCredit,
-    registered: Model, cli: Callable[..., Result], monkeypatch: pytest.MonkeyPatch,
+    stub_suite: Callable[..., None], registered: Model, cli: Callable[..., Result],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     version = submit_credit("scorecard").version
     monkeypatch.setattr(cli_module, "s3_client", lambda _: s3)
     monkeypatch.setenv("RG_RUNS_DIR", str(credit_settings.rg_runs_dir))
     monkeypatch.setenv("RG_IDENTITY", "anirud.validator")
-    lenient = load_thresholds() | {"CAL-001": {"slope": [-99, 99], "intercept_abs_max": 99},
-                                   "STAB-001": {"warn": 98, "fail": 99, "bins": 10,
-                                                "floor": 1e-4}}  # fmt: skip
-    monkeypatch.setattr("rg_wb.validate.load_thresholds", lambda: lenient)
+    stub_suite()
     shown = cli("--as", "anirud.validator", "validate", "credit_default", str(version))
     assert shown.exit_code == 0, shown.output
     assert "Freddie Mac loan data" in shown.output and payment_words(shown.output) == []
-    if "result: PASS" not in shown.output:  # the generated loans needn't make a good model
-        session.expire_all()
-        row = session.scalars(select(ModelVersion)).one()
-        row.status = Status.VALIDATED_PASS
-        for f in session.scalars(select(Finding)):
-            session.delete(f)
-        session.commit()
+    assert "result: PASS" in shown.output
     ok = cli("--as", "anirud.validator", "approve", "credit_default", str(version),
              "--conditions", "Weekly monitoring")  # fmt: skip
     assert ok.exit_code == 0, ok.output

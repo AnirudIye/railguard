@@ -18,8 +18,10 @@ import polars as pl
 from rg_common.inventory import Finding, Model, ModelVersion, TestStatus, ValidationRun
 from rg_credit.dataset import TEST_YEARS, TRAIN_YEARS, VALID_YEARS, date_of
 from rg_credit.run import BANNER as CREDIT_BANNER
-from rg_credit.run import hide_small
+from rg_credit.run import REFERRAL_RATE, dataset_facts, hide_small, kind_of
+from rg_train.calibration import CalibrationTable, calibrate
 from rg_train.evaluate import BANNER
+from rg_train.export import onnx_probability
 from rg_wb.evidence import Evidence
 from rg_wb.metrics import COMPARED
 from rg_wb.report.charts import charts
@@ -99,17 +101,24 @@ def build_context(
 
 
 def _credit_facts(ev: Evidence) -> dict[str, Any]:
-    """What a loan report says that a payments one doesn't. Counts under 10 are hidden."""
+    """What a loan report says that a payments one doesn't, worked out here rather than read from
+    the developer's meta. Counts under 10 are hidden."""
     meta = ev.artifacts.meta
+    facts = dataset_facts(ev.dataset, kind_of(ev.artifacts.model))
+    valid = onnx_probability(ev.artifacts.onnx, ev.dataset.matrix("valid")[0])
+    referred = calibrate(valid, CalibrationTable(**meta["calibration"])) >= meta["t_hold"]
     years = json.loads((ev.run_dir / "manifest.json").read_text())["years"]
     used = (TRAIN_YEARS, VALID_YEARS, TEST_YEARS)
     unknown = sum(years[str(y)]["unknown"] for first, last in used for y in range(first, last + 1))
     return {
-        "role": meta["role"],
-        "kind": meta["kind"],
-        "release": meta["data_release"],
-        "as_of": date_of(meta["label_as_of_day"]).isoformat(),
-        "quarters": meta["test_block_count"],
+        "role": facts["role"],
+        "kind": facts["kind"],
+        "release": facts["data_release"],
+        "as_of": date_of(facts["label_as_of_day"]).isoformat(),
+        "maturity_days": facts["maturity_days"],
+        "quarters": facts["test_block_count"],
+        "referral_limit": REFERRAL_RATE,
+        "referred_in_calibration": float(referred.mean()),
         "unknown": hide_small(unknown),
         "years": {"train": TRAIN_YEARS, "valid": VALID_YEARS, "test": TEST_YEARS},
     }

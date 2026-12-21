@@ -69,7 +69,7 @@
       <td>{{ n(m.brier) }}</td></tr>
   {% endfor %}
 </table>
-<p>The workbench recomputed every number above from the submitted artifacts and the rebuilt dataset; it reads none of them from the developer's <code>eval.json</code>. {% if credit %}Intervals are 95% intervals from resampling whole quarters. The test years have only {{ c.credit.quarters }} origination quarters, so the intervals are probably too narrow. Rates are at each model's own <code>t_hold</code>, the cutoff for manual review.{% else %}Intervals are 95% day-block bootstrap intervals. Rates are at each model's own <code>t_hold</code>.{% endif %} The {{ role }}'s calibration slope is {{ n(champion.calibration_slope, "{:.3f}") }} and its intercept {{ n(champion.calibration_intercept, "{:.3f}") }} on the logit scale.</p>
+<p>The workbench recomputed every number above from the submitted artifacts and the rebuilt dataset; it reads none of them from the developer's <code>eval.json</code>. {% if credit %}Intervals are 95% intervals from resampling whole quarters. The test years have only {{ c.credit.quarters }} origination quarters, so the intervals are probably too narrow. Rates are at each model's own <code>t_hold</code>, the cutoff for manual review. The {{ role }}'s cutoff was set to refer at most {{ pct(c.credit.referral_limit, "{:.0%}") }} of the 2021 and 2022 loans, and it referred {{ pct(c.credit.referred_in_calibration) }} of them; the table shows the test years. <code>rules_only</code> is a fixed policy that refers a loan with a credit score below 660, LTV above 95 or debt-to-income above 45.{% else %}Intervals are 95% day-block bootstrap intervals. Rates are at each model's own <code>t_hold</code>.{% endif %} The {{ role }}'s calibration slope is {{ n(champion.calibration_slope, "{:.3f}") }} and its intercept {{ n(champion.calibration_intercept, "{:.3f}") }} on the logit scale.</p>
 
 <h2>Model description</h2>
 <table>
@@ -89,7 +89,7 @@
   <tr><td>{{ s.name }}</td>{% if credit %}<td>{{ c.credit.years[s.name][0] }} to {{ c.credit.years[s.name][1] }}</td>{% else %}<td>{{ s.days[0] }} to {{ s.days[1] }}</td>{% endif %}<td>{{ "{:,}".format(s.rows) }}</td><td>{{ "{:,}".format(s.fraud) }}</td><td>{{ pct(s.fraud / s.rows if s.rows else none, "{:.3%}") }}</td></tr>
   {% endfor %}
 </table>
-<p>{% if credit %}A default is a loan that is 90 or more days delinquent, or that ended in a loss, within its first 12 months. Every loan in the dataset had at least {{ c.meta.maturity_days }} days from the start of its origination quarter to {{ c.credit.as_of }}. Exclusions: loans made in 2019 and 2020, when COVID relief paused many borrowers' bills; loans made in 2025 and 2026, which don't all have 12 months of history; and {{ "{:,}".format(c.credit.unknown) if c.credit.unknown is number else c.credit.unknown }} loans from the years used whose 12-month outcome isn't known.{% else %}Maturity: a payment is in the dataset only once it is {{ c.meta.maturity_days }} days old at the as-of day ({{ c.meta.label_as_of_day }}), and it counts as fraud only if its label arrived by then. Exclusions: days 1 to {{ c.data.warmup_days }} only warm up the features and are in no split, and payments younger than the maturity period are left out.{% endif %}</p>
+<p>{% if credit %}A default is a loan that is 90 or more days delinquent, or that ended in a loss, within its first 12 months. Every loan in the dataset had at least {{ c.credit.maturity_days }} days from the start of its origination quarter to {{ c.credit.as_of }}. Exclusions: loans made in 2019 and 2020, when COVID relief paused many borrowers' bills; loans made in 2025 and 2026, which don't all have 12 months of history; and {{ "{:,}".format(c.credit.unknown) if c.credit.unknown is number else c.credit.unknown }} loans from the years used whose 12-month outcome isn't known.{% else %}Maturity: a payment is in the dataset only once it is {{ c.meta.maturity_days }} days old at the as-of day ({{ c.meta.label_as_of_day }}), and it counts as fraud only if its label arrived by then. Exclusions: days 1 to {{ c.data.warmup_days }} only warm up the features and are in no split, and payments younger than the maturity period are left out.{% endif %}</p>
 <p>The workbench rebuilt the dataset from the {% if credit %}loan files{% else %}simulated world{% endif %}. Its sha256 is <code>{{ c.data.rebuilt_sha256 }}</code>, which {% if c.data.matches %}matches{% else %}<strong>does not match</strong>{% endif %} the submitted <code>{{ c.version.dataset_sha256 }}</code>.
 {% if c.mismatches %}{{ c.mismatches | length }} recomputed numbers differ from the developer's by more than {{ c.tolerance }}: {{ c.mismatches | join("; ") }}.{% else %}Every recomputed number agrees with the developer's to within {{ c.tolerance }}.{% endif %}</p>
 
@@ -123,7 +123,9 @@
 {% if credit %}  <li>A sample. The data is Freddie Mac's random sample of up to 50,000 loans a year, not every loan.</li>
   <li>Approved loans only. Freddie Mac had already bought every loan here, so these numbers say nothing about applicants who were declined.</li>
   <li>Left-out years. Loans made in 2019, 2020, 2025 and 2026 are in no split, so the report says nothing about how the model does on them.</li>
-  <li>Unknown outcomes. {{ "{:,}".format(c.credit.unknown) if c.credit.unknown is number else c.credit.unknown }} loans were left out because their 12-month outcome isn't known. If they default more or less often than the rest, the rates here are off.</li>
+  <li>Unknown outcomes. {{ "{:,}".format(c.credit.unknown) if c.credit.unknown is number else c.credit.unknown }} loans were left out because their 12-month outcome isn't known, mostly because Freddie Mac's reports on them start more than a year after the first bill. If they default more or less often than the rest, the rates here are off.</li>
+  <li>Gaps in the first year. Some loans that count as not defaulting have fewer than 12 monthly reports. A default that was cured before the reports started wouldn't show.</li>
+  <li>Rate spread. It compares a loan's rate with the median for its whole origination quarter, which isn't known on the day a loan is made. A lender would have to use an earlier median, and the model could do worse.</li>
   <li>Missing debt-to-income. Relief refinances often have no debt-to-income ratio, so the model treats a missing one as a category of its own.</li>
   <li>No protected characteristics. The data has none, so fairness wasn't tested.</li>
   <li>Reused calibration years. The 2021 and 2022 loans set the calibration and the cutoff, and the challenger's settings. Some 2021 loans may have been in forbearance.</li>
@@ -156,7 +158,7 @@
 <h3>Configuration</h3>
 <table>
   <tr><th>Suite version</th><td>{{ c.run.suite_version }}</td></tr>
-  {% if credit %}<tr><th>Dataset, as-of date, maturity</th><td>{{ c.meta.run_id }}, {{ c.credit.as_of }}, {{ c.meta.maturity_days }} days</td></tr>{% else %}<tr><th>Simulated run, as-of day, maturity</th><td>{{ c.meta.run_id }}, day {{ c.meta.label_as_of_day }}, {{ c.meta.maturity_days }} days</td></tr>{% endif %}
+  {% if credit %}<tr><th>Dataset, as-of date, maturity</th><td>{{ c.meta.run_id }}, {{ c.credit.as_of }}, {{ c.credit.maturity_days }} days</td></tr>{% else %}<tr><th>Simulated run, as-of day, maturity</th><td>{{ c.meta.run_id }}, day {{ c.meta.label_as_of_day }}, {{ c.meta.maturity_days }} days</td></tr>{% endif %}
   <tr><th>ONNX opset</th><td>{{ c.meta.onnx_opset }}</td></tr>
 </table>
 <h3>Hashes (sha256)</h3>

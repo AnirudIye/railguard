@@ -48,11 +48,33 @@ SEARCH_SAMPLE = 0.25
 GOLDEN_ROWS = 100
 SMALL = 10  # Freddie Mac's terms: a count from 1 to 9 is written as "<10"
 TEMPLATE = Path(__file__).parent / "templates" / "eval.html.j2"
-CHART_WORDS = {"event": "default", "other": "no default", "unit": "loans"}
 
 
 def hide_small(count: int) -> int | str:
     return f"<{SMALL}" if 0 < count < SMALL else count
+
+
+def kind_of(model: Any) -> Kind:
+    return "scorecard" if isinstance(model, Scorecard) else "gbm"
+
+
+def dataset_facts(dataset: Dataset, kind: Kind) -> dict[str, Any]:
+    """The model_meta.json fields that follow from the dataset and the kind of model. Training
+    writes them, and the workbench works them out again to check them."""
+    test_days = dataset.frame.filter(pl.col("split") == "test")["day"]
+    return {
+        "kind": kind,
+        "role": ROLES[kind],
+        "data_release": RELEASE,
+        "feature_spec_version": dataset.feature_spec,
+        "feature_names": dataset.spec.names,
+        "train_days": list(dataset.splits.train),
+        "valid_days": list(dataset.splits.valid),
+        "test_days": list(dataset.splits.test),
+        "test_block_count": test_days.n_unique(),
+        "label_as_of_day": dataset.as_of_day,
+        "maturity_days": dataset.maturity_days,
+    }
 
 
 def credit_logistic(dataset: Dataset, seed: int) -> ScoredModel:
@@ -72,8 +94,11 @@ def _golden_rows(x: npt.NDArray[np.float32], seed: int) -> npt.NDArray[np.float3
 
 
 def _scorecard_meta(card: Scorecard) -> dict[str, Any]:
+    """The scorecard without its counts, and with rounded weights: an exact weight and the split's
+    totals would give a small count back."""
     bins = [
-        row | {"loans": hide_small(row["loans"]), "defaults": hide_small(row["defaults"])}
+        {k: v for k, v in row.items() if k not in ("loans", "defaults")}
+        | {"woe": round(row["woe"], 2)}
         for row in card.table()
     ]
     return {
@@ -157,7 +182,6 @@ def train(
         splits=dataset.splits,
         honesty={},
     )
-    quarters = test["day"].n_unique()
     del evaluation["honesty"]  # the payments simulator's ground truth has no counterpart here
     evaluation["banner"] = BANNER
     evaluation["bootstrap"]["unit"] = "origination quarter"
@@ -172,18 +196,8 @@ def train(
         "model_name": MODEL_NAME,
         "version": version,
         "domain": "credit",
-        "kind": kind,
-        "role": ROLES[kind],
         "run_id": dataset.run_id,
-        "data_release": RELEASE,
-        "feature_spec_version": dataset.feature_spec,
-        "feature_names": dataset.spec.names,
-        "train_days": list(dataset.splits.train),
-        "valid_days": list(dataset.splits.valid),
-        "test_days": list(dataset.splits.test),
-        "test_block_count": quarters,
-        "label_as_of_day": dataset.as_of_day,
-        "maturity_days": dataset.maturity_days,
+        **dataset_facts(dataset, kind),
         "hyperparameters": params,
         "calibration": {"thresholds": table.thresholds, "values": table.values},
         "t_hold": champion.t_hold,
@@ -229,5 +243,5 @@ def train(
             "eval.json": evaluation,
             "search.json": {"seed": seed} | log,
         },
-        render=lambda folder: render_eval(evaluation, folder, TEMPLATE, CHART_WORDS),
+        render=lambda folder: render_eval(evaluation, folder, TEMPLATE),
     )

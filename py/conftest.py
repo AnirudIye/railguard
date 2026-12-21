@@ -169,11 +169,12 @@ def _month(first: str, offset: int) -> str:
 
 def _write_year(folder: Path, year: int, loans: list[dict[str, Any]]) -> Path:
     """sample_<year>.zip in Freddie Mac's shape, from generated loans. A loan is origination
-    fields by name, plus `statuses` (one per month from the first payment), `zero` (the zero
+    fields by name, plus `statuses` (one per month from `start` months after the first payment,
+    0 unless given), `zero` (the zero
     balance code of the last report) and `ages` (loan age per report)."""
     orig, perf = [], []
     for n, loan in enumerate(loans):
-        given = {k: v for k, v in loan.items() if k not in ("statuses", "zero", "ages")}
+        given = {k: v for k, v in loan.items() if k not in ("statuses", "zero", "ages", "start")}
         row = {"loan_id": f"F{year % 100:02d}Q1{n:07d}", "first_payment": f"{year}03"}
         row = GENERATED_LOAN | row | given
         orig.append("|".join(row.get(c, "") for c in ORIGINATION_COLUMNS))
@@ -182,7 +183,7 @@ def _write_year(folder: Path, year: int, loans: list[dict[str, Any]]) -> Path:
             last = i == len(statuses) - 1
             report = {
                 "loan_id": row["loan_id"],
-                "period": _month(row["first_payment"], i),
+                "period": _month(row["first_payment"], loan.get("start", 0) + i),
                 "delinquency": status,
                 "loan_age": str(loan.get("ages", range(len(statuses)))[i]),
                 "zero_balance_code": (loan.get("zero") or "") if last else "",

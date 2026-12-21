@@ -144,6 +144,12 @@ def _record(
             + f"{len(ev.mismatches)} numbers differ by more than {ev.tolerance} "
             "(developer's vs the workbench's): " + "; ".join(ev.mismatches),
         )
+    if ev.meta_mismatches:
+        finding(
+            Severity.HIGH,
+            "model_meta.json disagrees with the rebuilt dataset or the model",
+            "Submitted vs the workbench's: " + "; ".join(ev.meta_mismatches),
+        )
     if not ev.dataset_matches:  # D7
         finding(
             Severity.HIGH,
