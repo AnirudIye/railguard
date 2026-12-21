@@ -16,7 +16,7 @@ Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `
 ## Where things stand (updated 21 Dec 2026)
 
 - M9 is done and merged: Tasks 1 to 10 and the final review's fixes. `make demo-smoke` passes on the doubled smoke world (Open 25 closed), and `make k8s-demo` passed after the chart changes.
-- M10 is built and independently reviewed on the branch `m10-credit`. The workbench part works; both final credit models failed validation and were rejected (PROGRESS, "M10 Credit default model"; Open 26). Merging and pushing need Anirud's yes.
+- M10 is built, independently reviewed and merged into `main` (5d977c4). The workbench part works; both final credit models failed validation and were rejected (PROGRESS, "M10 Credit default model"; Open 26).
 - Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
 
 ## Rules that bind every agent

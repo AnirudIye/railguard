@@ -41,7 +41,7 @@ M10 decisions, 21 Dec 2026 (plan `docs/superpowers/plans/2026-12-21-railguard-m1
 
 - Anirud was shown all six recommendations and answered by setting the goal "keep going until m10 is finished", without changing any. The work goes ahead on the recommendations: Q1 train 1999 to 2018, calibrate 2021 and 2022, test 2023 and 2024; Q2 PAR-002 and EXPL-002 are NA (departs from §10.5); Q3 the rule baseline is score below 660, LTV above 95 or DTI above 45; Q4 refer at most 5%, never decline; Q5 no location or seller features; Q6 no credit result numbers in the README.
 - Anirud signed in to Freddie Mac, said the terms are fine, and asked for the 28 sample files to be downloaded, which replaces §14's "Don't download it on his behalf".
-- Merging `m10-credit` and pushing still need Anirud's yes.
+- Anirud approved the merge and the push on 21 Dec 2026 (5d977c4).
 
 M10 data, 21 Dec 2026. Freddie Mac sample files, Release 48; `rg-credit build` took 13 s (Apple M5 Pro, 15 cores). Default means 90 or more days delinquent within 12 months. The years were fixed in commit 5884590, before this table existed. Counts under 10 are hidden.
 
