@@ -41,6 +41,87 @@ M9 decisions, answered by Anirud on 20 Dec 2026 (plan `docs/superpowers/plans/20
 
 None. M6 replaced the scorer's file model source with the registry client and its hash gate, and the health-only registry-api stub with the real service.
 
+## Final summary (spec §15.3), 21 Dec 2026
+
+Written at the end of M9 Task 10. Every number is on synthetic data. Performance numbers come from one Apple M5 Pro laptop (15 cores, 24 GB) running Colima with 8 CPUs and 10 GiB, of which Docker sees 9.7 GiB.
+
+### What was built
+
+A simulated fraud scorer for Canadian instant payments and a model validation workbench that has to approve every model before the scorer loads it, modelled on OSFI E-23's expectations. `rg-sim` generates a synthetic world and replays it into Kafka as pacs.008 XML. The Java scorer (Spring Boot, Kafka Streams, exactly-once, ONNX Runtime) validates, deduplicates, computes 25 features in two hops, scores, applies rules R001 to R005 and gives reason codes. `rg-train` trains, calibrates and exports a gradient-boosted model with two baselines. `rg-wb` rebuilds the evidence and runs a 22-test suite, enforces independent approval and keeps an append-only audit log. `registry-api` serves only approved, promoted versions, and the scorer checks each artifact's sha256 and golden vectors before loading it. `rg-monitor` and the retrain worker close the drift loop: detection, retraining, validation, shadow mode and promotion. Everything runs on Docker Compose, and the services also run on a kind cluster from a Helm chart.
+
+### Measured numbers (spec §15.1) and their sources
+
+| Metric | Value | Source | Commit |
+| --- | --- | --- | --- |
+| World size, 120 days (M2 to M7) | 104,800 accounts, 23,089,767 payments, 8,310 labels; ground truth ATO 714 payments from 208 incidents, APP_SCAM 299 from 147, MULE 14,513, STRUCTURING 114 | `manifest.json`; PROGRESS "M2 review fixes" | b552308 |
+| World size, 130 days (`full.yaml` since M8) | 105,200 accounts, 25,002,012 payments, 15,668 labels; ground truth ATO 710 payments from 221 incidents, APP_SCAM 340 from 169, MULE 13,473 (62 rings, 2 of them structuring), STRUCTURING 16,115 from 487; reported share ATO 0.911, APP_SCAM 0.718, MULE 0.496, STRUCTURING 0.502 | `data/runs/full/manifest.json` in the clean clone (removed); this entry | 01eb125 |
+| `full.yaml` generation time | 37.2 s (38.4 s wall), 4.5 GB peak RSS, for the 120-day world; 35.3 s for the 130-day world (`manifest.json` timing) | PROGRESS "M2 review fixes"; this entry | b552308, 01eb125 |
+| Champion PR-AUC, recall and value detection at `t_hold`, with 95% CIs, against both baselines | PR-AUC 0.440 [0.319, 0.487]; recall 95.72% [87.79, 97.96]; value detection 95.19% [87.81, 98.28]. Logistic regression PR-AUC 0.096 [0.018, 0.219], recall 80.76%, value detection 86.06%. Rules only PR-AUC 0.0005 [0.0001, 0.0043], recall 7.36%, value detection 8.74% | `artifacts/v3/eval.json`; PROGRESS M3; recomputed by the workbench to 1e-6 (M5, model v6) | 0d52bdf, b3265f8 |
+| Calibration slope and intercept | 0.997 and −0.073 (M3 v3; CAL-001 0.9973 for v6) | `eval.json`; validation report run 1 | 0d52bdf, 7316062 |
+| Offline and online parity; multi-partition mismatch | Offline equals the reference (counts exact, the rest within 1e-9) on 200 streams and the dev slices; single-partition online parity exact on 3,394 and 50,000 payments; 6 partitions: 11 of 50,000 (0.022%) at 7f7a97e, 4 to 20 in M7's sweeps | PROGRESS M3, M4, Open 9 | 0d52bdf, bcd1880, 7f7a97e |
+| ONNX parity | PAR-001 6.06e-7 (v3), 1.55e-6 (v4 to v6); PAR-002 0.0 raw, 1.11e-16 calibrated | PROGRESS M3, M4, M5 | 0d52bdf, bcd1880 |
+| Reason-code agreement with SHAP | EXPL-002 0.128 (v6), against the 0.6 target | validation report run 1; PROGRESS M5 | 7316062 |
+| Sustained throughput; end-to-end p50, p95, p99; in-service p99 | 1,000/s for 10 min: p50 242 ms, p95 262 ms and p99.9 769 ms at the median run, p99 314, 341 and 353 ms (median 341); in-service p99 0.076 to 0.085 ms. 500/s: p50 239 ms, p95 253 ms and p99 261 ms at the median run (p99 260 to 265). Max-speed replay 3,445/s end to end (dev world, M4) | `bench/results/2026-12-10-97cb5df-*.json`; PROGRESS M4 | 97cb5df, bcd1880 |
+| Lost and duplicate decisions under load and under the kill test | 0 and 0 in all nine profile runs (2901c1e) and nine more (97cb5df); `make e2e-kill`: 0 and 0 (56,496 payments, 8eb2a69; 57,026 payments, 13bd12f) | `bench/results`; PROGRESS M7, M9 | 2901c1e, 97cb5df, 8eb2a69, 13bd12f |
+| Drift demo timeline and recall | Drift on sim-day 100; first HIGH breach (early recall) and finding #16 on 109 (+9); request released by labels, v2 submitted and in shadow on 115 (+15); champion on 118 (+18). Early recall 0.133 (v1, day 118, 727 labels) before the swap, 0.987 (v2, day 130, 479 labels) after. Ground-truth structuring recall 0.154 (1,579 of 10,229, days 100 to 118) before, 0.970 (5,709 of 5,886, days 119 to 130) after | `reports/demo/full-20261221T063455Z/timeline.json` in the clean clone (removed); this entry | 01eb125 |
+| Test counts and coverage | 747 Python tests and 224 Java tests passed at 01eb125 (this entry). Line coverage at b1000f0: rg_sim 90.6%, rg_features 98.8%, rg_train 96.9%, rg_wb 97.7%, rg_common 99.1%, registry_api 98.1%, rg_monitor 83.6%, scorer 94.8% (JaCoCo) | CI and `make test`; PROGRESS M9 Task 2 | b1000f0, 01eb125 |
+| Lines of code and commits | 7,190 lines of Java (93 files) and 19,131 of Python (154 files), from `cloc --vcs=git --include-lang=Java,Python .`; 253 commits from `git rev-list --count HEAD` | this entry | 01eb125 |
+
+### Targets missed, with the real numbers
+
+- End-to-end p99 at most 100 ms at 1,000 payments a second (§9.7): 341 ms at the median `steady-1000` run (314 to 353 ms) and 261 ms at 500 a second, commit 97cb5df. Missed by 241 ms at 1,000 a second. The two 100 ms reorder graces hold p50 near 240 ms (Open 9).
+- Throughput knee: none found. Every `step` run stopped at the first step, 250 a second, with first-step p99s of 303, 343 and 302 ms against the 250 ms stop limit (97cb5df). The saturation rate is unmeasured and at least 1,000 a second (Open 10).
+- EXPL-002, reason codes against SHAP's top 3: 0.128 for v6 against 0.6, a WARN that doesn't block approval (Open 13). The v2 challenger in the 19 Dec run also warned on it.
+- `make demo-smoke` at 01eb125: the worker's v2 fails CAL-001 with slope 0.7979 against the 0.8 floor, so the smoke demo fails (this entry, Open 25).
+- The M4 MVP demo never ran from a clean clone, because Anirud asked to wrap up M4 (PROGRESS M4). `make demo-m4` ran on the checkout then and in M5 and M7.
+- Coverage: no §13.1 floor was missed at b1000f0. rg_monitor, at 83.6%, has no floor.
+
+### Stubs and shortcuts
+
+No stubs remain ("Stubs in place" above). `grep -rn "shortcut:" java py scripts` at 01eb125 finds six, each with its limit:
+
+- `py/rg_sim/src/rg_sim/hwinfo.py:15`: hardware capture probes macOS only (`sysctl`, `pmset`); on another OS the fields are None.
+- `py/rg_train/pyproject.toml:15`: protobuf is pinned to 6.33.6 because skl2onnx 1.20.0 writes bools into int attributes, which protobuf 7 rejects.
+- `py/rg_wb/tests/fake_scorer.py:10`: the test stand-in for `scorer.jar` keeps only the file, feature-name and `onnx_sha256` load checks, and its bench repeats golden vectors without the jar's jitter.
+- `py/rg_monitor/src/rg_monitor/service.py:79`: the monitor scans every `decision_log` partition once at startup; it needs an index if startup slows.
+- `py/rg_monitor/src/rg_monitor/consumer.py:126`: a record that breaks its contract is logged and skipped, never retried.
+- `scripts/measure-age.py:29`: loads `drift-dryrun.py`'s scorer by path, because `scripts/` isn't a package.
+
+### Open items still open
+
+- 1: Colima shares only `$HOME` with Docker, so clones must live under the home folder.
+- 2: dedupe eviction scans the whole `uetr-seen` store every simulated hour; at about 1.2 million entries a scan's p99 reads 85 to 89.5 ms, and larger stores weren't measured.
+- 3: the pacs.008 XSD's licence doesn't clearly allow redistribution; check before the repo goes public.
+- 9: end-to-end p99 misses 100 ms (above).
+- 10: no throughput knee (above).
+- 13: full-world validation warns on STAB-002, ROB-001, ROB-002 and EXPL-002 (12.8%).
+- 14: minor notes from M5's reviews, none judged blocking.
+- 15: a version whose files or world fail on every `validate` stays `IN_VALIDATION` for good.
+- 18: minor notes M6's reviews deferred.
+- 20: after a refused promotion the scorer's shadow slot can keep scoring a retired version; it never changes a decision.
+- 24: the dataset hash differs between macOS and x86_64 Linux, so a model trained on one fails validation on the other.
+- 25: `make demo-smoke` fails CAL-001 on the worker's v2 (new, this entry).
+
+### ADRs
+
+001 monorepo; 002 JSON on Kafka; 003 Kafka Streams; 004 the ONNX boundary; 005 HistGradientBoosting with calibration outside ONNX; 006 synthetic data only; 007 registry-api; 008 exactly-once and UETR dedupe; 009 one feature spec, three implementations; 010 the two-hop topology; 011 the Postgres retrain queue; 012 the rules-only fail-safe; 013 load measurement; 014 stationary account age; 015 Kubernetes.
+
+### Acceptance checks for M0 to M10 (spec §14)
+
+| Milestone | Acceptance check (§14) | Result | Evidence (PROGRESS entry) | Commit |
+| --- | --- | --- | --- | --- |
+| M0 | `make check test` passes; checklist logged; laptop specs recorded | Passed | "M0 Bootstrap", "M0 verification", Laptop table, ADR-001 checklist | 3a6bb7e, 40f4905 |
+| M1 | §13.1 end-to-end count assertions on the slice; contract tests in both languages | Passed: `make e2e` 37,889 decisions for 37,889 payments, 0 lost, 0 duplicates, 37 DLQ records | "M1 Walking skeleton" | bbf3303 |
+| M2 | Determinism test; fraud rates within 20%; `full.yaml` generation time logged | Passed: 12 of 12 checks within 20%, 37.2 s | "M2 Realistic synthetic world", "M2 review fixes" | 2e5e659, b552308 |
+| M3 | Offline-reference parity; PAR-001; DATA-002 and DATA-003 unit-tested; evaluation numbers logged | Passed: PAR-001 6.06e-7 | "M3 Model v1, offline" | 0d52bdf |
+| M4 | Single-partition parity exact; multi-partition mismatch measured; Java ONNX parity at most 1e-5; state per account measured | Passed: exact on 50,000 payments; 0.02% on 6 partitions; PAR-002 0.0; 1,911 bytes an account. The clean-clone MVP run was skipped | "M4 Online scoring" | bcd1880 |
+| M5 | Every status-machine transition tested; audit trigger test; a leaky dataset fails DATA-002; the report renders every section | Passed: `test_every_transition_is_allowed_or_refused`, `test_audit_log_is_append_only`, `test_leaky_fixture_fails_data_002`, the section check in `test_rg_wb_validate.py` | "M5 Validation workbench" | 7316062 |
+| M6 | "Stubs in place" empty; §13.1 gate tests pass; no decision gap during the swap | Passed: 0 rules-only decisions between models, longest pause 29 ms; tampered and unapproved versions refused | "M6 Approval gate and registry" | fa7d85b |
+| M7 | Results files for every profile with hardware; kill test passes; latency targets met or the real numbers logged and Anirud told | Passed, with the p99 target missed and logged (Open 9, 10) | "M7 Load, metrics and dashboards", "M7 follow-up" | 63c9b89, 2901c1e, 97cb5df |
+| M8 | The drift demo runs unattended from a clean clone; every §11.5 output logged; the promoted challenger passes a full validation | Passed at 0729937 and 9141cf0, and again at 01eb125 (exit 0, v2 passed its full validation) | "M8 Monitoring and the challenger loop", "Full demo with the features.v2 challenger", this entry | 0729937, 9141cf0, 01eb125 |
+| M9 | The definition of done (§1.3) holds | §1.3's five items hold: `make demo` passed from a clean clone at 01eb125; M0 to M8 pass in this table; the §15.1 numbers are above; `docs/experience-points.md` exists; every CI job is green on `main` (01eb125, e2e at 033dc65). M9 isn't marked done, because `make demo-smoke` fails (Open 25) | "M9 Kubernetes and final polish", this entry | 01eb125 |
+| M10 | Optional credit default model | Not done: it needs Anirud to register for and download the Freddie Mac dataset | none | none |
+
 ## 2026-12-19 · Full demo with the features.v2 challenger
 - Done: `rg-train run --feature-spec` (the stationary-age design named it, but it was never added), and `scripts/demo.py` trains v1 with `--feature-spec v1`, so v1 keeps v1 features and the worker's challenger trains on v2 (9141cf0). A first attempt trained v1 on v2 by default and was stopped after 72 minutes, on Anirud's call.
 - MVP demo: `caffeinate -is make bootstrap demo` in a clean clone, `~/railguard-v2-demo2` (1f6cb86 plus the change that became 9141cf0), on AC power, 19 Dec 2026. Synthetic data, measured on one laptop: Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB), nothing else running. Same world as M8 (seed 20270104, 130 days, structuring drift from sim-day 100).
@@ -54,7 +135,7 @@ None. M6 replaced the scorer's file model source with the registry client and it
 - Commands: `make check` clean and `make py-test` 744 passed at 9141cf0.
 - Open: none new.
 
-## 2026-12-20 · M9 Kubernetes and final polish (in progress)
+## 2026-12-20 · M9 Kubernetes and final polish (all tasks run; Open 25 open)
 - Plan: `docs/superpowers/plans/2026-12-20-railguard-m9.md`, revised after an independent review (1 Critical, 16 Important, 15 Minor findings). Anirud answered its Q1 to Q10 (Answers, "M9 decisions"). Tasks run in parallel sessions, each on its own branch, merged locally with `--no-ff`; `docs/HANDOFF.md` is their brief.
 - Task 1 (274cd1c): tools installed, decisions recorded, ADR-015 started.
 - Task 3, scorer probes (13bd12f): `/actuator/health/liveness` (`livenessState`, `streamsLiveness`: DOWN only in ERROR, PENDING_ERROR, or NOT_RUNNING after a start) and `/actuator/health/readiness` (`readinessState`, `streams`, `modelReadiness`, details shown). The compose scorer healthcheck reads readiness's HTTP status, because the details hold "UP" even while the group is DOWN. `make check` clean; `make java-test` 224 tests, 0 failures; `make e2e` passed (seed 1797821746, 56,396 payments) and `make e2e-kill` passed (seed 1797821888, 57,026 payments, healthy again about 44 s after the kill). Synthetic data, measured on one laptop (Apple M5 Pro, Colima 8 CPUs, 10 GiB).
@@ -75,7 +156,23 @@ None. M6 replaced the scorer's file model source with the registry client and it
   - The worker node peaked at 4,311 MiB of memory during a rollout under load; no pod was OOM-killed or unschedulable.
 - Merged into `main` on 20 Dec 2026 (719ea4c, 0a190a4) and pushed. On the merged tree `make check` is clean, `make java-test` passes and `make py-test` passed 747.
 - Task 8 (be10245, merged 1664d8c): `README.md` rewritten per §14 M9 (what it is, the synthetic-data notice, architecture, how to run on compose and kind, results with their hardware and commits, limitations giving Open 9, 10, 13 and 24 with their real numbers); `docs/runbook.md` (start, stop and reset for compose and kind, which volumes each reset deletes, common failures with their references); `docs/threat-model.md` (§12.6's seven threats plus the cluster Secret, each with its control, the tests that prove it and the residual risk). Checked by the coordinator: every relative link resolves, all 27 cited tests exist, every README number traced to PROGRESS, `bench/` or an ADR, and no "E-23 compliant". `make check` clean on the merged tree.
-- Next: Task 10 (experience points, the definition-of-done check with the full demo, the final summary).
+- Task 10, the definition-of-done check (21 Dec 2026, a fresh clone of `main` at 01eb125, `~/railguard-dod`, AC power throughout, the Docker lock held). Synthetic data, measured on one laptop (Apple M5 Pro, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB).
+  - Void runs: the first `make bootstrap check test` (exit 0, pytest 747 passed in 1,270 s) and a first `make demo-smoke` (stopped during v1's training) ran while ten orphaned `yes` processes from an earlier CI session held 10 of the 15 cores (load average about 26). They were stopped, and only the reruns below count.
+  - `make check test`, load average 2.5 at the start: exit 0 in 278 s; ruff, mypy, Spotless and the chart check clean; Python 747 passed in 270 s. Gradle reported its tests up to date, so `./gradlew cleanTest test` ran them again: 224 tests, 0 failures, 0 skipped, in 89 s.
+  - `make demo-smoke`: failed, exit 2 after 1,182 s, "DEMO FAILED: sim-day 99: v2's validation did not pass". The worker's v2 failed CAL-001 with slope 0.7979 against the 0.8 floor (intercept −0.247); its training run's `eval.json` has the same slope, so the workbench recomputed it correctly. Drift began on 81, the first HIGH breach (early recall) and finding #17 came on 92, and v2 was released by labels and submitted on 99. `demo-smoke` last ran at 3bccc2f, before af67f12 moved the worker to A3 alone on features.v2, so this path had never run with the current worker. Not fixed: a fix changes a threshold, the smoke world or the worker's rule (Open 25).
+  - `make k8s-demo`: passed in 346 s from no cluster (seed 1797834655): 145,946 payments, rollout 37.8 s, 0 lost, 0 duplicates, an empty DLQ, no scorer restarts, the replay running at the rollout's start and end, and the longest pause in decisions 3.1 s. `make k8s-down`: exit 0 in 7 s.
+  - `caffeinate -is /usr/bin/time -l make demo`: passed, exit 0 after 10,859 s (06:34 to 09:35 UTC), the script after 10,818 s, last line `Demo passed.` World generation (25,002,012 payments in 35.3 s), v1 trained on v1 features (test PR-AUC 0.420 [0.385, 0.460]) and validated (PASS; WARN on STAB-002, ROB-001, ROB-002 and EXPL-002), and the paced warm-up took 4,659 s. Live days took 64 to 108 s, except sim-day 115 (2,457 s).
+    - Timeline, the same days as the 19 Dec run: drift on 100, first HIGH breach and finding #16 on 109, request released by labels and v2 submitted and in shadow on 115, champion on 118.
+    - v2's validation: PASS with WARN on ROB-001 (72.07), ROB-002 (6) and EXPL-002 (0.3125); CAL-001 0.9973, STAB-001 0.0123, STAB-002 0.2308. The shadow comparison covered 572,851 payments over 3 sim-days: agreement 0.9940, score PSI 0.000, hold rate 1.05% for v1 and 1.30% for v2.
+    - Swap: days 118 and 119 had 322,157 decisions for 322,157 payments (v1 172,883, v2 149,274), 0 lost, 0 duplicates, 0 rules-only between the models.
+    - Early recall 0.133 (v1, sim-day 118, 727 labels) before the swap and 0.987 (v2, sim-day 130, 479 labels) after. Ground-truth structuring recall 0.154 (1,579 of 10,229, days 100 to 118) before and 0.970 (5,709 of 5,886, days 119 to 130) after.
+    - Against the 19 Dec run (9141cf0): the same timeline and swap counts; early recall 0.133 against 0.124 before and 0.987 against 0.983 after; ground-truth recall 1,579 against 1,555 caught before and 5,709 against 5,721 after; 916 s faster (10,859 against 11,775 s); peak memory 8.57 GB against 9.28 GB for the largest host process. Docker's disk peaked at 79 GB used of 98 GB in samples every 5 minutes (19 Dec measured volumes, 61.4 GB, so the two aren't comparable).
+  - Afterwards: `make down`, the clone removed (Q5), the lock released. Nothing runs in Docker and no kind cluster exists.
+  - `cloc --vcs=git --include-lang=Java,Python .` at 01eb125: 19,131 lines of Python in 154 files and 7,190 lines of Java in 93 files (comments and blanks excluded). `git rev-list --count HEAD`: 253.
+  - CI on `main` at 01eb125: python 50732087805, java 50732087838, secrets 50732087881 and contracts 50732087898 passed; e2e last ran on 033dc65 (50728866369, passed), and only docs changed after it.
+  - `docs/experience-points.md` written in §15.4's format, and the final summary above.
+- Open: item 25 is new.
+- Next: Anirud decides Open 25, then merges this branch and decides whether to push.
 
 ## Open
 
@@ -143,6 +240,7 @@ None. M6 replaced the scorer's file model source with the registry client and it
 22. Closed in M8 (34e1e6b, 0729937): the full demo passed at 0729937 (M8 entry). The text below is the original note. The full `make demo` loses payments in its warm-up. In its clean-clone run at 3a3be98 (14 Dec 2026) the scorer fell behind on `scorer.hop1.v1`, Kafka deleted segments past the 1 GiB per-partition cap, and 4,771,967 of 16,069,859 payments on days 1 to 84 got no decision (M8 entry). Anirud chose a paced warm-up: `scripts/demo.py` now replays days 1 to 84 three days at a time and waits for the monitor to log each chunk before the next. The retention cap is unchanged. The rerun at 34e1e6b logged days 1 to 54 in full, then Kafka stopped on sim-day 57 with "No space left on device": Colima's 98 GB Docker disk was full, 64 GB of it Kafka, about 40 GB of that the scorer's state-store changelogs. Kafka never compacts the segment being written, and at the default 1 GiB segment size most changelog partitions were one uncompacted segment. Anirud chose to cap the changelogs: every state store now logs with 64 MiB segments and 1-hour tombstone retention (`ScorerTopology.CHANGELOG_CONFIG`), so compaction keeps each changelog near its live state. There is no byte cap, because `retention.bytes` would delete live keys a restore needs. The settings apply when Streams creates a changelog, so an existing stack needs `make kafka-reset`. The full demo reruns for M8's acceptance.
 23. Closed (ADR-014, 16 Dec 2026): features.v2 caps both ages at 14 days, and the worker trains A3 alone on it, so no recent payment trains as legitimate. The text below is the original note. The retrain worker's challenger trains recent payments without a fraud label as legitimate, so later-labelled fraud is training noise: 7,849 structuring payments in the full world as of sim-day 116. The recent legitimate rows are there because account age counts calendar days in this world (ADR-011, A12). Making the age features stationary is proposed follow-up work.
 24. The workbench rebuilds a version's dataset and requires its hash to match the one training recorded (`rg_wb/evidence.py:158`). `log1p`'s last bit differs between macOS on Apple silicon and x86_64 Linux (M9 Task 2), so a model trained on one platform and validated on the other would fail that check. Not measured: whether the Linux arm64 containers on this laptop agree with macOS. A fix changes how features are computed, so Anirud decides.
+25. `make demo-smoke` fails at 01eb125 (21 Dec 2026, M9 Task 10): the retrain worker's v2, trained on A3 alone with features.v2 on the 111-day smoke world, fails CAL-001 with slope 0.7979 against the 0.8 floor, and the demo stops on sim-day 99. Its training run records the same slope. The full world's v2 passes CAL-001 at 0.997. The smoke demo last ran at 3bccc2f, before af67f12 changed the worker's rule, so it hadn't run since. Fixing it changes a threshold, the smoke world or the worker's training rule, so Anirud decides. Not checked: a second run to confirm the slope repeats (training is seeded).
 
 ## 2026-11-30 · M0 Bootstrap
 
