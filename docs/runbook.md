@@ -47,7 +47,7 @@ Several targets reset on their own. `make e2e`, `make e2e-kill`, `make demo-m2`,
 | `make e2e` | about 10 minutes | Count checks on a fresh 3-day world, then the approval gate |
 | `make e2e-kill` | about 10 minutes | Kills the scorer mid-replay and checks for lost or duplicate decisions |
 | `caffeinate -i make load` | about 70 minutes, up to about 3 hours | The logged load profiles; refuses to start on battery ([bench/README.md](../bench/README.md)) |
-| `make demo-smoke` | about 25 minutes | The drift story on a small world |
+| `make demo-smoke` | about 35 minutes (2,090 s at 1239d35) | The drift story on a small world |
 | `caffeinate -is make demo` | 3 hours 16 minutes from a clean clone at 9141cf0 | The full drift story; Docker volumes peaked at 61.4 GB ([demo-script.md](demo-script.md)) |
 
 ## Kind

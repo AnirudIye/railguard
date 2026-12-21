@@ -13,11 +13,11 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
 
-## Where M9 stands (updated 21 Dec 2026, after Task 10 and the final review)
+## Where M9 stands (updated 21 Dec 2026: M9 done)
 
-- Done and merged: Tasks 1 to 10. Task 10's clean clone at 01eb125 passed `make check test`, `make k8s-demo` and the full `make demo`; the §15.3 summary is in PROGRESS and the experience points in `docs/experience-points.md`.
-- Left: Open 25 (`make demo-smoke` fails CAL-001 on the small smoke world, slope 0.798; the slope varies by about ±0.06 with the seed). Anirud chose a bigger smoke world; the coordinator is doing it, then rerunning `demo-smoke` and `k8s-demo`.
-- Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux), 25 (above).
+- Done and merged: Tasks 1 to 10 and the final review's fixes. `make demo-smoke` passes on the doubled smoke world (Open 25 closed), and `make k8s-demo` passed after the chart changes.
+- Next: M10 (optional credit default model) needs Anirud to register for and download the Freddie Mac dataset.
+- Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
 
 ## Rules that bind every agent
 

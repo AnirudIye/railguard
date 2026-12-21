@@ -5,7 +5,7 @@ Synthetic data only. Railguard is a portfolio project, not a real bank model.
 `make demo` tells the story in spec section 11.5 on the full world (`sim/configs/full.yaml`, seed
 20270104, 130 days, structuring drift from sim-day 100 with `extra_proceeds_per_day: 16`). It
 starts from an empty inventory and empty Kafka, runs for hours unattended, and needs the laptop
-plugged in. `make demo-smoke` runs the same script on a smaller world in under 30 minutes, to
+plugged in. `make demo-smoke` runs the same script on a smaller world in about 35 minutes, to
 check the wiring before a full run.
 
 Both targets run `make inventory-reset kafka-reset up`, then `scripts/demo.py` under
@@ -108,9 +108,14 @@ last day to compute it), and says which. Smoke mode prints that comparison but n
 
 ## The smoke world
 
-`make demo-smoke` builds a 111-day world from `sim/configs/dev.yaml` (10,000 accounts, 10 times the
-fraud rates), with the full world's drift strength from sim-day 81, live start (and v1's as-of day)
-80, and the same script. A 66-day as-of left v1 eight training days, and v1 failed CAL-001, so the
+`make demo-smoke` builds a 111-day world from `sim/configs/dev.yaml` (10 times the fraud rates)
+at twice its size (20,000 accounts, 12 mule rings), with twice the full world's drift strength
+(32 extra proceeds a day) from sim-day 81, live start (and v1's as-of day) 80, and the same
+script. At dev.yaml's own size the worker's v2 calibration slope moved between 0.744 and 0.855
+with the training seed alone and failed CAL-001 at the demo's seed (0.798, PROGRESS Open 25).
+At twice the size, four seeds gave 0.817 to 0.844 as of sim-day 95 and 0.997 as of 99. v1, on
+v1 features as of day 80, gives 0.812 at the demo's seed but 0.649 and 0.664 on two other seeds,
+so its CAL-001 pass depends on the fixed seed. A 66-day as-of left v1 eight training days, and v1 failed CAL-001, so the
 smoke world starts at 80. The smoke world never plants a finding.
 
 ## The age limit, and why the challenger needs no recent negatives
@@ -206,7 +211,27 @@ warm-up 3 days at a time. At 34e1e6b Kafka filled Docker's disk with uncompacted
 changelogs; the changelogs now use 64 MiB segments. At 0729937 the laptop ran on battery and slept
 on sim-day 95. PROGRESS Open 22 has the details.
 
-### Smoke run
+### Smoke run, doubled world
+
+One smoke run on the doubled world (`make demo-smoke`), synthetic data, measured on one laptop
+(Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB (Docker sees 9.7 GiB)), at commit 1239d35, on AC
+power, 21 Dec 2026:
+
+- The script printed `Demo passed.` after 2,019 s; `make demo-smoke` took 2,090 s.
+- v1 (v1 features, as of sim-day 80) passed validation with CAL-001 0.8124 and WARN on STAB-002,
+  ROB-001, ROB-002 and EXPL-002.
+- Drift began on sim-day 81. The first HIGH breach (early recall) and finding #14 came on 90.
+  The worker released the request by labels and submitted v2 on 95. v2 passed validation with
+  CAL-001 0.8261 and went to shadow on 95. The shadow comparison over 3 sim-days gave agreement
+  0.9714 and score PSI 0.034. v2 became champion on 98.
+- Days 98 and 99 had 70,511 decisions for 70,511 payments (v1 30,764, v2 39,747), 0 lost,
+  0 duplicates and no rules-only decision between the models.
+- Early recall rose from 0.005 (v1, sim-day 98, 1,535 labels) to 0.925 (v2, sim-day 111,
+  1,170 labels). Ground-truth structuring recall rose from 0.049 (901 of 18,512, days 81 to 98)
+  to 0.929 (11,627 of 12,517, days 99 to 111).
+
+### Smoke run, dev-sized world (superseded)
+
 
 These are smoke-world numbers.
 

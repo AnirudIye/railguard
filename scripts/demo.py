@@ -2,7 +2,7 @@
 structuring drift to challenger v2 as champion. Synthetic data only, measured on one laptop.
 
     make demo                 # the full world (sim/configs/full.yaml); hours, unattended
-    make demo-smoke           # a 111-day dev-sized world, drift from day 81; under 30 minutes
+    make demo-smoke           # 111 days at twice dev.yaml's size; about 35 minutes
 
 Both targets first empty the inventory and Kafka and start the stack (make inventory-reset
 kafka-reset up). The script then:
@@ -60,7 +60,8 @@ WAIT_S = 600  # the wait for the monitor's logs: 10 minutes without a new row
 # failed CAL-001, so 80 gives 22) and to tell the whole story, with full.yaml's drift strength
 # (Task 4) from a day the world reaches. Population, mule rings and drift strength are doubled
 # (Open 25): at dev.yaml's size the worker's v2 calibration slope ranged 0.744 to 0.855 across
-# seeds against CAL-001's 0.8 floor; at twice the size it was 0.997 on all four seeds tried.
+# seeds against CAL-001's 0.8 floor (as of day 99); at twice the size, four seeds gave 0.817 to
+# 0.844 as of day 95 (where the worker released at 1239d35) and 0.997 as of day 99.
 SMOKE = {"days": 111, "live_start": 80, "drift_start": 81, "extra_proceeds_per_day": 32, "scale": 2}
 
 

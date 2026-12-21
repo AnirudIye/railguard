@@ -48,7 +48,7 @@ make demo-m2
 | `make demo-m5` | Validation, the self-approval refusal, approval with conditions, the audit trail | about 4 minutes |
 | `make demo-m6` | Shadow mode, a champion swap under load, a tampered artifact refused, the rules-only fail-safe | 18.5 minutes |
 | `make demo-m7` | A 120 s load run against the latency targets, and the Grafana dashboard | not logged |
-| `make demo-smoke` | The drift story on a small world | about 25 minutes |
+| `make demo-smoke` | The drift story on a small world | about 35 minutes |
 | `caffeinate -is make demo` | The full drift story ([docs/demo-script.md](docs/demo-script.md)) | 3 hours 16 minutes |
 
 `make e2e` and `make e2e-kill` are the end-to-end and kill tests, about 10 minutes each. `make load` runs the logged load profiles ([bench/README.md](bench/README.md)).
@@ -121,4 +121,4 @@ Other limits: full-world validation also warns on STAB-002, ROB-001 and ROB-002 
 
 ## Status
 
-Milestones M0 to M8 are done: bootstrap, the walking skeleton, the synthetic world, the offline model, online scoring, the validation workbench, the approval gate and registry, load and observability, and monitoring with the challenger loop. M9 (Kubernetes and final polish) is done except Task 10: the experience points, the definition-of-done run with the full demo from a clean clone, and the final summary. M10, an optional credit default model, hasn't started. [PROGRESS.md](PROGRESS.md) is the build log.
+Milestones M0 to M8 are done: bootstrap, the walking skeleton, the synthetic world, the offline model, online scoring, the validation workbench, the approval gate and registry, load and observability, and monitoring with the challenger loop. M9 (Kubernetes and final polish) is done: the Helm chart and kind cluster, the rolling-update demo, CI green on `main`, the runbook and threat model, and the definition-of-done run with the full demo from a clean clone (PROGRESS has the final summary). M10, an optional credit default model, hasn't started. [PROGRESS.md](PROGRESS.md) is the build log.

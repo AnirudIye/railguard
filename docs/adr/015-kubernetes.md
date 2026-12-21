@@ -115,6 +115,8 @@ Spring Boot 4.2 reference pages relied on:
 
 Background load: ten stray `yes` processes, left by the M9 CI session, held 10 of the laptop's 15 cores from 21:55 EST on 20 Dec until 21 Dec, so these runs were taken under that load, as were the times in "Measured" above. The pass and fail results and the lost, duplicate and DLQ counts don't depend on load. The clean rerun in M9 Task 10 (21 Dec 2026, `main` at 01eb125, load average about 2.5, seed 1797834655) passed with 145,946 payments, a 37.8 s rollout, 0 lost, 0 duplicates, an empty DLQ, no restarts and a longest pause of 3.1 s, so the load changed these numbers little; that run took 346 s from no cluster.
 
+After the final review's chart changes (startup probe 240 s, no service account token), `make k8s-demo` passed again on 21 Dec 2026 at 1239d35: seed 1797871682, 145,767 payments, rollout 47.4 s, 0 lost, 0 duplicates, an empty DLQ, no restarts, longest pause 2.9 s, 342 s from no cluster (load average about 7 at the start).
+
 Each `make k8s-demo` took 224 to 227 s, its `make k8s-up` rerun included. In every pass the scorer pods' restart counts were 0, and the `k8s-up` rerun at the start kept the pods the previous run left.
 
 Decisions pause for about 3 s during a rollout under load (the longest gap between consecutive decisions; 159 to 223 ms without a rollout). Two behaviours that shape this pause and the rollout time are not verified separately: whether `LEAVE_GROUP` takes effect for the scorer's dynamic members in Kafka 4.4, and whether the task assignor keeps active tasks on the old pods while warm-up replicas on the new ones catch up. This is the scorer's first run as two instances.
