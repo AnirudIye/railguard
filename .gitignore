@@ -5,6 +5,8 @@
 /bench/tmp/
 *.parquet
 *.onnx
+*.joblib
+sample_*.zip
 .venv/
 build/
 .gradle/

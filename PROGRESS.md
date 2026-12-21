@@ -37,6 +37,12 @@ M9 decisions, answered by Anirud on 20 Dec 2026 (plan `docs/superpowers/plans/20
 - Q9: the scorer gets a 2 GiB limit in the cluster; measure, and ask again if the VM can't hold a rollout.
 - Q10: the chart renders the trainer worker, off by default.
 
+M10 decisions, 21 Dec 2026 (plan `docs/superpowers/plans/2026-12-21-railguard-m10.md`, Q1 to Q6; ADR-016):
+
+- Anirud was shown all six recommendations and answered by setting the goal "keep going until m10 is finished", without changing any. The work goes ahead on the recommendations: Q1 train 1999 to 2018, calibrate 2021 and 2022, test 2023 and 2024; Q2 PAR-002 and EXPL-002 are NA (departs from §10.5); Q3 the rule baseline is score below 660, LTV above 95 or DTI above 45; Q4 refer at most 5%, never decline; Q5 no location or seller features; Q6 no credit result numbers in the README.
+- Anirud signed in to Freddie Mac, said the terms are fine, and asked for the 28 sample files to be downloaded, which replaces §14's "Don't download it on his behalf".
+- Merging `m10-credit` and pushing still need Anirud's yes.
+
 ## Stubs in place
 
 None. M6 replaced the scorer's file model source with the registry client and its hash gate, and the health-only registry-api stub with the real service.
