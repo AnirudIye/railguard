@@ -67,3 +67,14 @@ Helm's hook documentation says that with `--wait`, Helm waits until every releas
 - `.Files.Get`, for the topics script in a ConfigMap. https://helm.sh/docs/v3/chart_template_guide/accessing_files/
 
 The Kubernetes fields (`enableServiceLinks`, `publishNotReadyAddresses`, probes, `minReadySeconds`) still need their Kubernetes documentation citations; Task 6 adds them with the kind settings.
+
+## Probes
+
+Liveness is `livenessState` plus `streamsLiveness`: UP through CREATED, REBALANCING, RUNNING and PENDING_SHUTDOWN, and DOWN in ERROR, PENDING_ERROR, or NOT_RUNNING after a start. So Kubernetes restarts a dead Streams client and leaves a rebalancing or stopping one alone. Readiness is `readinessState`, `streams` (RUNNING only) and `modelReadiness` (UP once the first model sync has settled on a champion or rules only), with details always shown. Over HTTP, `modelReadiness` is UP in practice: `ModelSync.start()` is a bean init method that finishes before the web server answers, so the rule rests on that order plus `streams`. With Streams off, `streams` reports DOWN `state=DISABLED`, because Spring Boot fails startup on a missing group member (13bd12f).
+
+Spring Boot 4.2 reference pages relied on:
+
+- Kubernetes probes: https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes
+- Adding indicators to a probe group: https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state
+- Health groups, membership validation and `show-details`: https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.health.groups
+- Contributor names (the bean name less a `HealthIndicator` suffix): https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.health.writing-custom-health-indicators
