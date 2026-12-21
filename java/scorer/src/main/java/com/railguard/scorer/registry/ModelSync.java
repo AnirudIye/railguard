@@ -28,6 +28,7 @@ public final class ModelSync implements AutoCloseable {
   private final ArtifactVerifier verifier;
   private final ModelHolder holder;
   private final ScorerProperties.Model config;
+  private volatile boolean started;
   private final ScheduledExecutorService timer =
       Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "model-sync");
@@ -85,6 +86,12 @@ public final class ModelSync implements AutoCloseable {
     }
     long every = config.retry().toMillis();
     var unused = timer.scheduleWithFixedDelay(this::syncNow, every, every, TimeUnit.MILLISECONDS);
+    started = true;
+  }
+
+  /** True once {@link #start()} has returned: a champion is loaded or rules only is settled. */
+  public boolean started() {
+    return started;
   }
 
   /** One sync, logging instead of throwing: callers are the timer and the lifecycle listener. */

@@ -182,8 +182,8 @@ services:
       registry-api:
         condition: service_healthy
     healthcheck:
-      # The JRE image has no curl; bash's /dev/tcp is enough for an HTTP probe.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      # The JRE image has no curl; bash's /dev/tcp is enough. Ready means a 200 status line.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]"]
       interval: 5s
       timeout: 5s
       retries: 30

@@ -8,6 +8,16 @@ management:
     web:
       exposure:
         include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group: # Kubernetes probes (spec 12.5, ADR-015)
+        liveness:
+          include: livenessState,streamsLiveness
+        readiness:
+          include: readinessState,streams,modelReadiness
+          show-details: always # the stream state and the model in use; no secrets
 logging:
   structured:
     format:
