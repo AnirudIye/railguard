@@ -1,6 +1,8 @@
 {%- macro n(x, f="{:.4g}") -%}{{ "n/a" if x is none else f.format(x) }}{%- endmacro -%}
 {%- macro pct(x, f="{:.2%}") -%}{{ "n/a" if x is none else f.format(x) }}{%- endmacro -%}
 {%- set champion = c.metrics.champion -%}
+{%- set credit = c.domain == "credit" -%}
+{%- set role = c.credit.role if credit else "champion" -%}
 {%- set open_findings = c.findings | selectattr("status", "equalto", "OPEN") | list -%}
 {%- set open_high = open_findings | selectattr("severity", "equalto", "HIGH") | list -%}
 {%- set failed = c.tests | selectattr("status", "equalto", "FAIL") | map(attribute="id") | list -%}
@@ -36,15 +38,16 @@
 <p class="banner">{{ c.banner }}</p>
 <table>
   <tr><th>Model, version</th><td>{{ c.model.name }} v{{ c.version.number }}</td></tr>
-  <tr><th>Risk tier</th><td>Tier {{ c.model.tier }} (materiality {{ c.model.materiality }}, complexity {{ c.model.complexity }})</td></tr>
+  {% if credit %}<tr><th>Role</th><td>{{ role }}</td></tr>
+  {% endif %}<tr><th>Risk tier</th><td>Tier {{ c.model.tier }} (materiality {{ c.model.materiality }}, complexity {{ c.model.complexity }})</td></tr>
   <tr><th>Overall result</th><td class="{{ c.run.result }}">{{ c.run.result }}</td></tr>
   <tr><th>Validator</th><td>{{ c.run.validator }}</td></tr>
   <tr><th>Developer</th><td>{{ c.version.developer }}</td></tr>
   <tr><th>Wall date</th><td>{{ c.run.started_at }}</td></tr>
-  <tr><th>Sim as-of day</th><td>{{ c.meta.label_as_of_day }} (simulated run {{ c.meta.run_id }})</td></tr>
+  {% if credit %}<tr><th>Data as of</th><td>{{ c.credit.as_of }} (Freddie Mac release {{ c.credit.release }}, dataset {{ c.meta.run_id }})</td></tr>{% else %}<tr><th>Sim as-of day</th><td>{{ c.meta.label_as_of_day }} (simulated run {{ c.meta.run_id }})</td></tr>{% endif %}
   <tr><th>Validation run</th><td>{{ c.run.id }}, suite version {{ c.run.suite_version }}</td></tr>
 </table>
-<p class="note">The validation process is modelled on OSFI E-23's expectations for model risk management. This is a portfolio project on simulated payments, not a bank's validation, and no regulator has reviewed it.</p>
+<p class="note">The validation process is modelled on OSFI E-23's expectations for model risk management. {% if credit %}This is a portfolio project on a public sample of real mortgages, not a lender's validation, and no regulator has reviewed it.{% else %}This is a portfolio project on simulated payments, not a bank's validation, and no regulator has reviewed it.{% endif %}</p>
 
 <h2>Summary</h2>
 <p>Result: <strong>{{ c.run.result }}</strong>. The {{ c.tests | length }} tests: {{ c.counts.PASS }} PASS, {{ c.counts.WARN }} WARN, {{ c.counts.FAIL }} FAIL, {{ c.counts.NA }} NA. Open findings: {{ open_findings | length }}, of which {{ open_high | length }} HIGH.</p>
@@ -54,9 +57,9 @@
 {% else %}ready for an independent approval decision{% if open_findings %}, with {{ open_findings | length }} MEDIUM or LOW findings still open{% endif %}.
 {% endif %}</p>
 <table>
-  <tr><th>Model (test split)</th><th>PR-AUC [95% CI]</th><th>ROC-AUC</th><th>Hold rate</th><th>Recall</th><th>Precision</th><th>Value detection</th><th>Brier</th></tr>
+  <tr><th>Model (test split)</th><th>PR-AUC [95% CI]</th><th>ROC-AUC</th>{% if credit %}<th>Referral rate</th>{% else %}<th>Hold rate</th>{% endif %}<th>Recall</th><th>Precision</th>{% if credit %}<th>Defaulted dollars referred</th>{% else %}<th>Value detection</th>{% endif %}<th>Brier</th></tr>
   {% for name, m in c.metrics.items() %}
-  <tr><td>{{ name }}</td>
+  <tr><td>{{ role if name == "champion" else name }}</td>
       <td>{{ n(m.pr_auc) }}{% if m["pr_auc_ci.low"] is not none %} [{{ n(m["pr_auc_ci.low"]) }}, {{ n(m["pr_auc_ci.high"]) }}]{% endif %}</td>
       <td>{{ n(m.roc_auc) }}</td>
       <td>{{ pct(m["at_t_hold.hold_rate"]) }}</td>
@@ -66,27 +69,28 @@
       <td>{{ n(m.brier) }}</td></tr>
   {% endfor %}
 </table>
-<p>The workbench recomputed every number above from the submitted artifacts and the rebuilt dataset; it reads none of them from the developer's <code>eval.json</code>. Intervals are 95% day-block bootstrap intervals. Rates are at each model's own <code>t_hold</code>. The champion's calibration slope is {{ n(champion.calibration_slope, "{:.3f}") }} and its intercept {{ n(champion.calibration_intercept, "{:.3f}") }} on the logit scale.</p>
+<p>The workbench recomputed every number above from the submitted artifacts and the rebuilt dataset; it reads none of them from the developer's <code>eval.json</code>. {% if credit %}Intervals are 95% intervals from resampling whole quarters. The test years have only {{ c.credit.quarters }} origination quarters, so the intervals are probably too narrow. Rates are at each model's own <code>t_hold</code>, the cutoff for manual review. The {{ role }}'s cutoff was set to refer at most {{ pct(c.credit.referral_limit, "{:.0%}") }} of the 2021 and 2022 loans, and it referred {{ pct(c.credit.referred_in_calibration) }} of them; the table shows the test years. <code>rules_only</code> is a fixed policy that refers a loan with a credit score below 660, LTV above 95 or debt-to-income above 45.{% else %}Intervals are 95% day-block bootstrap intervals. Rates are at each model's own <code>t_hold</code>.{% endif %} The {{ role }}'s calibration slope is {{ n(champion.calibration_slope, "{:.3f}") }} and its intercept {{ n(champion.calibration_intercept, "{:.3f}") }} on the logit scale.</p>
 
 <h2>Model description</h2>
 <table>
   <tr><th>Purpose</th><td>{{ c.model.purpose }}</td></tr>
   <tr><th>Features ({{ c.meta.feature_names | length }})</th><td>{{ c.meta.feature_names | join(", ") }}</td></tr>
-  <tr><th>Training windows (sim days)</th><td>{% for s in c.data.splits %}{{ s.name }} {{ s.days[0] }} to {{ s.days[1] }}{{ "; " if not loop.last }}{% endfor %}</td></tr>
+  {% if credit %}<tr><th>Model type</th><td>{{ c.credit.kind }}</td></tr>
+  <tr><th>Origination years</th><td>{% for s in c.data.splits %}{{ s.name }} {{ c.credit.years[s.name][0] }} to {{ c.credit.years[s.name][1] }}{{ "; " if not loop.last }}{% endfor %}</td></tr>{% else %}<tr><th>Training windows (sim days)</th><td>{% for s in c.data.splits %}{{ s.name }} {{ s.days[0] }} to {{ s.days[1] }}{{ "; " if not loop.last }}{% endfor %}</td></tr>{% endif %}
   <tr><th>Hyperparameters</th><td>{% for k, v in c.meta.hyperparameters.items() %}{{ k }} {{ v }}{{ ", " if not loop.last }}{% endfor %}</td></tr>
-  <tr><th>Thresholds</th><td><code>t_hold</code> {{ n(c.meta.t_hold, "{:.6f}") }}; <code>t_block</code> {% if c.meta.t_block is none %}none (the model never blocks on its own){% else %}{{ n(c.meta.t_block, "{:.6f}") }}{% endif %}</td></tr>
+  <tr><th>Thresholds</th><td><code>t_hold</code> {{ n(c.meta.t_hold, "{:.6f}") }}; <code>t_block</code> {% if c.meta.t_block is none %}none (the model never {% if credit %}declines a loan{% else %}blocks on its own{% endif %}){% else %}{{ n(c.meta.t_block, "{:.6f}") }}{% endif %}</td></tr>
   <tr><th>Git commit</th><td><code>{{ c.version.git_commit }}</code></td></tr>
 </table>
 
 <h2>Data</h2>
 <table>
-  <tr><th>Split</th><th>Sim days</th><th>Payments</th><th>Labelled fraud</th><th>Fraud rate as observed</th></tr>
+  <tr><th>Split</th>{% if credit %}<th>Origination years</th><th>Loans</th><th>Defaults</th><th>Default rate</th>{% else %}<th>Sim days</th><th>Payments</th><th>Labelled fraud</th><th>Fraud rate as observed</th>{% endif %}</tr>
   {% for s in c.data.splits %}
-  <tr><td>{{ s.name }}</td><td>{{ s.days[0] }} to {{ s.days[1] }}</td><td>{{ "{:,}".format(s.rows) }}</td><td>{{ "{:,}".format(s.fraud) }}</td><td>{{ pct(s.fraud / s.rows if s.rows else none, "{:.3%}") }}</td></tr>
+  <tr><td>{{ s.name }}</td>{% if credit %}<td>{{ c.credit.years[s.name][0] }} to {{ c.credit.years[s.name][1] }}</td>{% else %}<td>{{ s.days[0] }} to {{ s.days[1] }}</td>{% endif %}<td>{{ "{:,}".format(s.rows) }}</td><td>{{ "{:,}".format(s.fraud) }}</td><td>{{ pct(s.fraud / s.rows if s.rows else none, "{:.3%}") }}</td></tr>
   {% endfor %}
 </table>
-<p>Maturity: a payment is in the dataset only once it is {{ c.meta.maturity_days }} days old at the as-of day ({{ c.meta.label_as_of_day }}), and it counts as fraud only if its label arrived by then. Exclusions: days 1 to {{ c.data.warmup_days }} only warm up the features and are in no split, and payments younger than the maturity period are left out.</p>
-<p>The workbench rebuilt the dataset from the simulated world. Its sha256 is <code>{{ c.data.rebuilt_sha256 }}</code>, which {% if c.data.matches %}matches{% else %}<strong>does not match</strong>{% endif %} the submitted <code>{{ c.version.dataset_sha256 }}</code>.
+<p>{% if credit %}A default is a loan that is 90 or more days delinquent, or that ended in a loss, within its first 12 months. Every loan in the dataset had at least {{ c.credit.maturity_days }} days from the start of its origination quarter to {{ c.credit.as_of }}. Exclusions: loans made in 2019 and 2020, when COVID relief paused many borrowers' bills; loans made in 2025 and 2026, which don't all have 12 months of history; and {{ "{:,}".format(c.credit.unknown) if c.credit.unknown is number else c.credit.unknown }} loans from the years used whose 12-month outcome isn't known.{% else %}Maturity: a payment is in the dataset only once it is {{ c.meta.maturity_days }} days old at the as-of day ({{ c.meta.label_as_of_day }}), and it counts as fraud only if its label arrived by then. Exclusions: days 1 to {{ c.data.warmup_days }} only warm up the features and are in no split, and payments younger than the maturity period are left out.{% endif %}</p>
+<p>The workbench rebuilt the dataset from the {% if credit %}loan files{% else %}simulated world{% endif %}. Its sha256 is <code>{{ c.data.rebuilt_sha256 }}</code>, which {% if c.data.matches %}matches{% else %}<strong>does not match</strong>{% endif %} the submitted <code>{{ c.version.dataset_sha256 }}</code>.
 {% if c.mismatches %}{{ c.mismatches | length }} recomputed numbers differ from the developer's by more than {{ c.tolerance }}: {{ c.mismatches | join("; ") }}.{% else %}Every recomputed number agrees with the developer's to within {{ c.tolerance }}.{% endif %}</p>
 
 <h2>Test results</h2>
@@ -116,12 +120,22 @@
 
 <h2>Limitations</h2>
 <ul>
-  <li>Synthetic data. Every payment, label and fraud case comes from a simulator, so these numbers say nothing about how the model would do on a real bank's payments.</li>
+{% if credit %}  <li>A sample. The data is Freddie Mac's random sample of up to 50,000 loans a year, not every loan.</li>
+  <li>Approved loans only. Freddie Mac had already bought every loan here, so these numbers say nothing about applicants who were declined.</li>
+  <li>Left-out years. Loans made in 2019, 2020, 2025 and 2026 are in no split, so the report says nothing about how the model does on them.</li>
+  <li>Unknown outcomes. {{ "{:,}".format(c.credit.unknown) if c.credit.unknown is number else c.credit.unknown }} loans were left out because their 12-month outcome isn't known, mostly because Freddie Mac's reports on them start more than a year after the first bill. If they default more or less often than the rest, the rates here are off.</li>
+  <li>Gaps in the first year. Some loans that count as not defaulting have fewer than 12 monthly reports. A default that was cured before the reports started wouldn't show.</li>
+  <li>Rate spread. It compares a loan's rate with the median for its whole origination quarter, which isn't known on the day a loan is made. A lender would have to use an earlier median, and the model could do worse.</li>
+  <li>Missing debt-to-income. Relief refinances often have no debt-to-income ratio, so the model treats a missing one as a category of its own.</li>
+  <li>No protected characteristics. The data has none, so fairness wasn't tested.</li>
+  <li>Reused calibration years. The 2021 and 2022 loans set the calibration and the cutoff, and the challenger's settings. Some 2021 loans may have been in forbearance.</li>
+  <li>Few test quarters. The intervals come from {{ c.credit.quarters }} quarterly blocks and are probably too narrow.</li>
+{% else %}  <li>Synthetic data. Every payment, label and fraud case comes from a simulator, so these numbers say nothing about how the model would do on a real bank's payments.</li>
   <li>Label noise and unreported fraud. A payment counts as fraud only if its label arrived by the as-of day. Of the test split's true fraud, {{ pct(c.honesty.never_reported_share) }} was never reported and {{ pct(c.honesty.not_reported_by_t_share) }} was not reported by then (appendix, ground truth).</li>
   <li>The account-age proxy. Without an account-open date in pacs.008, an account's age is the time since it first appeared in the stream after the simulation started.</li>
   <li>The reason-code approximation. The scorer's reason codes approximate SHAP. On held test payments, {{ pct(c.expl_002, "{:.1%}") }} of a payment's reason codes are among SHAP's top 3 features, on average (EXPL-002).</li>
   <li>The partition-ordering mismatch. With the scorer's two-hop topology on 6 partitions, the online features of 10 of 50,000 payments (0.02%) differed from the offline reference (ADR-010).</li>
-</ul>
+{% endif %}</ul>
 
 <h2>Conditions of approval</h2>
 {% if not decision %}<p>None yet. Conditions are set at the approval decision.</p>
@@ -144,7 +158,7 @@
 <h3>Configuration</h3>
 <table>
   <tr><th>Suite version</th><td>{{ c.run.suite_version }}</td></tr>
-  <tr><th>Simulated run, as-of day, maturity</th><td>{{ c.meta.run_id }}, day {{ c.meta.label_as_of_day }}, {{ c.meta.maturity_days }} days</td></tr>
+  {% if credit %}<tr><th>Dataset, as-of date, maturity</th><td>{{ c.meta.run_id }}, {{ c.credit.as_of }}, {{ c.credit.maturity_days }} days</td></tr>{% else %}<tr><th>Simulated run, as-of day, maturity</th><td>{{ c.meta.run_id }}, day {{ c.meta.label_as_of_day }}, {{ c.meta.maturity_days }} days</td></tr>{% endif %}
   <tr><th>ONNX opset</th><td>{{ c.meta.onnx_opset }}</td></tr>
 </table>
 <h3>Hashes (sha256)</h3>
@@ -162,7 +176,7 @@
   <tr><td>{{ name }}</td><td>{{ v }}</td><td>{{ (c.meta.library_versions or {}).get(name, "") }}</td></tr>
   {% endfor %}
 </table>
-<h3>Honesty numbers</h3>
+{% if not credit %}<h3>Honesty numbers</h3>
 <p class="note">{{ c.honesty.note }}. The simulator knows which test-split payments were fraud whether or not anyone reported them; no number above uses this.</p>
 <table>
   <tr><th>True fraud payments in the test split</th><td>{{ c.honesty.n_fraud }}</td></tr>
@@ -178,5 +192,5 @@
   <tr><td>{{ kind }}</td><td>{{ row.payments }}</td><td>{{ pct(row.never_reported_share) }}</td><td>{{ pct(row.not_reported_by_t_share) }}</td></tr>
   {% endfor %}
 </table>
-</body>
+{% endif %}</body>
 </html>

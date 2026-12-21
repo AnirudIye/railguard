@@ -27,14 +27,15 @@ META_FIELDS = (
 )  # fmt: skip
 
 
-def export_onnx(model: Any) -> bytes:
-    """The model as ONNX: input `features` float32 [None, 25], probabilities as a plain tensor."""
+def export_onnx(model: Any, *, n_features: int = 25, name: str = "fraud_gbm") -> bytes:
+    """The model as ONNX: input `features` float32 [None, n_features], probabilities as a plain
+    tensor."""
     onx = convert_sklearn(
         model,
-        initial_types=[("features", FloatTensorType([None, 25]))],
+        initial_types=[("features", FloatTensorType([None, n_features]))],
         options={id(model): {"zipmap": False}},
         target_opset=TARGET_OPSET,
-        name="fraud_gbm",  # skl2onnx otherwise names the graph with a random UUID
+        name=name,  # skl2onnx otherwise names the graph with a random UUID
     )
     return bytes(onx.SerializeToString())
 

@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+BATCH_ONLY = "batch only: no Java scorer"  # why PAR-002 and EXPL-002 are NA for a credit model
+
 
 class ScorerJarError(Exception):
     """The scorer crashed, refused its arguments or couldn't load the model."""

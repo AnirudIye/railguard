@@ -7,6 +7,7 @@ import numpy as np
 import polars as pl
 
 from rg_common.inventory import TestStatus
+from rg_credit.dataset import quarter_of
 from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
 
@@ -54,7 +55,10 @@ def perf_003(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     return Outcome(status, high, f">= logistic PR-AUC {baseline:.6g}", {"baseline": baseline})
 
 
-def perf_004(days: Sequence[int], y: Sequence[int], held: Sequence[int], share: float) -> Outcome:
+def perf_004(
+    days: Sequence[int], y: Sequence[int], held: Sequence[int], share: float,
+    *, period: str = "daily", event: str = "fraud",
+) -> Outcome:  # fmt: skip
     """D8: daily recall; WARN if any day is below share x the mean of the days with fraud.
     A day with no fraud is None and stays out of the mean."""
     frame = pl.DataFrame({"day": days, "y": y, "held": held}).group_by("day").agg(
@@ -69,20 +73,25 @@ def perf_004(days: Sequence[int], y: Sequence[int], held: Sequence[int], share: 
     # split without fraud already FAILs PERF-001 to PERF-003 and CAL-001.
     if not rates:
         return Outcome(
-            TestStatus.NA, details={"reason": "no fraud in the window", "daily_recall": daily}
+            TestStatus.NA, details={"reason": f"no {event} in the window", "daily_recall": daily}
         )
     floor = share * float(np.mean(rates))
     status = TestStatus.WARN if min(rates) < floor else TestStatus.PASS
-    return Outcome(status, min(rates), f">= {share} x mean daily recall ({floor:.6g})",
+    return Outcome(status, min(rates), f">= {share} x mean {period} recall ({floor:.6g})",
                    {"daily_recall": daily})  # fmt: skip
 
 
 @suite_test("PERF-004")
 def _perf_004(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     test = ev.dataset.frame.filter(pl.col("split") == "test")
-    return perf_004(
+    out = perf_004(
         test["day"].to_list(),
         test["is_fraud"].cast(pl.Int8).to_list(),
         ev.held.astype(int).tolist(),
         thresholds["PERF-004"]["warn_below_share_of_mean"],
+        **{"period": "quarterly", "event": "default"} if ev.domain == "credit" else {},
     )
+    if ev.domain == "credit":
+        recall = out.details.pop("daily_recall")
+        out.details["quarterly_recall"] = {quarter_of(d): r for d, r in recall.items()}
+    return out

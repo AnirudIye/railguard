@@ -13,7 +13,7 @@ endif
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
 	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7 demo demo-smoke \
-	k8s-up k8s-down k8s-demo demo-m9
+	k8s-up k8s-down k8s-demo demo-m9 demo-m10
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -181,3 +181,7 @@ k8s-demo: k8s-up
 	scripts/k8s-demo.sh
 
 demo-m9: k8s-demo
+
+# The batch credit model (M10, ADR-016). Needs the Freddie Mac files in data/freddie/raw.
+demo-m10:
+	scripts/demo-m10.sh

@@ -11,6 +11,7 @@ resolution-markers = [
 members = [
     "registry-api",
     "rg-common",
+    "rg-credit",
     "rg-features",
     "rg-monitor",
     "rg-sim",
@@ -1447,6 +1448,33 @@ requires-dist = [
 ]
 
 [[package]]
+name = "rg-credit"
+version = "0.1.0"
+source = { editable = "py/rg_credit" }
+dependencies = [
+    { name = "joblib" },
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "polars" },
+    { name = "rg-common" },
+    { name = "rg-train" },
+    { name = "scikit-learn" },
+    { name = "typer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "joblib", specifier = "==1.6.0" },
+    { name = "numpy", specifier = "==2.5.5" },
+    { name = "onnx", specifier = "==1.23.2" },
+    { name = "polars", specifier = "==2.2.0" },
+    { name = "rg-common", editable = "py/rg_common" },
+    { name = "rg-train", editable = "py/rg_train" },
+    { name = "scikit-learn", specifier = "==1.9.1" },
+    { name = "typer", specifier = "==0.29.3" },
+]
+
+[[package]]
 name = "rg-features"
 version = "0.1.0"
 source = { editable = "py/rg_features" }
@@ -1571,6 +1599,7 @@ dependencies = [
     { name = "polars" },
     { name = "pyyaml" },
     { name = "rg-common" },
+    { name = "rg-credit" },
     { name = "rg-monitor" },
     { name = "rg-train" },
     { name = "scikit-learn" },
@@ -1589,6 +1618,7 @@ requires-dist = [
     { name = "polars", specifier = "==2.2.0" },
     { name = "pyyaml", specifier = "==6.0.4" },
     { name = "rg-common", editable = "py/rg_common" },
+    { name = "rg-credit", editable = "py/rg_credit" },
     { name = "rg-monitor", editable = "py/rg_monitor" },
     { name = "rg-train", editable = "py/rg_train" },
     { name = "scikit-learn", specifier = "==1.9.1" },

@@ -1,4 +1,4 @@
-"""FAIR-001 and DOC-001 (spec 10.6; plan D9): the fairness test the synthetic data can't support,
+"""FAIR-001 and DOC-001 (spec 10.6; plan D9): the fairness test the data can't support,
 and model card completeness."""
 
 import math
@@ -12,9 +12,13 @@ from rg_wb.suite.registry import Outcome, suite_test
 
 
 @suite_test("FAIR-001")
-def fair_001(_: Evidence, __: Mapping[str, Any]) -> Outcome:
+def fair_001(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     reason = (
-        "The synthetic data has no protected attributes. A real deployment would need this test."
+        "The data has no protected characteristics. Location and seller were left out because "
+        "they can stand in for them. A real lender would need this test."
+        if ev.domain == "credit"
+        else "The synthetic data has no protected attributes. "
+        "A real deployment would need this test."
     )
     return Outcome(TestStatus.NA, details={"reason": reason})
 

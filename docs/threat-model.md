@@ -1,8 +1,8 @@
 # Threat model
 
-This document covers the eight threats Railguard defends against: the seven in spec §12.6 and the Kubernetes Secret that M9 added. For each one it names the control, the tests that prove the control works, and the risk that remains. Every test named here exists in the repo at the commit that adds this file; a control with no automated test says so.
+This document covers the eight threats Railguard defends against: the seven in spec §12.6 and the Kubernetes Secret that M9 added. For each one it names the control, the tests that prove the control works, and the risk that remains. The last section covers the loan files that M10 added. Every test named here exists in the repo at the commit that adds this file; a control with no automated test says so.
 
-Railguard is a portfolio project that runs on one laptop on synthetic data. Its controls are modelled on what a bank would need, but nothing here has faced a real attacker, and no one has run a penetration test. Every service listens on `127.0.0.1` or inside the Docker or kind network, and none of them authenticates its callers. The residual risks below assume an attacker who can reach those ports or the files on the laptop.
+Railguard is a portfolio project that runs on one laptop. Its payments are synthetic, and its only real data is Freddie Mac's public loan sample, which names no borrower. Its controls are modelled on what a bank would need, but nothing here has faced a real attacker, and no one has run a penetration test. Every service listens on `127.0.0.1` or inside the Docker or kind network, and none of them authenticates its callers. The residual risks below assume an attacker who can reach those ports or the files on the laptop.
 
 ## A tampered model artifact
 
@@ -75,3 +75,12 @@ Railguard is a portfolio project that runs on one laptop on synthetic data. Its 
 | Control | The chart takes every credential from the Secret `railguard`, filled from the values `secret.*`, and refuses to render without them. `scripts/k8s-up.sh` writes those values to a `mktemp` file with mode 600, passes it with `-f` and removes it on exit; nothing passes a credential with `--set`. |
 | Tests | No unit test. `scripts/k8s-chart-check.sh` renders the chart with `.env.example`'s values and fails if `railguard-local-only` appears in any object other than the Secret. `make check` runs it when Helm 3 is installed; no CI job does ([ADR-015](adr/015-kubernetes.md)). |
 | Residual risk | `deploy/kind/cluster.yaml` turns on no encryption at rest, so the Secret is stored base64-encoded, and anyone with access to the `kind-railguard` context can read it. Helm keeps the release's values, credentials included, in its own release record, and `helm get values` prints them. Every pod sets `automountServiceAccountToken: false` (checked by `k8s-chart-check.sh`), but no pod sets a `securityContext` (non-root, no privilege escalation, dropped capabilities), the upstream images run as their own default users, and there are no NetworkPolicies: acceptable for a single-user local cluster, not for a shared one. |
+
+## Loan data leaving the laptop
+
+| | |
+| --- | --- |
+| Threat | A Freddie Mac loan record, a loan ID or a credit model trained on them ends up in git, a log or a published report. That would break the data's terms, and someone could try to match a loan to a borrower. |
+| Control | The files stay in `data/`, which git ignores along with `*.parquet`, `*.onnx`, `*.joblib` and `sample_*.zip`. The loader's errors name a file and a count, never a value. The golden vectors stored with a credit model are generated, not real loans. The build summary and the validation report show a count from 1 to 9 as "<10". `model_meta.json` lists the scorecard's bins with no counts and with rounded weights of evidence, because exact ones would give a small count back. `rg-wb promote` refuses to deploy a credit version. |
+| Tests | `test_artifacts_hold_no_real_loan`, `test_scorecard_bins_hold_no_counts`, `test_promote_refuses_a_batch_model`. |
+| Residual risk | Nothing scans a commit for loan IDs automatically; the M10 branch was searched by hand. The loan files and trained models aren't encrypted on the laptop, and `model.joblib` and `eval.json` hold small counts. The report's recall by quarter is exact enough to work out how many defaults were referred in a quarter. Someone with the source files could look up a loan from its features. |

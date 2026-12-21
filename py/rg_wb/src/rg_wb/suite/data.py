@@ -7,9 +7,11 @@ from typing import Any
 
 import polars as pl
 
+import rg_credit
 import rg_train
-from rg_common.features import FeatureSpec, load_feature_spec
+from rg_common.features import FeatureSpec
 from rg_common.inventory import TestStatus
+from rg_credit.freddie import PERFORMANCE_COLUMNS
 from rg_train.dataset import Splits
 from rg_train.labels import DAY_MS, epoch_ms, run_start_ms
 from rg_wb.evidence import Evidence
@@ -165,9 +167,9 @@ def data_003(
                     problems=problems, **details)  # fmt: skip
 
 
-def data_004(frame: pl.DataFrame) -> Outcome:
+def data_004(frame: pl.DataFrame, noun: str = "UETR") -> Outcome:
     surplus = frame.height - frame["uetr"].n_unique()  # rows beyond the first of each UETR
-    return _verdict(surplus > 0, surplus, "no duplicate UETR", surplus_rows=surplus)
+    return _verdict(surplus > 0, surplus, f"no duplicate {noun}", surplus_rows=surplus)
 
 
 def data_005(
@@ -196,7 +198,7 @@ def data_005(
 
 @suite_test("DATA-001")
 def _data_001(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
-    return data_001(ev.dataset.frame, load_feature_spec())
+    return data_001(ev.dataset.frame, ev.dataset.spec)
 
 
 def _allowed(ev: Evidence) -> tuple[pl.Series | None, pl.Series | None]:
@@ -231,9 +233,30 @@ def _data_003(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
 
 @suite_test("DATA-004")
 def _data_004(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
-    return data_004(ev.dataset.frame)
+    return data_004(ev.dataset.frame, "loan" if ev.domain == "credit" else "UETR")
 
 
 @suite_test("DATA-005")
 def _data_005(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
-    return data_005(ev.dataset.frame, git_commit=ev.artifacts.meta.get("git_commit"))
+    out = data_005(ev.dataset.frame, git_commit=ev.artifacts.meta.get("git_commit"))
+    return _credit_leaks(ev, out) if ev.domain == "credit" else out
+
+
+def _credit_leaks(ev: Evidence, trainer: Outcome) -> Outcome:
+    """The same check over rg_credit's code, and no column of the monthly performance file: what
+    happened to a loan after it was made."""
+    credit = data_005(ev.dataset.frame, Path(rg_credit.__file__).parent)
+    code = trainer.details["code"] + credit.details["code"]
+    columns = trainer.details["columns"] + [
+        c for c in ev.dataset.frame.columns if c in PERFORMANCE_COLUMNS
+    ]
+    return _verdict(
+        bool(code or columns), len(code) + len(columns),
+        "no ground-truth reference and no monthly performance column",
+        **trainer.details | {
+            "code": code, "columns": columns,
+            "scanned": [trainer.details["scanned"], credit.details["scanned"]],
+            "note": "static check of the rg_train and rg_credit code installed with the "
+            "workbench, which can differ from the version's git_commit",
+        },
+    )  # fmt: skip

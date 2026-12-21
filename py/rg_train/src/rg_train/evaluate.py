@@ -284,9 +284,9 @@ def _charts(evaluation: dict[str, Any]) -> dict[str, str]:
     return charts
 
 
-def render_eval(evaluation: dict[str, Any], out_dir: Path) -> Path:
+def render_eval(evaluation: dict[str, Any], out_dir: Path, template_path: Path = TEMPLATE) -> Path:
     """Write eval.html (charts embedded) into out_dir and return its path."""
-    template = jinja2.Template(TEMPLATE.read_text(), autoescape=True)
+    template = jinja2.Template(template_path.read_text(), autoescape=True)
     path = out_dir / "eval.html"
     path.write_text(template.render(e=evaluation, charts=_charts(evaluation)))
     return path

@@ -8,6 +8,7 @@ are warm. Rows are the matured payments on days 15 to L (L = as_of_day - maturit
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from rg_common.features import load_feature_spec
+from rg_common.features import FeatureSpec, load_feature_spec
 from rg_features.offline import run_features
 from rg_train.checks import duplicate_uetrs, ground_truth_columns, maturity_leaks, split_problems
 from rg_train.labels import DAY_MS, MATURITY_DAYS, known_by, run_start_ms
@@ -55,21 +56,26 @@ class Dataset:
     sha256: str
     feature_spec: str = "v1"
 
+    @property
+    def spec(self) -> FeatureSpec:
+        return load_feature_spec(self.feature_spec)
+
     def matrix(self, split: str) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         """The split's features as float32 (the one cast at the model boundary) and its labels."""
         rows = self.frame.filter(pl.col("split") == split)
-        x = rows.select(load_feature_spec().names).to_numpy().astype(np.float32)
+        x = rows.select(self.spec.names).to_numpy().astype(np.float32)
         return x, rows["is_fraud"].to_numpy().astype(np.int64)
 
 
-def dataset_sha256(frame: pl.DataFrame) -> str:
+def dataset_sha256(frame: pl.DataFrame, names: Sequence[str] | None = None) -> str:
     """G6: sha256 of the UETRs (36 ASCII bytes each), then the float64 feature matrix in C order,
-    little-endian, then the labels as uint8, all in row order. Independent of Parquet bytes."""
+    little-endian, then the labels as uint8, all in row order. Independent of Parquet bytes.
+    names is the matrix's features; None means v1's."""
     uetrs = frame["uetr"]
     if frame.height and (uetrs.str.len_bytes() != 36).any():
         raise ValueError("every UETR must be 36 ASCII characters")
     digest = hashlib.sha256("".join(uetrs.to_list()).encode("ascii"))
-    names = load_feature_spec().names
+    names = load_feature_spec().names if names is None else names
     for start in range(0, frame.height, HASH_CHUNK):
         chunk = frame.slice(start, HASH_CHUNK).select(names).to_numpy()
         digest.update(np.ascontiguousarray(chunk, dtype="<f8"))

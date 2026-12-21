@@ -35,7 +35,8 @@ echo
 echo "== 2. Empty the inventory: stop Postgres and the object store, delete their volumes, migrate"
 $compose rm --stop --force postgres objectstore objectstore-init
 docker volume rm --force railguard_postgres-data railguard_objectstore-data
-$compose up -d --wait postgres objectstore objectstore-init
+$compose up -d --wait postgres objectstore
+$compose run --rm -T objectstore-init  # one-shot: with --wait, its clean exit counts as a failure
 uv run rg-wb db upgrade
 echo "Build scorer.jar: PAR-002, OPS-001 and EXPL-002 run it"
 (cd java && ${GRADLE:-./gradlew} --console=plain -q :scorer:bootJar)

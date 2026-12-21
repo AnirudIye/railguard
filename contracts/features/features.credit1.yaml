@@ -1,0 +1,209 @@
+# Feature spec credit1: the credit default model's features (ADR-016), all known when the loan was
+# made, except that rate_spread's median covers the whole origination quarter. Batch only: nothing
+# computes these live. Freddie Mac's "not available" codes become missing_value; a feature with a
+# null missing_value is never missing in the source.
+version: credit1
+timezone: America/New_York
+order: >-
+  One row per loan. Nothing from the monthly performance file is a feature.
+windows_ms: {}
+remit_keywords: []
+features:
+  - name: credit_score
+    index: 0
+    dtype: float64
+    entity: loan
+    window: null
+    definition: The borrower's Classic FICO score at origination, 300 to 850.
+    missing_value: -1.0
+    expected_direction: down
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.07]
+  - name: dti
+    index: 1
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Original debt-to-income ratio in percent. Freddie Mac reports values over 65, and most relief refinances, as not available.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.41]
+  - name: ltv
+    index: 2
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Original loan-to-value ratio in percent.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: cltv
+    index: 3
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Original combined loan-to-value ratio in percent.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: mi_pct
+    index: 4
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Mortgage insurance coverage in percent; 0 means no mortgage insurance.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: log_upb
+    index: 5
+    dtype: float64
+    entity: loan
+    window: null
+    definition: The natural log of the original balance in dollars.
+    missing_value: null
+    expected_direction: none
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: null
+  - name: rate_spread
+    index: 6
+    dtype: float64
+    entity: loan
+    window: null
+    definition: The loan's original interest rate minus the median rate of the sampled loans from the same origination quarter and term band (up to 180 months, or longer), in percentage points.
+    missing_value: null
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: null
+  - name: term_months
+    index: 7
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Original loan term in months.
+    missing_value: null
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: null
+  - name: units
+    index: 8
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Number of units in the property, 1 to 4.
+    missing_value: -1.0
+    expected_direction: none
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: borrowers
+    index: 9
+    dtype: float64
+    entity: loan
+    window: null
+    definition: Number of borrowers, with 2 meaning two or more, because the source only counted past 2 from 2018 Q2.
+    missing_value: -1.0
+    expected_direction: down
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: first_time_buyer
+    index: 10
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if a borrower is a first-time homebuyer, else 0.
+    missing_value: -1.0
+    expected_direction: none
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: is_investor
+    index: 11
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the property is an investment property, else 0.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.05]
+  - name: is_second_home
+    index: 12
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the property is a second home, else 0.
+    missing_value: -1.0
+    expected_direction: none
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.05]
+  - name: is_purchase
+    index: 13
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the loan bought the property, else 0.
+    missing_value: -1.0
+    expected_direction: none
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: is_cash_out
+    index: 14
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the loan is a cash-out refinance, else 0.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: is_condo
+    index: 15
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the property is a condominium, else 0.
+    missing_value: -1.0
+    expected_direction: none
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: is_manufactured
+    index: 16
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the property is manufactured housing, else 0.
+    missing_value: -1.0
+    expected_direction: up
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]
+  - name: is_retail_channel
+    index: 17
+    dtype: float64
+    entity: loan
+    window: null
+    definition: 1 if the lender originated the loan itself, 0 if a broker or correspondent was involved.
+    missing_value: -1.0
+    expected_direction: down
+    reason_code: null
+    null_rate_max: 0.0
+    sentinel_rate: [0.0, 0.06]

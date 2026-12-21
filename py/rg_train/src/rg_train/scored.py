@@ -44,16 +44,22 @@ def binary_model(name: str, held: Bools) -> ScoredModel:
 
 
 def probability_model(
-    name: str, predict: Callable[[npt.NDArray[np.float32]], Floats], dataset: Dataset
+    name: str,
+    predict: Callable[[npt.NDArray[np.float32]], Floats],
+    dataset: Dataset,
+    *,
+    hold_rate: float = 0.005,
+    block: bool = True,
 ) -> ScoredModel:
     """Calibrate on validation, set t_hold and t_block there, then score the test split.
-    predict maps the float32 feature matrix to fraud probabilities."""
+    predict maps the float32 feature matrix to fraud probabilities. With block False the model
+    never blocks."""
     xv, yv = dataset.matrix("valid")
     raw_valid = predict(xv)
     table = fit_calibration(raw_valid, yv)
     valid = calibrate(raw_valid, table)
-    t_hold = hold_threshold(valid)
-    t_block = block_threshold(valid, yv)
+    t_hold = hold_threshold(valid, hold_rate)
+    t_block = block_threshold(valid, yv) if block else None
     raw = np.asarray(predict(dataset.matrix("test")[0]), dtype=np.float64)
     calibrated = calibrate(raw, table)
     blocked = calibrated >= t_block if t_block is not None else np.zeros(raw.size, dtype=bool)

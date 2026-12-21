@@ -41,6 +41,22 @@ CATALOGUE: dict[str, str] = {
     "DOC-001": "Model card completeness (every `model_meta.json` field present and non-empty)",
 }
 CATALOGUE_ORDER = list(CATALOGUE)
+# The same tests in a loan report's words (ADR-016).
+_CREDIT_TITLES = {
+    "DATA-004": "No duplicate loans in the dataset",
+    "PERF-001": "Test PR-AUC with quarter-block bootstrap 95% CI",
+    "PERF-002": "Recall and share of defaulted dollars referred at `t_hold`",
+    "PERF-003": "Model against logistic regression baseline",
+    "PERF-004": "Recall by origination quarter across the test window",
+    "EXPL-002": "Reason-code agreement with SHAP top-3 on referred test loans",
+}
+
+
+def catalogue(domain: str) -> dict[str, str]:
+    """Each test's title, in the domain's words."""
+    return CATALOGUE | (_CREDIT_TITLES if domain == "credit" else {})
+
+
 _YAML = Path(__file__).with_name("thresholds.yaml")
 
 

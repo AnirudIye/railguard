@@ -2,7 +2,7 @@
 
 Railguard is a portfolio project with two halves. The first is a simulated real-time fraud scorer for Canadian instant payments, a bank's first line of defence. The second is a model validation workbench, the second line, which must approve every model version before the scorer will load it. A monitor watches live decisions, detects drift and drives a challenger model through validation, shadow mode and promotion. The workflow is modelled on OSFI E-23's expectations for model risk management; no bank or regulator has reviewed it. Everything runs on one laptop.
 
-**All data in this project is synthetic.** Railguard has never used real bank data or real customers, and nobody uses it in production. Every detection number below comes from a simulator whose fraud follows rules the simulator wrote, so it shows that the pipeline works, not how a model would do on real payments ([ADR-006](docs/adr/006-synthetic-data-only.md)).
+**All payments data in this project is synthetic.** Railguard has never scored a real payment or used data from a bank or its customers, and nobody uses it in production. Every detection number below comes from a simulator whose fraud follows rules the simulator wrote, so it shows that the pipeline works, not how a model would do on real payments ([ADR-006](docs/adr/006-synthetic-data-only.md)).
 
 ## Architecture
 
@@ -119,6 +119,14 @@ These targets in the spec were missed, and the real numbers stand.
 
 Other limits: full-world validation also warns on STAB-002, ROB-001 and ROB-002 (PROGRESS Open 13); the kind cluster has no champion model, no Prometheus and no Grafana, and no CI job runs the chart check or the Kubernetes demo; the trainer worker is never enabled in the cluster. [docs/threat-model.md](docs/threat-model.md) lists each security control's remaining risk.
 
+## A second model at Tier 2
+
+The workbench also validates `credit_default`, a mortgage default model. It uses the only real data in the project: Freddie Mac's public sample of loans it bought from 1999 on. The model scores files of loans in a batch and never scores live, and `rg-wb promote` refuses to deploy it.
+
+It's rated medium for materiality and medium for complexity, which makes it Tier 2. It gets the same suite and the same report as the fraud model, without the robustness and latency tests that Tier 1 adds. Two more tests don't apply, because they need the Java scorer. A scorecard is the champion and a gradient boosting model is the challenger. [ADR-016](docs/adr/016-credit-default-model.md) has the design, the data's terms and its limits.
+
+`make demo-m10` trains and validates both versions. It needs files that only you can download, because Freddie Mac asks you to sign in and accept its terms. The results aren't in this README, because the terms limit how they can be published.
+
 ## Status
 
-Milestones M0 to M8 are done: bootstrap, the walking skeleton, the synthetic world, the offline model, online scoring, the validation workbench, the approval gate and registry, load and observability, and monitoring with the challenger loop. M9 (Kubernetes and final polish) is done: the Helm chart and kind cluster, the rolling-update demo, CI green on `main`, the runbook and threat model, and the definition-of-done run with the full demo from a clean clone (PROGRESS has the final summary). M10, an optional credit default model, hasn't started. [PROGRESS.md](PROGRESS.md) is the build log.
+Milestones M0 to M8 are done: bootstrap, the walking skeleton, the synthetic world, the offline model, online scoring, the validation workbench, the approval gate and registry, load and observability, and monitoring with the challenger loop. M9 (Kubernetes and final polish) is done: the Helm chart and kind cluster, the rolling-update demo, CI green on `main`, the runbook and threat model, and the definition-of-done run with the full demo from a clean clone (PROGRESS has the final summary). M10 adds a second, lower-tier model to the workbench: a mortgage default model trained on Freddie Mac loan data, for batch use only (see [A second model at Tier 2](#a-second-model-at-tier-2)). [PROGRESS.md](PROGRESS.md) is the build log.
