@@ -43,6 +43,41 @@ M10 decisions, 21 Dec 2026 (plan `docs/superpowers/plans/2026-12-21-railguard-m1
 - Anirud signed in to Freddie Mac, said the terms are fine, and asked for the 28 sample files to be downloaded, which replaces §14's "Don't download it on his behalf".
 - Merging `m10-credit` and pushing still need Anirud's yes.
 
+M10 data, 21 Dec 2026. Freddie Mac sample files, Release 48; `rg-credit build` took 13 s (Apple M5 Pro, 15 cores). Default means 90 or more days delinquent within 12 months. The years were fixed in commit 5884590, before this table existed. Counts under 10 are hidden.
+
+| Year | Loans | Defaults | Default rate | Outcome unknown |
+| --- | --- | --- | --- | --- |
+| 1999 | 50,000 | 133 | 0.283% | 2,948 |
+| 2000 | 50,000 | 323 | 0.657% | 803 |
+| 2001 | 50,000 | 215 | 0.434% | 430 |
+| 2002 | 50,000 | 207 | 0.417% | 348 |
+| 2003 | 50,000 | 84 | 0.170% | 542 |
+| 2004 | 50,000 | 119 | 0.241% | 714 |
+| 2005 | 50,000 | 186 | 0.378% | 857 |
+| 2006 | 50,000 | 248 | 0.505% | 888 |
+| 2007 | 50,000 | 556 | 1.122% | 460 |
+| 2008 | 49,999 | 678 | 1.360% | 144 |
+| 2009 | 50,001 | 102 | 0.205% | 210 |
+| 2010 | 50,000 | 104 | 0.209% | 338 |
+| 2011 | 50,000 | 110 | 0.223% | 615 |
+| 2012 | 50,000 | 109 | 0.222% | 988 |
+| 2013 | 50,000 | 83 | 0.170% | 1,270 |
+| 2014 | 50,000 | 83 | 0.169% | 849 |
+| 2015 | 50,000 | 65 | 0.134% | 1,481 |
+| 2016 | 50,000 | 75 | 0.151% | 434 |
+| 2017 | 50,000 | 191 | 0.386% | 574 |
+| 2018 | 50,000 | 108 | 0.217% | 205 |
+| 2019 | 50,000 | 1,162 | 2.329% | 116 |
+| 2020 | 50,000 | 628 | 1.259% | 111 |
+| 2021 | 50,000 | 192 | 0.385% | 105 |
+| 2022 | 50,000 | 340 | 0.683% | 222 |
+| 2023 | 50,000 | 313 | 0.629% | 230 |
+| 2024 | 50,000 | 288 | 0.579% | 272 |
+| 2025 | 50,000 | 124 | 0.551% | 27,490 |
+| 2026 | 25,000 | <10 | n/a | 24,888 |
+
+Known outcomes and defaults by split: train 984,902 and 3,779; calibration 99,673 and 532; test 99,498 and 601.
+
 ## Stubs in place
 
 None. M6 replaced the scorer's file model source with the registry client and its hash gate, and the health-only registry-api stub with the real service.

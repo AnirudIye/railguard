@@ -17,6 +17,18 @@ On 21 Dec 2026 the plan's six recommendations were put to Anirud, who answered b
 - D5. State, metropolitan area, postal code and seller are not features. They can stand in for protected characteristics, and the data has none to test against.
 - D6. Credit result numbers go in `PROGRESS.md` and the local report, not the README.
 
+- D7. `credit1` (`contracts/features/features.credit1.yaml`) has 18 features. A value that Freddie Mac marks "not available" becomes -1. `rate_spread`, `log_upb` and `term_months` have no missing marker: they're never blank in the source, and a spread can really be -1.
+- D8. `rate_spread` compares a loan's rate with the median of the sampled loans from its origination quarter and term band. That median covers the whole quarter, so it isn't known on the day a loan is made.
+- D9. DATA-001's missing-rate ranges come from the training years only: the lowest and highest yearly rate, widened by 0.05, rounded outward to two decimals and clipped to 0 and 1.
+- D10. The dataset reuses `rg_train.dataset.Dataset`, so its columns keep the payments names: `uetr` holds the loan ID padded to 36 characters, `is_fraud` the default flag and `amount_cents` the original balance. Renaming them would touch every suite test and the dataset hash. Nothing shown to a reader uses those words.
+- D11. The loan ID decides the origination year. `sample_2008.zip` holds one loan with a 2009 ID, which counts as 2009.
+
+The outcome covers the calendar months from the first payment to 11 months later:
+
+1. Default: 90 or more days delinquent in any report, or REO, or a zero balance code of 02, 03 or 09.
+2. Unknown, and left out: sold, securitised or removed for a defect (codes 15, 16, 96) inside the window, or the reports stop with no reason, or every status is "not reported".
+3. No default: everything else, including a loan paid off early.
+
 ## The data and its terms
 
 Source: Freddie Mac Single-Family Loan-Level Dataset, sample files, Release 48, with activity to 30 June 2026. Anirud signed in, said on 21 Dec 2026 that the terms are fine for this use, and asked for the files to be downloaded. That replaces the spec's "Don't download it on his behalf".

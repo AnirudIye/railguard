@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import numpy as np
 import pytest
 import yaml
 from moto import mock_aws
@@ -21,6 +22,7 @@ from testcontainers.core.config import testcontainers_config
 from rg_common.contracts import CONTRACTS_DIR
 from rg_common.inventory import Level, Model, make_engine
 from rg_common.settings import Settings
+from rg_credit.dataset import build_loans
 from rg_credit.freddie import ORIGINATION_COLUMNS, PERFORMANCE_FILE_COLUMNS
 from rg_sim.config import SimConfig, load_config
 from rg_sim.world import build
@@ -196,3 +198,43 @@ def _write_year(folder: Path, year: int, loans: list[dict[str, Any]]) -> Path:
 @pytest.fixture(scope="session")
 def write_year() -> Callable[[Path, int, list[dict[str, Any]]], Path]:
     return _write_year
+
+
+def _credit_loans(year: int, count: int, seed: int) -> list[dict[str, Any]]:
+    """Generated loans whose chance of default rises with LTV and DTI and falls with the score."""
+    rng = np.random.default_rng([seed, year])
+    loans = []
+    for n in range(count):
+        score, ltv, dti = rng.integers(560, 830), rng.integers(40, 97), rng.integers(10, 60)
+        logit = -2.6 - 0.018 * (score - 700) + 0.03 * (ltv - 75) + 0.03 * (dti - 35)
+        loan: dict[str, Any] = {
+            "loan_id": f"F{year % 100:02d}Q{n % 4 + 1}{n:07d}",
+            "first_payment": f"{year}{n % 4 * 3 + 2:02d}",
+            "credit_score": str(score),
+            "ltv": str(ltv),
+            "cltv": str(ltv),
+            "dti": "999" if rng.random() < 0.05 else str(dti),
+            "mi_pct": "25" if ltv > 80 else "0",
+            "upb": str(int(rng.integers(60, 700)) * 1000),
+            "rate": f"{4 + 0.004 * (750 - score) + rng.normal(0, 0.3):.3f}",
+            "term_months": "180" if rng.random() < 0.2 else "360",
+            "borrowers": str(rng.integers(1, 4)),
+            "occupancy": str(rng.choice(["P", "P", "P", "I", "S"])),
+            "purpose": str(rng.choice(["P", "C", "N"])),
+            "channel": str(rng.choice(["R", "R", "B", "C"])),
+        }
+        if rng.random() < 0.02:
+            loan |= {"statuses": ["00"] * 5, "zero": "96"}
+        elif rng.random() < 1 / (1 + np.exp(-logit)):
+            loan["statuses"] = ["00"] * 6 + ["01", "02", "03", "04", "05", "06"]
+        loans.append(loan)
+    return loans
+
+
+@pytest.fixture(scope="session")
+def credit_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The built credit dataset folder for 28 years of generated loans; read-only for tests."""
+    raw = tmp_path_factory.mktemp("freddie")
+    for year in range(1999, 2027):
+        _write_year(raw, year, _credit_loans(year, 400, seed=7))
+    return build_loans(raw, tmp_path_factory.mktemp("runs") / "freddie-r48")

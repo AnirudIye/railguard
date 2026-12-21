@@ -313,3 +313,10 @@ def test_v2_dataset_caps_ages(dev_run: Path) -> None:
         v1.frame.drop("dbt_age_days", "cdt_age_days")
     )
     assert v2.sha256 != v1.sha256
+
+
+def test_dataset_hash_defaults_to_v1_names(dev_run: Path) -> None:
+    data = build_dataset(dev_run, as_of_day=60)
+    assert dataset_sha256(data.frame) == dataset_sha256(data.frame, NAMES) == data.sha256
+    assert data.spec.names == NAMES
+    assert dataset_sha256(data.frame, NAMES[:3]) != data.sha256
