@@ -170,17 +170,6 @@ def test_par_001_failure_writes_nothing(
     assert not (tmp_path / "artifacts").exists() or not any((tmp_path / "artifacts").iterdir())
 
 
-@pytest.fixture
-def no_dotenv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The run command builds Settings(): give it the required fields, and an empty cwd so a
-    developer's .env is never read (CI has none)."""
-    monkeypatch.chdir(tmp_path)
-    for name in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "S3_ACCESS_KEY",
-                 "S3_SECRET_KEY"):  # fmt: skip
-        monkeypatch.setenv(name, "test")
-    monkeypatch.setenv("RG_DEVELOPER_IDENTITY", "test.dev")
-
-
 @pytest.mark.usefixtures("no_dotenv")
 def test_run_command_prints_the_summary(small_run: Path, tmp_path: Path) -> None:
     args = ["run", "--run", str(small_run), "--as-of-day", "70", "--trials", "1",
