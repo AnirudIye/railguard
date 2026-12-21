@@ -1,0 +1,46 @@
+name: contracts
+
+# Spec 13.2: schemas, samples and parity fixtures, in both languages, on every push.
+# The same tests also run inside python.yml and java.yml (ADR-002); this job lists them on their own.
+# Python: golden JSON samples against the JSON Schemas and models; pacs.008 samples against the XSD;
+#   online feature fixtures and offline features against the reference; ONNX against scikit-learn
+#   and the golden vectors.
+# Java: the same samples, schemas and XSD (ContractRecords, IngestServiceGolden, Amounts); hostile
+#   XML; the reference fixture against the topology (OnlineReferenceParity); Java ONNX and
+#   calibration against Python's golden vectors (LoadedModel).
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          enable-cache: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - run: uv sync --all-packages --locked
+      - run: >-
+          uv run pytest
+          py/rg_common/tests/test_rg_common_contracts.py
+          py/rg_common/tests/test_rg_common_pacs008.py
+          py/rg_features/tests/test_rg_features_fixture.py
+          py/rg_features/tests/test_rg_features_offline.py
+          "py/rg_train/tests/test_rg_train_export.py::test_onnx_parity_on_float32"
+          "py/rg_train/tests/test_rg_train_export.py::test_golden_vectors_round_trip_exactly"
+          "py/rg_train/tests/test_rg_train_export.py::test_shipped_onnx_reproduces_calibration_thresholds_and_golden_vectors"
+          "py/rg_train/tests/test_rg_train_export.py::test_score_fixture_matches_onnx_and_calibrate"
+      # The Java tests' model is built by Python (scripts/make-test-model.py), never committed.
+      - run: >-
+          ./gradlew --console=plain :scorer:test
+          --tests '*.ContractRecordsTest' --tests '*.IngestServiceGoldenTest' --tests '*.AmountsTest'
+          --tests '*.HostileXmlTest' --tests '*.OnlineReferenceParityTest' --tests '*.LoadedModelTest'
+        working-directory: java
