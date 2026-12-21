@@ -21,6 +21,12 @@
   code { font-size: 13px; word-break: break-all; }
   img { max-width: 100%; margin: .5rem 0 1.5rem; }
   h2 { margin-top: 2rem; }
+  /* The PDF's page is 180 mm wide, so the metric tables need smaller text to fit. */
+  @media print {
+    body { font-size: 10.5px; margin: 0; padding: 0; }
+    th, td { padding: .2rem .35rem; }
+    code { font-size: 9.5px; }
+  }
 </style>
 </head>
 <body>
