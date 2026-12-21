@@ -1,6 +1,7 @@
 # uv workspace root (virtual). Versions are pinned and recorded in docs/adr/001-monorepo.md.
 [tool.uv.workspace]
 members = ["py/*"]
+exclude = ["py/__pycache__"]  # pytest writes one for py/conftest.py
 
 [dependency-groups]
 dev = [
