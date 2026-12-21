@@ -22,6 +22,7 @@ On 21 Dec 2026 the plan's six recommendations were put to Anirud, who answered b
 - D9. DATA-001's missing-rate ranges come from the training years only: the lowest and highest yearly rate, widened by 0.05, rounded outward to two decimals and clipped to 0 and 1.
 - D10. The dataset reuses `rg_train.dataset.Dataset`, so its columns keep the payments names: `uetr` holds the loan ID padded to 36 characters, `is_fraud` the default flag and `amount_cents` the original balance. Renaming them would touch every suite test and the dataset hash. Nothing shown to a reader uses those words.
 - D11. The loan ID decides the origination year. `sample_2008.zip` holds one loan with a 2009 ID, which counts as 2009.
+- D12. The scorecard's bins are smoothed with half a default plus the matching share of good loans, 0.5 x goods / defaults. The plan added 0.5 to both counts, which at one default per 260 loans would score an almost empty bin as very risky. An empty bin is now neutral. This was set before any model was trained on the real data.
 
 The outcome covers the calendar months from the first payment to 11 months later:
 
