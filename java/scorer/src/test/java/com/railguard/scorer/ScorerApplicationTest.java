@@ -9,6 +9,8 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     classes = ScorerApplication.class,
@@ -34,12 +36,29 @@ class ScorerApplicationTest {
   }
 
   @Test
-  void healthIsUpAndPrometheusIsExposed() throws Exception {
-    HttpResponse<String> health = get("/actuator/health");
-    assertThat(health.statusCode()).isEqualTo(200);
-    assertThat(health.body()).contains("\"status\":\"UP\"");
+  void prometheusIsExposed() throws Exception {
     assertThat(get("/actuator/prometheus").body())
         .contains("jvm_memory_used_bytes")
         .contains("railguard_rules_only 1.0");
+  }
+
+  @Test
+  void livenessIsUpWithStreamsOff() throws Exception {
+    HttpResponse<String> liveness = get("/actuator/health/liveness");
+    assertThat(liveness.statusCode()).isEqualTo(200);
+    assertThat(liveness.body()).contains("\"status\":\"UP\"");
+  }
+
+  /** Not ready without a running stream; the details show the group's members (spec 12.5). */
+  @Test
+  void readinessNeedsTheStream() throws Exception {
+    HttpResponse<String> readiness = get("/actuator/health/readiness");
+    assertThat(readiness.statusCode()).isEqualTo(503);
+    JsonNode components = JsonMapper.builder().build().readTree(readiness.body()).get("components");
+    assertThat(components.has("readinessState")).isTrue();
+    assertThat(components.at("/streams/status").asString()).isEqualTo("DOWN");
+    assertThat(components.at("/streams/details/state").asString()).isEqualTo("DISABLED");
+    assertThat(components.at("/modelReadiness/status").asString()).isEqualTo("UP");
+    assertThat(components.at("/modelReadiness/details/model").asString()).isEqualTo("rules-only");
   }
 }
