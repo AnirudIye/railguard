@@ -14,6 +14,7 @@ import os
 import platform
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -52,7 +53,7 @@ class ParityError(RuntimeError):
     """PAR-001 failed: the ONNX graph and scikit-learn disagree beyond the tolerance."""
 
 
-def _git_commit() -> str:
+def git_commit() -> str:
     try:
         return subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -63,6 +64,29 @@ def _git_commit() -> str:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+
+
+def write_version(
+    artifacts_dir: Path,
+    version: int,
+    *,
+    onnx_bytes: bytes,
+    sklearn_bytes: bytes,
+    bodies: dict[str, dict[str, Any]],
+    render: Callable[[Path], Any],
+) -> Path:
+    """Write into a hidden folder, then rename: a crash midway leaves no half-written v<N>."""
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    staging = artifacts_dir / f".v{version}-{os.getpid()}"
+    staging.mkdir()
+    (staging / "model.onnx").write_bytes(onnx_bytes)
+    (staging / "model.joblib").write_bytes(sklearn_bytes)
+    for name, body in bodies.items():
+        (staging / name).write_text(json.dumps(body, indent=2) + "\n")
+    render(staging)
+    final = artifacts_dir / f"v{version}"
+    staging.rename(final)
+    return final
 
 
 def next_version(artifacts_dir: Path) -> int:
@@ -199,7 +223,7 @@ def run(
         "onnx_sha256": hashlib.sha256(onnx_bytes).hexdigest(),
         "sklearn_sha256": hashlib.sha256(sklearn_bytes).hexdigest(),
         "dataset_sha256": dataset.sha256,
-        "git_commit": _git_commit(),
+        "git_commit": git_commit(),
         "developer": developer,
         "created_at_wall": datetime.now(UTC).isoformat(timespec="seconds"),
         "golden_vectors": golden,
@@ -225,16 +249,11 @@ def run(
     search_log = {"seed": seed, "search_sample": found.search_sample, "trials": found.trials,
                   "best": found.params}  # fmt: skip
 
-    # Write into a hidden folder, then rename: a crash midway leaves no half-written v<N>.
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
-    staging = artifacts_dir / f".v{version}-{os.getpid()}"
-    staging.mkdir()
-    (staging / "model.onnx").write_bytes(onnx_bytes)
-    (staging / "model.joblib").write_bytes(sklearn_bytes)
-    for name, body in (("model_meta.json", meta), ("eval.json", evaluation),
-                       ("search.json", search_log)):  # fmt: skip
-        (staging / name).write_text(json.dumps(body, indent=2) + "\n")
-    render_eval(evaluation, staging)
-    final = artifacts_dir / f"v{version}"
-    staging.rename(final)
-    return final
+    return write_version(
+        artifacts_dir,
+        version,
+        onnx_bytes=onnx_bytes,
+        sklearn_bytes=sklearn_bytes,
+        bodies={"model_meta.json": meta, "eval.json": evaluation, "search.json": search_log},
+        render=lambda folder: render_eval(evaluation, folder),
+    )

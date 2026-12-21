@@ -1,0 +1,60 @@
+{%- macro n(x, f="{:.4f}") -%}{{ "n/a" if x is none else f.format(x) }}{%- endmacro -%}
+{%- macro pct(x) -%}{{ "n/a" if x is none else "{:.2%}".format(x) }}{%- endmacro -%}
+{%- macro ci(c, f=pct) -%}{% if c and c.low is not none %} [{{ f(c.low) }}, {{ f(c.high) }}]{% endif %}{%- endmacro -%}
+{%- set title = "Model evaluation: " ~ e.run.model_name ~ " v" ~ e.run.version -%}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<style>
+  body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; max-width: 1040px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+  .banner { background: #fff4ce; border: 1px solid #e0c15a; padding: .6rem .9rem; border-radius: 6px; font-weight: 600; }
+  .note { background: #f2f2f7; padding: .6rem .9rem; border-radius: 6px; }
+  table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
+  th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid #ddd; font-variant-numeric: tabular-nums; }
+  img { max-width: 100%; margin: .5rem 0 1.5rem; }
+  h2 { margin-top: 2rem; }
+</style>
+</head>
+<body>
+<h1>{{ title }}</h1>
+<p class="banner">{{ e.banner }}</p>
+<table>
+  <tr><th>Model</th><td>{{ e.run.kind }}, in the {{ e.run.role }} role</td></tr>
+  <tr><th>Data</th><td>{{ e.run.run_id }}, release {{ e.run.data_release }}</td></tr>
+  <tr><th>Dataset sha256</th><td><code>{{ e.run.dataset_sha256 }}</code></td></tr>
+  <tr><th>Test years</th><td>{{ "{:,}".format(e.test.rows) }} loans, {{ "{:,}".format(e.test.fraud) }} defaults</td></tr>
+</table>
+<p class="note">A default is 90 or more days delinquent within the first 12 months. Every number is out of time, on loans made in the test years. Intervals are 95% intervals from resampling whole origination quarters. There are only {{ e.run.test_block_count }} quarters, so they're probably too narrow.</p>
+
+<h2>Results on the test years</h2>
+<table>
+  <tr><th>Model</th><th>PR-AUC</th><th>ROC-AUC</th><th>Referral rate</th><th>Recall</th><th>Precision</th><th>Share of defaulted dollars referred</th></tr>
+  {% for name, m in e.models.items() %}
+  <tr><td>{{ e.run.kind if name == "champion" else name }}</td>
+      <td>{{ n(m.pr_auc) }}{{ ci(m.pr_auc_ci, n) }}</td>
+      <td>{{ n(m.roc_auc) }}</td>
+      <td>{{ pct(m.at_t_hold.hold_rate) }}</td>
+      <td>{{ pct(m.at_t_hold.recall) }}{{ ci(m.at_t_hold.recall_ci) }}</td>
+      <td>{{ pct(m.at_t_hold.precision) }}{{ ci(m.at_t_hold.precision_ci) }}</td>
+      <td>{{ pct(m.at_t_hold.value_detection_rate) }}</td></tr>
+  {% endfor %}
+</table>
+<p>Referral rate, recall and precision are at each model's own cutoff for manual review. No model declines a loan. <code>rules_only</code> is a fixed policy: credit score below 660, LTV above 95 or DTI above 45.</p>
+
+<h2>Calibration and cutoff</h2>
+<table>
+  <tr><th>Model</th><th>Log-loss</th><th>Brier</th><th>Slope</th><th>Intercept</th><th>Cutoff</th><th>Referral rate in the calibration years (at most 5%)</th></tr>
+  {% for name, m in e.models.items() if m.kind == "probability" %}
+  <tr><td>{{ e.run.kind if name == "champion" else name }}</td><td>{{ n(m.log_loss) }}</td><td>{{ n(m.brier, "{:.6f}") }}</td>
+      <td>{{ n(m.calibration_slope, "{:.3f}") }}</td><td>{{ n(m.calibration_intercept, "{:.3f}") }}</td>
+      <td>{{ n(m.t_hold, "{:.6f}") }}</td><td>{{ pct(m.valid_hold_rate) }}</td></tr>
+  {% endfor %}
+</table>
+{% for title, png in charts.items() if title != "Reliability diagram" %}
+<h2>{{ title }}</h2>
+<img alt="{{ title }}" src="data:image/png;base64,{{ png }}">
+{% endfor %}
+</body>
+</html>

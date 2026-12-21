@@ -104,12 +104,39 @@ def rules_only(frame: pl.DataFrame) -> tuple[npt.NDArray[np.bool_], dict[str, in
     return held, {r.id: fires[r.id] for r in rules}
 
 
-def fit_logistic(dataset: Dataset, seed: int) -> ScoredModel:
+def fit_logistic(
+    dataset: Dataset,
+    seed: int,
+    *,
+    hold_rate: float = 0.005,
+    block: bool = True,
+    fill_missing: bool = False,
+) -> ScoredModel:
     """Standardised logistic regression on the float32 training matrix, with its own isotonic
-    table and thresholds set on validation."""
+    table and thresholds set on validation. fill_missing swaps each missing marker for the
+    feature's training median, where the marker would read as an extreme value."""
     x, y = dataset.matrix("train")
+    medians: dict[int, tuple[float, np.float32]] = {}
+    if fill_missing:
+        for f in dataset.spec.features:
+            known = x[:, f.index][x[:, f.index] != f.missing_value]
+            if f.missing_value is not None and known.size:
+                medians[f.index] = (f.missing_value, np.median(known))
+
+    def filled(x: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        out = x.copy() if medians else x
+        for j, (missing, median) in medians.items():
+            out[out[:, j] == missing, j] = median
+        return out
+
     model = make_pipeline(
         StandardScaler(),
         LogisticRegression(class_weight="balanced", max_iter=2000, random_state=seed),
-    ).fit(x, y)
-    return probability_model("logistic_regression", lambda x: model.predict_proba(x)[:, 1], dataset)
+    ).fit(filled(x), y)
+    return probability_model(
+        "logistic_regression",
+        lambda x: model.predict_proba(filled(x))[:, 1],
+        dataset,
+        hold_rate=hold_rate,
+        block=block,
+    )

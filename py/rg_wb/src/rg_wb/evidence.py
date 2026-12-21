@@ -22,6 +22,9 @@ from sqlalchemy.orm import Session
 from rg_common.inventory import AuditLog, ModelVersion
 from rg_common.objectstore import get_verified, parse_s3_uri
 from rg_common.settings import Settings
+from rg_credit.dataset import build_credit_dataset
+from rg_credit.policy import policy_held
+from rg_credit.run import credit_logistic
 from rg_train.baseline import fit_logistic, rules_only
 from rg_train.calibration import CalibrationTable, calibrate
 from rg_train.dataset import Dataset, build_dataset
@@ -54,6 +57,7 @@ class Evidence:
     dataset_matches: bool
     scorer_cmd: str  # settings.rg_scorer_cmd: how PAR-002, OPS-001 and EXPL-002 run scorer.jar
     tolerance: float  # thresholds.yaml's recompute_tolerance, which the mismatches used
+    domain: str = "payments"  # the meta's; "credit" is the batch model on loan data (ADR-016)
 
 
 def submitted_sha256(session: Session, version: ModelVersion) -> dict[str, str]:
@@ -103,20 +107,29 @@ def gather(
     artifacts = load_artifacts(version, client, settings.s3_bucket, eval_sha256)
     meta = artifacts.meta
     run_dir = settings.rg_runs_dir / meta["run_id"]
-    dataset = build_dataset(
-        run_dir,
-        meta["label_as_of_day"],
-        feature_spec=meta.get("feature_spec_version", "v1"),
-        **meta.get("training_rule", {}),
-    )
+    # The inventory's seed, the one training passed to both the baseline and the bootstrap.
+    seed = meta["hyperparameters"]["random_state"]
+    domain = meta.get("domain", "payments")
+    if domain == "credit":
+        dataset = build_credit_dataset(run_dir)
+        test = dataset.frame.filter(pl.col("split") == "test")
+        rules_held = policy_held(test)
+        logistic = credit_logistic(dataset, seed)
+    elif domain == "payments":
+        dataset = build_dataset(
+            run_dir,
+            meta["label_as_of_day"],
+            feature_spec=meta.get("feature_spec_version", "v1"),
+            **meta.get("training_rule", {}),
+        )
+        test = dataset.frame.filter(pl.col("split") == "test")
+        rules_held, _ = rules_only(test)
+        logistic = fit_logistic(dataset, seed)
+    else:
+        raise ValueError(f"model_meta.json has an unknown domain {domain!r}")
     raw = {s: onnx_probability(artifacts.onnx, dataset.matrix(s)[0]) for s in ("train", "test")}
     calibrated = calibrate(raw["test"], CalibrationTable(**meta["calibration"]))
 
-    # The inventory's seed, the one rg-train passed to both the baseline and the bootstrap.
-    seed = meta["hyperparameters"]["random_state"]
-    test = dataset.frame.filter(pl.col("split") == "test")
-    rules_held, _ = rules_only(test)
-    logistic = fit_logistic(dataset, seed)
     assert logistic.t_hold is not None  # a probability model always has one
     measure = partial(
         model_metrics,
@@ -158,4 +171,5 @@ def gather(
         dataset_matches=dataset.sha256 == meta["dataset_sha256"] == version.dataset_sha256,
         scorer_cmd=settings.rg_scorer_cmd,
         tolerance=tolerance,
+        domain=domain,
     )

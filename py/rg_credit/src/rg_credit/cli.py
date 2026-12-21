@@ -6,11 +6,9 @@ from typing import Annotated
 
 import typer
 
+from rg_common.settings import Settings
 from rg_credit.dataset import RUN_ID, build_loans
-
-BANNER = (
-    "Freddie Mac loan data, for non-commercial research. Batch only: this model never scores live."
-)
+from rg_credit.run import BANNER, Kind, hide_small, train
 
 app = typer.Typer(help=BANNER)
 
@@ -20,9 +18,9 @@ def _credit() -> None:
     """Freddie Mac loan data. Batch only."""
 
 
-def hide_small(count: int) -> str:
-    """Freddie Mac's terms: nothing printed may single out a loan, so 1 to 9 show as <10."""
-    return "<10" if 0 < count < 10 else f"{count:,}"
+def _count(count: int) -> str:
+    shown = hide_small(count)
+    return f"{shown:,}" if isinstance(shown, int) else shown
 
 
 @app.command("build")
@@ -40,6 +38,30 @@ def build_cmd(
         known = n["loans"] - n["unknown"]
         rate = f"{n['defaults'] / known:.3%}" if n["defaults"] >= 10 else "n/a"
         typer.echo(
-            f"{year:>6}{n['loans']:>10,}{hide_small(n['defaults']):>10}{rate:>9}"
-            f"{hide_small(n['unknown']):>10}"
+            f"{year:>6}{n['loans']:>10,}{_count(n['defaults']):>10}{rate:>9}"
+            f"{_count(n['unknown']):>10}"
         )
+
+
+@app.command("train")
+def train_cmd(
+    kind: Annotated[Kind, typer.Option("--kind", help="scorecard (champion) or gbm (challenger)")],
+    run: Annotated[Path, typer.Option("--run", exists=True, file_okay=False)] = Path("data/runs")
+    / RUN_ID,
+    seed: Annotated[int, typer.Option(help="Seeds the search, sampling and bootstrap")] = 20270104,
+    trials: Annotated[int, typer.Option(min=1, help="Search trials for the gbm")] = 30,
+    artifacts: Annotated[Path, typer.Option("--artifacts", file_okay=False)] = Path(
+        "artifacts/credit"
+    ),
+) -> None:
+    """Train, evaluate and export one version into a new ARTIFACTS/v<N>/, and print the folder."""
+    out = train(
+        run,
+        kind,
+        developer=Settings().rg_developer_identity,  # type: ignore[call-arg]
+        seed=seed,
+        trials=trials,
+        artifacts_dir=artifacts,
+    )
+    typer.echo(BANNER)
+    typer.echo(f"artifacts: {out}")

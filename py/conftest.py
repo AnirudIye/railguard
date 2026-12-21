@@ -24,6 +24,7 @@ from rg_common.inventory import Level, Model, make_engine
 from rg_common.settings import Settings
 from rg_credit.dataset import build_loans
 from rg_credit.freddie import ORIGINATION_COLUMNS, PERFORMANCE_FILE_COLUMNS
+from rg_credit.run import KINDS, train
 from rg_sim.config import SimConfig, load_config
 from rg_sim.world import build
 from rg_train.run import run
@@ -238,3 +239,13 @@ def credit_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for year in range(1999, 2027):
         _write_year(raw, year, _credit_loans(year, 400, seed=7))
     return build_loans(raw, tmp_path_factory.mktemp("runs") / "freddie-r48")
+
+
+@pytest.fixture(scope="session")
+def credit_artifacts(credit_run: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """The scorecard (v1) and the gradient boosting challenger (v2); read-only for tests."""
+    out = tmp_path_factory.mktemp("credit")
+    return {
+        kind: train(credit_run, kind, developer="anirud.dev", seed=5, trials=2, artifacts_dir=out)
+        for kind in KINDS
+    }
