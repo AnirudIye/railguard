@@ -69,3 +69,19 @@ def test_without_a_monitor_day_as_of_day_is_required(
     r = cli("due")
     assert r.exit_code == 1
     assert "--as-of-day" in r.output
+
+
+def test_only_the_latest_approval_counts(
+    cli: Cli, session: Session, add_version: Callable[..., ModelVersion]
+) -> None:
+    v1 = add_version(1, Status.DEPLOYED)
+    approve_until(session, v1, 95)
+    approve_until(session, v1, 120)  # revalidated: the old day no longer applies
+    v2 = add_version(2, Status.APPROVED)
+    no_day = Approval(version_id=v2.id, approver="anirud.validator",
+                      decision=ApprovalDecision.APPROVE, revalidate_by_sim_day=None)  # fmt: skip
+    session.add(no_day)
+    session.commit()
+    r = cli("due", "--as-of-day", "100")
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == ["as of sim-day 100", "nothing due"]

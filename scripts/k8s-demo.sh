@@ -59,7 +59,8 @@ new_hash=$(kc get rs -l app.kubernetes.io/name=scorer \
 rolled=0
 if [ "$new_hash" != "$old_hash" ]; then
   rolled=1
-  kc wait --for=delete pod -l "pod-template-hash=$old_hash" --timeout 10m
+  # || true: kubectl wait exits 1 when no pod matches; the old_left check below catches a real failure.
+  kc wait --for=delete pod -l "pod-template-hash=$old_hash" --timeout 10m || true
 fi
 end_ms=$(now_ms)
 running_at_end=0
@@ -69,7 +70,7 @@ kc get jobs
 
 wait "$replay" || { echo "FAIL the replay failed"; exit 1; }
 replay=
-produced=$(uv run python -c "import json; print(json.load(open('$run/replay.json'))['produced'])")
+produced=$(uv run python -c "import json,sys; print(json.load(open(sys.argv[1]))['produced'])" "$run/replay.json")
 echo "k8s-demo: replay produced $produced payments; collecting"
 uv run rg-load collect --run-id "$(basename "$run")" --expect "$produced" --idle 20 --timeout 900 \
   > "$run/collect.json"

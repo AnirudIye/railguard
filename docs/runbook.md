@@ -36,7 +36,7 @@ Each reset deletes Docker volumes of compose project `railguard`. Every clone on
 | `make kafka-reset` | `railguard_kafka-data` and `railguard_scorer-state`: every topic and the scorer's local state stores. A replay regenerates both. | The inventory, so the champion stays deployed |
 | `make reset` | Every volume of the project (`docker compose down -v`): the four above plus `prometheus-data` and `grafana-data` | Nothing |
 
-Several targets reset on their own. `make e2e`, `make e2e-kill`, `make demo-m2`, `make demo-m4`, `make demo-m5` and `make demo-m6` empty the inventory first; `make load` empties Kafka; `make demo` and `make demo-smoke` empty both.
+Several targets reset on their own. `make e2e`, `make e2e-kill`, `make demo-m2`, `make demo-m4`, and `make demo-m5` empty the inventory first; `make demo-m6` empties the inventory and Kafka; `make load` empties Kafka; `make demo` and `make demo-smoke` empty both.
 
 ### Run the demos and tests
 
@@ -61,9 +61,9 @@ make down
 make k8s-up
 ```
 
-`make k8s-up` refuses to start while any compose container runs. On the first run it creates the cluster `railguard` from `deploy/kind/cluster.yaml`, builds the four Railguard images and loads them and the upstream images into the worker node, so no pod pulls from Docker Hub. It then installs the chart's infrastructure (Kafka, Postgres, SeaweedFS and their hook jobs), migrates the inventory from the host through `kubectl port-forward svc/postgres 15432:5432`, and upgrades the release with the applications. It took 142 s from no cluster on this laptop (ADR-015, branch commit 4404fdb).
+`make k8s-up` refuses to start while any compose container runs. On the first run it creates the cluster `railguard` from `deploy/kind/cluster.yaml`, builds the four Railguard images and loads them and the upstream images into the worker node, so no pod pulls from Docker Hub. It then installs the chart's infrastructure (Kafka, Postgres, SeaweedFS and their hook jobs), migrates the inventory from the host through `kubectl port-forward svc/postgres 15432:5432`, and upgrades the release with the applications. Don't install the chart in one step with the applications on: `kafka-topics` is a post-install hook, so `helm install --wait` waits for a scorer that can't become Ready without its topics. It took 142 s from no cluster on this laptop (ADR-015, branch commit 4404fdb, measured while stray processes held most of the CPU, so an upper figure).
 
-Run again on a running cluster, `make k8s-up` rebuilds and reloads the images and changes no pod; it took 46 to 47 s. Everything lives in the namespace `railguard` and the kubectl context `kind-railguard`:
+Run again on a running cluster, `make k8s-up` rebuilds and reloads the images and changes no pod; it took 46 to 47 s. The rebuilt images keep the tags `k8s-1` and `k8s-2`, so the running pods keep the old code, and the next pod restart (a liveness failure, an eviction) starts the new code. After a code change, run `make k8s-down` before `make k8s-up`, or the two scorer pods can run different code. Everything lives in the namespace `railguard` and the kubectl context `kind-railguard`:
 
 ```bash
 kubectl --context kind-railguard -n railguard get pods
@@ -77,7 +77,7 @@ The host reaches Kafka on `127.0.0.1:9094`, as with compose, so `rg-sim` and `rg
 make k8s-demo
 ```
 
-`make k8s-demo` (alias `make demo-m9`) runs `make k8s-up`, generates a dev world with a fresh seed, and replays days 1 to 8 (about 145,000 payments) at 1,000 a second. 20 s in, it rolls the scorer to its other image tag (`k8s-1` and `k8s-2` are the same image) and waits for the rollout to finish. It fails unless a rollout happened while the replay ran, no scorer pod restarted, and no decision was lost or duplicated. It takes about 4 minutes. Set `K8S_DEMO_SEED` to replay a known world and `K8S_DEMO_DAYS` to change the length; a replay shorter than the rollout fails on purpose.
+`make k8s-demo` (alias `make demo-m9`) runs `make k8s-up`, generates a dev world with a fresh seed, and replays days 1 to 8 (about 145,000 payments) at 1,000 a second. 20 s in, it rolls the scorer to its other image tag (`k8s-1` and `k8s-2` are the same image) and waits for the rollout to finish. It fails unless a rollout happened while the replay ran, no scorer pod restarted, and no decision was lost or duplicated. It takes about 4 minutes on a running cluster and about 6 from no cluster (346 s at 01eb125). Set `K8S_DEMO_SEED` to replay a known world and `K8S_DEMO_DAYS` to change the length; a replay shorter than the rollout fails on purpose.
 
 ### Stop and delete the cluster
 
@@ -106,14 +106,14 @@ The worker reads worlds from `/railguard/data/runs` and writes models to `/railg
 
 2. Recreate the cluster, because kind reads mounts only when it creates a node: `make k8s-down`, then `make k8s-up`.
 
-3. Generate the world the worker should train on, for example `data/runs/full`. The worker's runs volume has `type: Directory`, so its pod doesn't start until the folder exists.
+3. Generate a world small enough to train in the VM, for example the smoke world in `data/runs/demo-smoke` (`make demo-smoke` writes it). The worker's runs volume has `type: Directory`, so its pod doesn't start until the folder exists.
 
 4. Turn the worker on:
 
    ```bash
    "$(brew --prefix helm@3)/bin/helm" --kube-context kind-railguard -n railguard \
      upgrade railguard deploy/helm/railguard --reuse-values --set trainerWorker.enabled=true \
-     --set trainerWorker.run=full --wait
+     --set trainerWorker.run=demo-smoke --wait
    ```
 
 `trainerWorker.run` names the folder under `data/runs`. `make k8s-up` upgrades the release from the chart's defaults plus `.env`'s credentials, not with `--reuse-values`, so a rerun of `make k8s-up` or `make k8s-demo` turns the worker off again. Repeat step 4 after either.

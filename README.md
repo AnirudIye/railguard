@@ -27,7 +27,7 @@ The same services run on Docker Compose (`deploy/compose`) and on a local kind c
 
 ## How to run
 
-You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin). With Colima, keep the clone under your home folder, because Colima shares only that folder with Docker. For PDF validation reports, install pango (`brew install pango`) and run `rg-wb` through `make`. [docs/runbook.md](docs/runbook.md) covers starting, stopping and resetting both stacks, and the failures this project has hit.
+You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin); the kind cluster also needs kind, kubectl and Helm 3 (`brew install kind kubernetes-cli helm@3`). With Colima, keep the clone under your home folder, because Colima shares only that folder with Docker. For PDF validation reports, install pango (`brew install pango`) and run `rg-wb` through `make`. [docs/runbook.md](docs/runbook.md) covers starting, stopping and resetting both stacks, and the failures this project has hit.
 
 ### Compose
 

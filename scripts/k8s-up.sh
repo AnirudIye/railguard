@@ -81,14 +81,11 @@ chmod 600 "$values"
   # shellcheck source=/dev/null
   . ./.env
   set +a
-  cat > "$values" <<EOF
-secret:
-  postgresUser: "$POSTGRES_USER"
-  postgresPassword: "$POSTGRES_PASSWORD"
-  postgresDb: "$POSTGRES_DB"
-  s3AccessKey: "$S3_ACCESS_KEY"
-  s3SecretKey: "$S3_SECRET_KEY"
-EOF
+  # JSON is valid YAML and escapes any quote or backslash in a credential.
+  uv run python -c 'import json, os
+keys = {"postgresUser": "POSTGRES_USER", "postgresPassword": "POSTGRES_PASSWORD",
+        "postgresDb": "POSTGRES_DB", "s3AccessKey": "S3_ACCESS_KEY", "s3SecretKey": "S3_SECRET_KEY"}
+print(json.dumps({"secret": {k: os.environ[v] for k, v in keys.items()}}))' > "$values"
 )
 
 # 5. First install: the infrastructure only, so the inventory is migrated before the apps start.
@@ -110,6 +107,8 @@ kc port-forward svc/postgres 15432:5432 > /dev/null 2>&1 &
 pf=$!
 for _ in $(seq 30); do nc -z 127.0.0.1 15432 2> /dev/null && break; sleep 1; done
 nc -z 127.0.0.1 15432 2> /dev/null || fail "the Postgres port-forward didn't open in 30 s"
+# Another listener on 15432 (an orphaned port-forward) would answer nc while ours failed to bind.
+kill -0 "$pf" 2> /dev/null || fail "the port-forward exited: is 127.0.0.1:15432 already in use?"
 POSTGRES_PORT=15432 uv run rg-wb db upgrade || fail "rg-wb db upgrade failed"
 kill "$pf" 2> /dev/null || true
 wait "$pf" 2> /dev/null || true

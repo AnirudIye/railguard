@@ -9,16 +9,15 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 - `RAILGUARD_SPEC.md`: the binding spec. Section numbers (§) below refer to it.
 - `PROGRESS.md`: the log. Each milestone's entry, the answers Anirud gave (including the M9 decisions), and the numbered "Open" list.
 - `docs/adr/`: decisions 001 to 015. `docs/demo-script.md`: the drift demo and its measured runs.
-- `docs/superpowers/plans/`: one plan per milestone. M0 to M8 and the features.v2 follow-up are done and merged. M9 is in progress: `docs/superpowers/plans/2026-12-20-railguard-m9.md`.
+- `docs/superpowers/plans/`: one plan per milestone. M0 to M8 and the features.v2 follow-up are done and merged. M9's plan: `docs/superpowers/plans/2026-12-20-railguard-m9.md`.
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
 
-## Where M9 stands (updated 21 Dec 2026, after Task 8's merge)
+## Where M9 stands (updated 21 Dec 2026, after Task 10 and the final review)
 
-- Done and merged: Task 1 (decisions, tools, ADR-015), Task 2 (CI green on `main`: python, java, secrets, contracts, e2e), Task 3 (scorer liveness and readiness), Tasks 4 to 7 (Helm chart, kind, `make k8s-up`/`k8s-down`/`k8s-demo`, three passing rollout demos), Task 8 (README, `docs/runbook.md`, `docs/threat-model.md`), Task 9 (`rg-wb due`). PROGRESS's M9 entry and ADR-015 hold the evidence.
-- Running: Task 10.
-- Left: Task 10 (experience points, the definition-of-done run from a clean clone including the 3.3-hour `make demo`, the §15.3 summary).
-- Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
+- Done and merged: Tasks 1 to 10. Task 10's clean clone at 01eb125 passed `make check test`, `make k8s-demo` and the full `make demo`; the §15.3 summary is in PROGRESS and the experience points in `docs/experience-points.md`.
+- Left: Open 25 (`make demo-smoke` fails CAL-001 on the small smoke world, slope 0.798; the slope varies by about ±0.06 with the seed). Anirud chose a bigger smoke world; the coordinator is doing it, then rerunning `demo-smoke` and `k8s-demo`.
+- Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux), 25 (above).
 
 ## Rules that bind every agent
 

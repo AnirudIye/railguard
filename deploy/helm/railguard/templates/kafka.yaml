@@ -55,6 +55,7 @@ spec:
     spec:
       # Otherwise Kubernetes injects KAFKA_PORT and friends, which the image reads as broker settings.
       enableServiceLinks: false
+      automountServiceAccountToken: false
       containers:
         - name: kafka
           image: {{ include "railguard.image" (dict "root" . "name" "kafka") }}

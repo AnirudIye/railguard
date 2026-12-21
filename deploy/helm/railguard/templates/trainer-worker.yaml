@@ -18,6 +18,7 @@ spec:
         {{- include "railguard.labels" (dict "root" . "name" "trainer-worker") | nindent 8 }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
       containers:
         - name: trainer-worker
           image: {{ include "railguard.image" (dict "root" . "name" "trainer") }}

@@ -18,6 +18,7 @@ spec:
         {{- include "railguard.labels" (dict "root" . "name" "objectstore-bucket") | nindent 8 }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
       restartPolicy: Never
       containers:
         - name: create-bucket

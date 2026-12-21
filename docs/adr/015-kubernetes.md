@@ -56,7 +56,7 @@ Helm's hook documentation says that with `--wait`, Helm waits until every releas
 ### Scorer
 
 - `replicas: 2`, `RollingUpdate` with `maxUnavailable: 0` and `maxSurge: 1`, and `minReadySeconds: 10`, so a pod that reaches RUNNING and drops straight into a rebalance isn't counted available at once.
-- Readiness on `/actuator/health/readiness` every 5 s. Liveness on `/actuator/health/liveness` every 10 s with `failureThreshold: 6`, so a restart needs 60 s of failures. A startup probe on the liveness path allows 120 s, which covers the first registry sync's retries (about 31 s of backoff) before the web server answers.
+- Readiness on `/actuator/health/readiness` every 5 s. Liveness on `/actuator/health/liveness` every 10 s with `failureThreshold: 6`, so a restart needs 60 s of failures. A startup probe on the liveness path allows 240 s (48 × 5 s). The first registry sync runs before the web server answers: 6 attempts with about 31 s of backoff, and an attempt can wait out up to three 10 s registry timeouts if registry-api accepts connections but hangs, about 211 s at worst plus JVM start. 120 s, the first setting, covered only the backoff (found by the final M9 review).
 - `terminationGracePeriodSeconds: 60`: `ScorerStreams.stop()` closes with `LEAVE_GROUP` and a 30 s timeout.
 - Memory: request 1 GiB, limit 2 GiB (D4). The state directory is an `emptyDir`; every store is changelogged, so a new pod restores from Kafka.
 

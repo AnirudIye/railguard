@@ -17,6 +17,7 @@ spec:
         {{- include "railguard.labels" (dict "root" . "name" "monitor") | nindent 8 }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
       containers:
         # A database error ends the process before its offset commit; the restart redelivers (R4).
         - name: monitor

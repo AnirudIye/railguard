@@ -3,6 +3,8 @@
 
 # false installs only the infrastructure (Kafka, Postgres, SeaweedFS and their hook Jobs), so the
 # inventory can be migrated before registry-api and the scorer start, as make up does.
+# Don't install with true on an empty cluster: kafka-topics is a post-install hook, so
+# helm install --wait would wait for a scorer that can't be Ready without its topics.
 apps:
   enabled: true
 

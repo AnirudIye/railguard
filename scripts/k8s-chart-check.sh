@@ -18,14 +18,11 @@ values=$tmp/secret-values.yaml
   # shellcheck source=/dev/null
   . ./.env.example
   set +a
-  cat > "$values" <<EOF
-secret:
-  postgresUser: "$POSTGRES_USER"
-  postgresPassword: "$POSTGRES_PASSWORD"
-  postgresDb: "$POSTGRES_DB"
-  s3AccessKey: "$S3_ACCESS_KEY"
-  s3SecretKey: "$S3_SECRET_KEY"
-EOF
+  # JSON is valid YAML and escapes any quote or backslash in a credential.
+  uv run python -c 'import json, os
+keys = {"postgresUser": "POSTGRES_USER", "postgresPassword": "POSTGRES_PASSWORD",
+        "postgresDb": "POSTGRES_DB", "s3AccessKey": "S3_ACCESS_KEY", "s3SecretKey": "S3_SECRET_KEY"}
+print(json.dumps({"secret": {k: os.environ[v] for k, v in keys.items()}}))' > "$values"
 )
 
 "$HELM" lint --strict "$CHART" -f "$values"
@@ -100,6 +97,7 @@ for name, docs in (("default", everything), ("apps off", infra), ("worker on", l
         if spec is None:
             continue
         check(spec.get("enableServiceLinks") is False, f"{label}: enableServiceLinks is not false")
+        check(spec.get("automountServiceAccountToken") is False, f"{label}: service account token mounted")
         for c in spec.get("initContainers", []) + spec["containers"]:
             image = c["image"]
             check("@sha256:" in image or image.startswith(LOCAL), f"{label}: image {image} unpinned")

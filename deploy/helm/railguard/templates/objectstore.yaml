@@ -36,6 +36,7 @@ spec:
         {{- include "railguard.labels" (dict "root" . "name" "objectstore") | nindent 8 }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
       containers:
         - name: objectstore
           image: {{ include "railguard.image" (dict "root" . "name" "seaweedfs") }}

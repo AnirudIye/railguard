@@ -26,6 +26,7 @@ spec:
         {{- include "railguard.labels" (dict "root" . "name" "scorer") | nindent 8 }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
       # ScorerStreams.stop() closes with LEAVE_GROUP and a 30 s timeout; this leaves a margin.
       terminationGracePeriodSeconds: 60
       containers:
@@ -45,13 +46,15 @@ spec:
               value: http://registry-api:8081
           ports:
             - containerPort: 8080
-          # The first registry sync retries for about 31 s before the web server answers (spec 9.4).
+          # The first registry sync runs before the web server answers: 6 attempts with about 31 s of
+          # backoff (spec 9.4), and each attempt can wait out up to three 10 s registry timeouts, so
+          # about 211 s at worst plus JVM start; 48 x 5 s = 240 s.
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
               port: 8080
             periodSeconds: 5
-            failureThreshold: 24
+            failureThreshold: 48
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
