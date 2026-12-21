@@ -30,6 +30,12 @@ jobs:
       - run: make e2e
       - run: make e2e-kill
       - if: always()
-        run: docker compose --env-file .env -f deploy/compose/docker-compose.yml logs --tail 200 scorer kafka
+        run: docker compose --env-file .env -f deploy/compose/docker-compose.yml logs --tail 200 scorer kafka registry-api
+      - if: always() # whole log: SeaweedFS reports its volume and disk limits at startup
+        run: docker compose --env-file .env -f deploy/compose/docker-compose.yml logs objectstore
+      - if: always()
+        run: |
+          df -h
+          docker system df
       - if: always()
         run: make down
