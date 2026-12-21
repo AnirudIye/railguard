@@ -257,6 +257,32 @@ def retire_cmd(ctx: typer.Context, name: str, version: int) -> None:
         typer.echo(f"retired {name} v{version}")
 
 
+@app.command("due")
+def due_cmd(
+    ctx: typer.Context,
+    as_of_day: Annotated[
+        int | None, typer.Option(help="Sim day to check against, else the monitor's latest.")
+    ] = None,
+) -> None:
+    """List approved or deployed versions whose revalidation is due or overdue."""
+    with _work(ctx) as (session, _):
+        if as_of_day is None:
+            as_of_day = actions.monitor_sim_day(session)
+            if as_of_day is None:
+                raise actions.ActionError("the monitor has no sim day yet; pass --as-of-day N")
+            typer.echo(f"as of sim-day {as_of_day} (the monitor's latest closed day)")
+        else:
+            typer.echo(f"as of sim-day {as_of_day}")
+        rows = actions.due_for_revalidation(session, as_of_day)
+        for m, v, day in rows:
+            typer.echo(
+                f"{m.name} v{v.version}  {v.status.value}  Tier {m.risk_tier}  "
+                f"due sim-day {day}  {as_of_day - day} days overdue"
+            )
+        if not rows:
+            typer.echo("nothing due")
+
+
 @report_app.command("open")
 def report_open(ctx: typer.Context, name: str, version: int) -> None:
     """Download the latest validation report, check its sha256 and open it in a browser."""

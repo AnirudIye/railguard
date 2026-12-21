@@ -5,7 +5,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from rg_common.inventory import (
@@ -20,6 +20,7 @@ from rg_common.inventory import (
     LifecycleAction,
     Model,
     ModelVersion,
+    MonitoringRun,
     Severity,
     ShadowComparison,
     Status,
@@ -150,6 +151,33 @@ def latest_run(session: Session, version_id: int) -> ValidationRun | None:
         .where(ValidationRun.version_id == version_id, ValidationRun.result.is_not(None))
         .order_by(ValidationRun.id.desc())
     )
+
+
+def monitor_sim_day(session: Session) -> int | None:
+    """The monitor's latest closed sim day: the newest day it wrote a monitoring run for."""
+    return session.scalar(select(func.max(MonitoringRun.sim_day)))
+
+
+def due_for_revalidation(session: Session, as_of_day: int) -> list[tuple[Model, ModelVersion, int]]:
+    """Approved or deployed versions whose latest approval's revalidation day is on or before
+    as_of_day (spec 10.2, 10.5), as (model, version, due day), most overdue first."""
+    latest = (
+        select(func.max(Approval.id))
+        .where(Approval.decision == ApprovalDecision.APPROVE)
+        .group_by(Approval.version_id)
+    )
+    rows = session.execute(
+        select(Model, ModelVersion, Approval.revalidate_by_sim_day)
+        .join(ModelVersion, ModelVersion.model_id == Model.id)
+        .join(Approval, Approval.version_id == ModelVersion.id)
+        .where(
+            Approval.id.in_(latest),
+            ModelVersion.status.in_((Status.APPROVED, Status.DEPLOYED)),
+            Approval.revalidate_by_sim_day <= as_of_day,
+        )
+        .order_by(Approval.revalidate_by_sim_day, Model.name, ModelVersion.version)
+    ).all()
+    return [(m, v, day) for m, v, day in rows if day is not None]  # the WHERE already drops NULLs
 
 
 def approve(
