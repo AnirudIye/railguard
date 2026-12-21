@@ -85,6 +85,8 @@ tasks.test {
   finalizedBy(tasks.jacocoTestReport)
 }
 
+tasks.jacocoTestReport { reports { xml.required = true } } // java.yml prints line coverage from it
+
 // make parity: the 50,000-payment slice against the reference (M4 plan D3).
 val parityTest by
   tasks.registering(Test::class) {

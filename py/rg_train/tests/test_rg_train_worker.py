@@ -33,6 +33,7 @@ from rg_train.worker import claim, poll_once, run_and_submit
 
 RUN = Path("unused")
 AT = datetime(2027, 1, 4, tzinfo=UTC)
+pytestmark = pytest.mark.usefixtures("no_dotenv")  # poll_once builds Settings()
 
 
 @pytest.fixture

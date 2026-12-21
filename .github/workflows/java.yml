@@ -23,3 +23,9 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: ./gradlew --console=plain check jacocoTestReport
         working-directory: java
+      # Spec 13.1: log the scorer's line coverage (floor 80%).
+      - run: >-
+          python3 -c "import xml.etree.ElementTree as E;
+          c = next(x for x in E.parse('java/scorer/build/reports/jacoco/test/jacocoTestReport.xml').getroot().findall('counter') if x.get('type') == 'LINE');
+          m, v = int(c.get('missed')), int(c.get('covered'));
+          print(f'scorer line coverage {100 * v / (m + v):.1f}% ({v} of {m + v} lines)')"
