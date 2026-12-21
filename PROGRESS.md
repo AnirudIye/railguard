@@ -47,36 +47,38 @@ M10 data, 21 Dec 2026. Freddie Mac sample files, Release 48; `rg-credit build` t
 
 | Year | Loans | Defaults | Default rate | Outcome unknown |
 | --- | --- | --- | --- | --- |
-| 1999 | 50,000 | 133 | 0.283% | 2,948 |
-| 2000 | 50,000 | 323 | 0.657% | 803 |
-| 2001 | 50,000 | 215 | 0.434% | 430 |
-| 2002 | 50,000 | 207 | 0.417% | 348 |
-| 2003 | 50,000 | 84 | 0.170% | 542 |
-| 2004 | 50,000 | 119 | 0.241% | 714 |
-| 2005 | 50,000 | 186 | 0.378% | 857 |
-| 2006 | 50,000 | 248 | 0.505% | 888 |
-| 2007 | 50,000 | 556 | 1.122% | 460 |
-| 2008 | 49,999 | 678 | 1.360% | 144 |
-| 2009 | 50,001 | 102 | 0.205% | 210 |
-| 2010 | 50,000 | 104 | 0.209% | 338 |
-| 2011 | 50,000 | 110 | 0.223% | 615 |
-| 2012 | 50,000 | 109 | 0.222% | 988 |
-| 2013 | 50,000 | 83 | 0.170% | 1,270 |
-| 2014 | 50,000 | 83 | 0.169% | 849 |
-| 2015 | 50,000 | 65 | 0.134% | 1,481 |
-| 2016 | 50,000 | 75 | 0.151% | 434 |
-| 2017 | 50,000 | 191 | 0.386% | 574 |
-| 2018 | 50,000 | 108 | 0.217% | 205 |
-| 2019 | 50,000 | 1,162 | 2.329% | 116 |
-| 2020 | 50,000 | 628 | 1.259% | 111 |
-| 2021 | 50,000 | 192 | 0.385% | 105 |
-| 2022 | 50,000 | 340 | 0.683% | 222 |
-| 2023 | 50,000 | 313 | 0.629% | 230 |
-| 2024 | 50,000 | 288 | 0.579% | 272 |
-| 2025 | 50,000 | 124 | 0.551% | 27,490 |
-| 2026 | 25,000 | <10 | n/a | 24,888 |
+| 1999 | 50,000 | 133 | 0.282% | 2,916 |
+| 2000 | 50,000 | 323 | 0.656% | 738 |
+| 2001 | 50,000 | 215 | 0.433% | 402 |
+| 2002 | 50,000 | 207 | 0.417% | 311 |
+| 2003 | 50,000 | 84 | 0.170% | 510 |
+| 2004 | 50,000 | 119 | 0.241% | 671 |
+| 2005 | 50,000 | 186 | 0.378% | 814 |
+| 2006 | 50,000 | 248 | 0.505% | 854 |
+| 2007 | 50,000 | 556 | 1.122% | 426 |
+| 2008 | about 50,000 | 678 | 1.358% | 78 |
+| 2009 | about 50,000 | 102 | 0.205% | 191 |
+| 2010 | 50,000 | 104 | 0.209% | 317 |
+| 2011 | 50,000 | 110 | 0.223% | 601 |
+| 2012 | 50,000 | 109 | 0.222% | 975 |
+| 2013 | 50,000 | 83 | 0.170% | 1,257 |
+| 2014 | 50,000 | 83 | 0.169% | 834 |
+| 2015 | 50,000 | 65 | 0.134% | 1,462 |
+| 2016 | 50,000 | 75 | 0.151% | 416 |
+| 2017 | 50,000 | 191 | 0.386% | 546 |
+| 2018 | 50,000 | 108 | 0.217% | 160 |
+| 2019 | 50,000 | 1,162 | 2.328% | 88 |
+| 2020 | 50,000 | 628 | 1.258% | 97 |
+| 2021 | 50,000 | 192 | 0.385% | 81 |
+| 2022 | 50,000 | 340 | 0.682% | 167 |
+| 2023 | 50,000 | 313 | 0.628% | 155 |
+| 2024 | 50,000 | 287 | 0.576% | 191 |
+| 2025 | 50,000 | 70 | 0.337% | 29,220 |
+| 2026 | 25,000 | none known | n/a | 25,000 |
 
-Known outcomes and defaults by split: train 984,902 and 3,779; calibration 99,673 and 532; test 99,498 and 601.
+Known outcomes and defaults by split: train 985,521 and 3,779; calibration 99,752 and 532; test 99,654 and 600.
+
+The table is the build after the independent review (fe4ec0b), which corrected the outcome rule (ADR-016). The 2025 rate covers only the loans whose first 12 months were over by June 2026, so it isn't a rate for the whole year. The two years marked "about" hold a few loans whose ID belongs to the next year.
 
 ## Stubs in place
 
@@ -144,7 +146,7 @@ No stubs remain ("Stubs in place" above). `grep -rn "shortcut:" java py scripts`
 
 ### ADRs
 
-001 monorepo; 002 JSON on Kafka; 003 Kafka Streams; 004 the ONNX boundary; 005 HistGradientBoosting with calibration outside ONNX; 006 synthetic data only; 007 registry-api; 008 exactly-once and UETR dedupe; 009 one feature spec, three implementations; 010 the two-hop topology; 011 the Postgres retrain queue; 012 the rules-only fail-safe; 013 load measurement; 014 stationary account age; 015 Kubernetes.
+001 monorepo; 002 JSON on Kafka; 003 Kafka Streams; 004 the ONNX boundary; 005 HistGradientBoosting with calibration outside ONNX; 006 synthetic data only; 007 registry-api; 008 exactly-once and UETR dedupe; 009 one feature spec, three implementations; 010 the two-hop topology; 011 the Postgres retrain queue; 012 the rules-only fail-safe; 013 load measurement; 014 stationary account age; 015 Kubernetes; 016 the credit default model.
 
 ### Acceptance checks for M0 to M10 (spec §14)
 
@@ -160,7 +162,7 @@ No stubs remain ("Stubs in place" above). `grep -rn "shortcut:" java py scripts`
 | M7 | Results files for every profile with hardware; kill test passes; latency targets met or the real numbers logged and Anirud told | Passed, with the p99 target missed and logged (Open 9, 10) | "M7 Load, metrics and dashboards", "M7 follow-up" | 63c9b89, 2901c1e, 97cb5df |
 | M8 | The drift demo runs unattended from a clean clone; every §11.5 output logged; the promoted challenger passes a full validation | Passed at 0729937 and 9141cf0, and again at 01eb125 (exit 0, v2 passed its full validation) | "M8 Monitoring and the challenger loop", "Full demo with the features.v2 challenger", this entry | 0729937, 9141cf0, 01eb125 |
 | M9 | The definition of done (§1.3) holds | §1.3's five items hold: `make demo` passed from a clean clone at 01eb125; M0 to M8 pass in this table; the §15.1 numbers are above; `docs/experience-points.md` exists; every CI job is green on `main` (01eb125, e2e at 033dc65). `make demo-smoke` failed at 01eb125 (Open 25) and passed at 1239d35 on the doubled smoke world; `make k8s-demo` passed again with the final-review chart changes. Done | "M9 Kubernetes and final polish", this entry | 01eb125 |
-| M10 | Optional credit default model | Not done: it needs Anirud to register for and download the Freddie Mac dataset | none | none |
+| M10 | Optional credit default model: Tier 2, batch only, the same suite and report, `make demo-m10` | Passed: `make demo-m10` ran three times, exit 0 each time, and validated a scorecard and a gradient boosting model at Tier 2. Both final versions failed validation and were rejected, which is the result, not a fault in the workbench | "M10 Credit default model" | fe4ec0b |
 
 ## 2026-12-19 · Full demo with the features.v2 challenger
 - Done: `rg-train run --feature-spec` (the stationary-age design named it, but it was never added), and `scripts/demo.py` trains v1 with `--feature-spec v1`, so v1 keeps v1 features and the worker's challenger trains on v2 (9141cf0). A first attempt trained v1 on v2 by default and was stopped after 72 minutes, on Anirud's call.
@@ -216,6 +218,52 @@ No stubs remain ("Stubs in place" above). `grep -rn "shortcut:" java py scripts`
 - Final review (21 Dec 2026, an independent reviewer on `main` at 90669e0): nothing Critical; one Important (the README and runbook still showed `demo-smoke` as working) and 15 Minor. Fixed in 8f28365: scorer startup probe 240 s (an attempt can wait out three 10 s registry timeouts), `automountServiceAccountToken: false` on every pod and checked by the chart check, credentials written as JSON, the port-forward and `kubectl wait` races in the k8s scripts, a test that only a version's latest approval counts for `rg-wb due`, and runbook corrections. Deferred: pod `securityContext` and NetworkPolicies (named in the threat model), image tags by commit, a context test for `ModelSync` start order, `manifest.json` and `timeline.json` of the Task 10 runs (the clone was removed before they were kept).
 - Open 25 closed (Anirud chose a bigger smoke world): see the Open list. `make demo-smoke` at 1239d35 passed in 2,090 s; docs/demo-script.md has the run.
 - `make k8s-demo` after the chart changes (21 Dec 2026, 1239d35 plus uncommitted doc edits, load average about 7 at the start from offline training): passed in 342 s from no cluster, seed 1797871682, 145,767 payments, rollout 47.4 s, 0 lost, 0 duplicates, an empty DLQ, no restarts, longest pause 2.9 s; `make k8s-down` exit 0.
+
+## 2026-12-21 · M10 Credit default model at Tier 2
+
+- Done: `rg_credit` (the Freddie Mac loader, the 12-month default flag, 18 `credit1` features, a weight-of-evidence scorecard as champion and a gradient boosting challenger); the workbench's credit domain (dataset, baselines, report wording, limitations); Tier 2 validation; guards that keep a credit version out of deployment; `rg-wb model list`; `make demo-m10`; ADR-016.
+- Result: **both final versions failed validation and were rejected.** No threshold, seed or model setting was changed in response.
+  - The scorecard (v7) failed CAL-001: its calibration intercept is 0.802 against a limit of 0.5 either side of zero. Its slope, 1.181, is inside the range.
+  - The gradient boosting model (v8) failed PERF-003: the top of its PR-AUC interval, 0.02676, is below the logistic baseline's 0.02715.
+  - Neither model clearly beats plain logistic regression, whose PR-AUC is the highest of the three. All three beat the fixed rules.
+- Freddie Mac loan data, Release 48, test years 2023 and 2024 (99,654 loans, 600 defaults), Apple M5 Pro, 15 cores, commit fe4ec0b, dataset sha256 `af313af9...`:
+
+| | Scorecard v7 | Gradient boosting v8 | Logistic regression | Fixed rules |
+| --- | --- | --- | --- | --- |
+| PR-AUC [95% interval] | 0.02539 [0.02141, 0.03130] | 0.02208 [0.01886, 0.02676] | 0.02715 [0.02300, 0.03297] | 0.00871 [0.00772, 0.00961] |
+| ROC-AUC | 0.8017 | 0.7857 | 0.7949 | 0.6269 |
+| Referred, calibration years (limit 5%) | 4.61% | 0.96% | 1.33% | n/a |
+| Referred, test years | 6.19% | 1.71% | 1.54% | 32.77% |
+| Recall | 30.83% | 9.50% | 12.00% | 58.00% |
+| Precision | 3.00% | 3.34% | 4.69% | 1.07% |
+| Calibration slope, intercept | 1.181, 0.802 | 0.967, -0.170 | 0.954, -0.155 | n/a |
+
+| Test | Scorecard v7 | Gradient boosting v8 |
+| --- | --- | --- |
+| DATA-001 to DATA-005 | PASS, all 0 | PASS, all 0 |
+| PERF-001 | PASS 0.02141 | PASS 0.01886 |
+| PERF-002 | PASS 0.7767 | PASS 0.7633 |
+| PERF-003 | PASS 0.0313 | **FAIL 0.02676** (needs 0.02715) |
+| PERF-004 | PASS 0.2093 | WARN 0.02941 |
+| CAL-001 | **FAIL** (intercept 0.802) | PASS 0.9668 |
+| CAL-002 | WARN 0.005924 | WARN 0.00594 |
+| STAB-001 | WARN 0.1102 | PASS 0.01766 |
+| STAB-002 | WARN 0.8402 (`is_purchase`) | WARN 0.8402 (`is_purchase`) |
+| EXPL-001 | PASS 0.2734 | PASS 0.2341 |
+| PAR-001 | PASS 3.18e-09 | PASS 4.46e-07 |
+| DOC-001 | PASS 0 | PASS 0 |
+| ROB-001, ROB-002, OPS-001 | NA, not required at Tier 2 | the same |
+| EXPL-002, PAR-002 | NA, batch only: no Java scorer | the same |
+| FAIR-001 | NA, no protected characteristics in the data | the same |
+
+- The gradient boosting result is fragile. Before the outcome rule was corrected (fewer than 1,000 more loans with a known outcome in the years used), the same settings gave versions v4 and v6, whose interval reached 0.02784 against a baseline of 0.02712. They passed and were approved. That approval rests on the old rule: the current dataset no longer matches theirs. They're still APPROVED in the local inventory (see Open 26).
+- The 5% referral limit applies to the calibration years. The scorecard went over it on the test years (6.19%). The gradient boosting model's calibrated scores come in steps, and the next step down would refer 5.69%, over the limit, so it refers only 0.96%.
+- Demo timings (Apple M5 Pro, plugged in): 319 s and 248 s at 0fc9409's script with the first dataset, and 254 s at fe4ec0b, which includes building the dataset.
+- Independent review: a fresh agent read the whole branch at afa9fd5 and found nothing critical, 5 important points and 6 minor ones. Fixed, with a failing test first where code changed: the workbench trusted the developer's as-of date, quarter count and role; small counts could be worked back from the scorecard's weights and one chart; the report left out the 5% limit, the fixed rules and `rate_spread`'s look-ahead; two outcome cases were wrong; the demo's start step failed. It also led to better charts for rare events.
+- Problem found on the way: `docker compose up --wait` counts a one-shot container's clean exit as a failure, so the demo stopped at step 2. `demo-m10.sh` and `demo-m5.sh` now run that step on its own. The `demo-m5.sh` fix hasn't been run, because that demo empties the inventory.
+- Checks at fe4ec0b plus these docs: `make check` clean, `make py-test` 840 passed, `make java-test` 224 tests with 0 failures. fraud_gbm v9, validated in two scratch databases by `main` at de649ad and by this branch, gave the same 22 statuses and the same report data. Only the start time, the OPS-001 latency (0.0113 and 0.0115 ms) and the new `domain` field differ.
+- Not run: `make demo-m5` and `make demo-smoke` on this branch, and CI, because the branch isn't pushed.
+- Stubs in place: none.
 
 ## Open
 
@@ -284,6 +332,7 @@ No stubs remain ("Stubs in place" above). `grep -rn "shortcut:" java py scripts`
 23. Closed (ADR-014, 16 Dec 2026): features.v2 caps both ages at 14 days, and the worker trains A3 alone on it, so no recent payment trains as legitimate. The text below is the original note. The retrain worker's challenger trains recent payments without a fraud label as legitimate, so later-labelled fraud is training noise: 7,849 structuring payments in the full world as of sim-day 116. The recent legitimate rows are there because account age counts calendar days in this world (ADR-011, A12). Making the age features stationary is proposed follow-up work.
 24. The workbench rebuilds a version's dataset and requires its hash to match the one training recorded (`rg_wb/evidence.py:158`). `log1p`'s last bit differs between macOS on Apple silicon and x86_64 Linux (M9 Task 2), so a model trained on one platform and validated on the other would fail that check. Not measured: whether the Linux arm64 containers on this laptop agree with macOS. A fix changes how features are computed, so Anirud decides.
 25. `make demo-smoke` fails at 01eb125 (21 Dec 2026, M9 Task 10): the retrain worker's v2, trained on A3 alone with features.v2 on the 111-day smoke world, fails CAL-001 with slope 0.7979 against the 0.8 floor, and the demo stops on sim-day 99. Its training run records the same slope. The full world's v2 passes CAL-001 at 0.997. The smoke demo last ran at 3bccc2f, before af67f12 changed the worker's rule, so it hadn't run since. Fixing it changes a threshold, the smoke world or the worker's training rule, so Anirud decides. Reproduced offline on 21 Dec 2026 (the stored smoke world, same config hash; `rg_train.run.run` with the worker's arguments, as-of day 99; 140 s a run on the M5 Pro): slope 0.79795, the same to five digits. The same data with other seeds gives 0.744 (seed 1), 0.854 (seed 2) and 0.855 (seed 3), and the pre-af67f12 rule (A8 negatives on, seed 20270104) gives 0.877. So on the smoke world the slope varies by about ±0.06 with the seed alone and straddles the 0.8 floor; the worker's rule moved it, but the main cause is the small world, not a defect. The full world's v2 gave 0.997. **Closed 21 Dec 2026 (Anirud chose a bigger smoke world):** 1239d35 doubles the smoke world's accounts, mule rings and drift strength. Offline, four seeds gave 0.817 to 0.844 as of sim-day 95 and 0.997 as of 99. `make demo-smoke` at 1239d35 passed in 2,090 s (v1 CAL-001 0.8124, v2 0.8261, released on 95, champion on 98, 0 lost and 0 duplicates across the swap, structuring recall 0.049 to 0.929; docs/demo-script.md). Left as is: v1 on v1 features gives 0.649 and 0.664 on two other seeds on this world, so its smoke pass depends on the demo's fixed seed, and both models pass CAL-001 by under 0.03.
+26. No credit version should be used as it stands. The latest two, v7 and v8, failed validation. v4 and v6 are still APPROVED in the local inventory, but they were trained before the outcome rule was corrected, so a new validation would report a dataset mismatch. Nothing can deploy them. Anirud decides whether to retire them (`rg-wb retire`) and whether to work on calibration for a next version.
 
 ## 2026-11-30 · M0 Bootstrap
 
