@@ -1,0 +1,6 @@
+apiVersion: v2
+name: railguard
+description: Railguard on kind (spec 12.5). Synthetic data, one laptop. Design in docs/adr/015-kubernetes.md.
+type: application
+version: 0.1.0
+appVersion: "m9"
