@@ -28,7 +28,8 @@ validator=$(setting rg_validator_identity)
 
 echo
 echo "== 2. The inventory: start Postgres and the object store, keep what's in them, migrate"
-$compose up -d --wait postgres objectstore objectstore-init
+$compose up -d --wait postgres objectstore
+$compose run --rm -T objectstore-init  # one-shot: with --wait, its clean exit counts as a failure
 uv run rg-wb db upgrade
 register() { # name, materiality, complexity, purpose
   uv run rg-wb model list | grep "^$1  " > /dev/null \
