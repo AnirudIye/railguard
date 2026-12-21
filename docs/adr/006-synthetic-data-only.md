@@ -2,6 +2,8 @@
 
 Status: accepted, 1 Dec 2026 (M2)
 
+Note, 21 Dec 2026: this decision still holds for payments and fraud. M10's batch credit model uses Freddie Mac's public loan data instead: [ADR-016](016-credit-default-model.md).
+
 ## Context
 
 Railguard scores payments for fraud and validates the model that does it. Both halves need payments, accounts and fraud labels. Real bank data is out of scope (spec §1.2): there is no bank to get it from, it would carry customers' personal information, and a portfolio project can't hold it safely. Public fraud datasets don't fit either. They are card transactions or anonymised feature columns, not account-to-account instant payments with payees, institutions and remittance text, and none of them have the delayed, incomplete labels this project is about.
