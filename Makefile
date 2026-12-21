@@ -13,7 +13,7 @@ endif
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
 	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7 demo demo-smoke \
-	k8s-up k8s-down
+	k8s-up k8s-down k8s-demo demo-m9
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -175,3 +175,9 @@ k8s-up:
 # Deletes the cluster and its volumes.
 k8s-down:
 	scripts/k8s-down.sh
+
+# Scorer rolling update during a replay; fails on any lost or duplicate decision (spec 12.5).
+k8s-demo: k8s-up
+	scripts/k8s-demo.sh
+
+demo-m9: k8s-demo
