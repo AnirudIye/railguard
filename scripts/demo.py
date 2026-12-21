@@ -58,8 +58,10 @@ WAIT_S = 600  # the wait for the monitor's logs: 10 minutes without a new row
 # The smoke world: dev.yaml's population and fraud, long enough to train on (an as-of day needs
 # 14 warm-up + 15 + 30 maturity days, rg_train.dataset.Splits; at as-of 66, 8 train days, v1
 # failed CAL-001, so 80 gives 22) and to tell the whole story, with full.yaml's drift strength
-# (Task 4) from a day the world reaches.
-SMOKE = {"days": 111, "live_start": 80, "drift_start": 81, "extra_proceeds_per_day": 16}
+# (Task 4) from a day the world reaches. Population, mule rings and drift strength are doubled
+# (Open 25): at dev.yaml's size the worker's v2 calibration slope ranged 0.744 to 0.855 across
+# seeds against CAL-001's 0.8 floor; at twice the size it was 0.997 on all four seeds tried.
+SMOKE = {"days": 111, "live_start": 80, "drift_start": 81, "extra_proceeds_per_day": 32, "scale": 2}
 
 
 class DemoError(Exception):
@@ -272,6 +274,9 @@ class Demo:
         raw = yaml.safe_load(self.config.read_text())
         if self.smoke:
             raw["days"] = SMOKE["days"]
+            for key in ("retail", "business", "new_accounts_per_day"):
+                raw["accounts"][key] *= SMOKE["scale"]
+            raw["fraud"]["mule_rings"] *= SMOKE["scale"]
             raw["drift"].update(
                 start_day=SMOKE["drift_start"],
                 extra_proceeds_per_day=SMOKE["extra_proceeds_per_day"],
