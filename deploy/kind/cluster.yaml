@@ -1,0 +1,16 @@
+# Railguard on kind (spec 12.5, ADR-015): one control plane and one worker. The node image is
+# kind 0.33.0's default, pinned by digest (ADR-015 D2).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: railguard
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraPortMappings:
+      # Kafka's EXTERNAL listener (NodePort 30094), advertised to rg-sim and rg-load as 127.0.0.1:9094.
+      - containerPort: 30094
+        hostPort: 9094
+        listenAddress: 127.0.0.1
+        protocol: TCP

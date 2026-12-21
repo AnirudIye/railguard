@@ -12,7 +12,8 @@ export UV_ENV_FILE := $(CURDIR)/deploy/macos-uv.env
 endif
 
 .PHONY: bootstrap check py-test java-test test up down reset sim replay tail e2e e2e-kill demo-m0 demo-m1 demo-m2 demo-m3 report train fixture parity demo-m4 \
-	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7 demo demo-smoke
+	validate approve promote retire demo-m5 demo-m6 inventory-reset kafka-reset load demo-m7 demo demo-smoke \
+	k8s-up k8s-down
 
 bootstrap:
 	uv sync --all-packages --locked
@@ -166,3 +167,11 @@ parity:
 	uv run rg-features export-fixture --run data/runs/fixture-dev --from-day 15 --count 50000 \
 		--out java/scorer/build/fixtures/slice-50k
 	cd java && $(GRADLE) --console=plain :scorer:parityTest
+
+# Railguard on a local kind cluster (spec 12.5, ADR-015). Stop the compose stack first (make down).
+k8s-up:
+	scripts/k8s-up.sh
+
+# Deletes the cluster and its volumes.
+k8s-down:
+	scripts/k8s-down.sh
