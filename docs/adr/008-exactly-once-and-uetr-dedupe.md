@@ -16,7 +16,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 
 - **Exactly-once v2.** Kafka Streams runs with `processing.guarantee=exactly_once_v2`. Consumed offsets, state-store changelogs and output records commit in one transaction, so a crash can't produce a duplicate or lost decision.
 - **UETR dedupe.** A persistent RocksDB key-value store, `uetr-seen`, maps each UETR to its event time and is backed by a compact changelog. A UETR already in the store is dropped and counted in `railguard_duplicates_dropped`.
-  - A punctuator running on stream time deletes entries more than 7 days older than stream time, once a simulated day (every simulated hour until 21 Dec 2026).
+  - Once a simulated day (every simulated hour until 21 Dec 2026), a scan deletes the entries that are more than 7 days old. It takes the time from the middle date of every 1,001 payments on the partition. Kafka Streams' own stream time is the latest date it has seen, and until 22 Dec 2026 that set the scan: one payment dated 2999 made its partition forget every UETR, and no scan ran after it.
   - There are no windowed stores: their changelogs use time-based deletion, which breaks on simulated timestamps (ADR-002).
 - **Rejections never crash the stream.** Values are read as raw bytes, so deserialization can't fail, and every problem becomes a DLQ record inside the topology.
 - **DLQ classification order.** The first failing check decides the code:

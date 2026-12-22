@@ -7,12 +7,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.kafka.streams.KeyValue;
-import org.apache.kafka.streams.processor.Cancellable;
-import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
@@ -21,13 +20,19 @@ import org.apache.kafka.streams.state.KeyValueStore;
 
 /**
  * Drops any payment whose UETR was already seen in the retention window (spec 9.3, ADR-008). The
- * store maps UETR to event time. Once a simulated day a punctuator evicts entries older than the
+ * store maps UETR to event time. Once a simulated day a scan evicts entries older than the
  * retention, so the store stays bounded and its changelog is compact-only (no windowed store, plan
  * gap G5). It reads the whole store on the stream thread, and a replay passes an hour in seconds,
  * so not more often.
+ *
+ * <p>The day comes from the middle date of each block of payments. Kafka Streams' own clock is the
+ * latest date it has ever seen, so one payment dated 2999 would empty the store and end the scans.
  */
 public final class UetrDedupeProcessor
     implements Processor<String, PaymentEvent, String, PaymentEvent> {
+
+  static final int BLOCK = 1_001;
+  private static final long DAY_MS = Duration.ofDays(1).toMillis();
 
   private final Timer stageTimer;
 
@@ -39,7 +44,9 @@ public final class UetrDedupeProcessor
   private long lastKept; // this task's share of entriesKept
   private ProcessorContext<String, PaymentEvent> context;
   private KeyValueStore<String, Long> seen;
-  private Cancellable scan;
+  private final long[] dates = new long[BLOCK];
+  private int filled;
+  private long nextScan;
 
   /**
    * entriesKept is shared by every task's processor, so the gauge sums the stores on this instance:
@@ -63,9 +70,8 @@ public final class UetrDedupeProcessor
   public void init(ProcessorContext<String, PaymentEvent> context) {
     this.context = context;
     this.seen = context.getStateStore(storeName);
-    this.scan =
-        context.schedule(
-            Duration.ofDays(1), PunctuationType.STREAM_TIME, this::evictOlderThanRetention);
+    this.filled = 0;
+    this.nextScan = Long.MIN_VALUE;
   }
 
   @Override
@@ -82,11 +88,21 @@ public final class UetrDedupeProcessor
     } finally {
       stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
     }
+    dates[filled++] = record.timestamp();
+    if (filled == BLOCK) {
+      filled = 0;
+      Arrays.sort(dates);
+      long now = dates[BLOCK / 2];
+      if (now >= nextScan) {
+        evictOlderThanRetention(now);
+        nextScan = now + DAY_MS;
+      }
+    }
   }
 
-  private void evictOlderThanRetention(long streamTimeMs) {
+  private void evictOlderThanRetention(long now) {
     long started = System.nanoTime();
-    long cutoff = streamTimeMs - retentionMs;
+    long cutoff = now - retentionMs;
     List<String> expired = new ArrayList<>();
     long kept = 0;
     try (KeyValueIterator<String, Long> entries = seen.all()) {
@@ -105,13 +121,9 @@ public final class UetrDedupeProcessor
     evictionTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
   }
 
-  /**
-   * A closed task (rebalance, thread replacement) takes its share out of the gauge. Kafka Streams
-   * may call init on this processor again, and never drops the old scan itself.
-   */
+  /** A closed task (rebalance, thread replacement) takes its share out of the gauge. */
   @Override
   public void close() {
-    scan.cancel();
     entriesKept.addAndGet(-lastKept);
     lastKept = 0;
   }
