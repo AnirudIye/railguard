@@ -45,4 +45,15 @@ class UetrDedupeProcessorTest {
     b.close();
     assertThat(kept.get()).isZero();
   }
+
+  /** Kafka Streams never drops the old schedule, so a revived task would scan its store twice. */
+  @Test
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  void aRevivedTaskScansOnceADay() {
+    MockProcessorContext<?, ?> ctx = new MockProcessorContext<>();
+    UetrDedupeProcessor p = task(new SimpleMeterRegistry(), new AtomicLong(), 1, ctx);
+    p.close();
+    p.init((MockProcessorContext) ctx);
+    assertThat(ctx.scheduledPunctuators()).filteredOn(s -> !s.cancelled()).hasSize(1);
+  }
 }

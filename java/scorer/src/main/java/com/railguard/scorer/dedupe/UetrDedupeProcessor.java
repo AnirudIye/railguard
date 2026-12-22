@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.kafka.streams.KeyValue;
+import org.apache.kafka.streams.processor.Cancellable;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -38,6 +39,7 @@ public final class UetrDedupeProcessor
   private long lastKept; // this task's share of entriesKept
   private ProcessorContext<String, PaymentEvent> context;
   private KeyValueStore<String, Long> seen;
+  private Cancellable scan;
 
   /**
    * entriesKept is shared by every task's processor, so the gauge sums the stores on this instance:
@@ -61,8 +63,9 @@ public final class UetrDedupeProcessor
   public void init(ProcessorContext<String, PaymentEvent> context) {
     this.context = context;
     this.seen = context.getStateStore(storeName);
-    context.schedule(
-        Duration.ofDays(1), PunctuationType.STREAM_TIME, this::evictOlderThanRetention);
+    this.scan =
+        context.schedule(
+            Duration.ofDays(1), PunctuationType.STREAM_TIME, this::evictOlderThanRetention);
   }
 
   @Override
@@ -102,9 +105,13 @@ public final class UetrDedupeProcessor
     evictionTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
   }
 
-  /** A closed task (rebalance, thread replacement) takes its share out of the gauge. */
+  /**
+   * A closed task (rebalance, thread replacement) takes its share out of the gauge. Kafka Streams
+   * may call init on this processor again, and never drops the old scan itself.
+   */
   @Override
   public void close() {
+    scan.cancel();
     entriesKept.addAndGet(-lastKept);
     lastKept = 0;
   }
