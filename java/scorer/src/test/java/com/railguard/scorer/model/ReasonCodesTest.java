@@ -89,9 +89,16 @@ class ReasonCodesTest {
             List.of("NEW_PAYEE", "NIGHT_TIME")),
         Arguments.of("a value that lowers the score", Map.of("amount_log", 1.0), List.of()),
         Arguments.of("above the median, not $1,000", Map.of("amount_log", 5.0), List.of()),
-        Arguments.of("past $1,000", Map.of("amount_log", 9.0), List.of("AMOUNT_HIGH")),
+        Arguments.of(
+            "exactly $1,000", Map.of("amount_log", Math.log1p(1_000)), List.of("AMOUNT_HIGH")),
+        Arguments.of("a cent under $1,000", Map.of("amount_log", Math.log1p(999.99)), List.of()),
         Arguments.of("paid before, if rarely", Map.of("pair_count_90d", 5.0), List.of()),
+        Arguments.of("not paid for 90 days", Map.of("pair_count_90d", 0.0), List.of("NEW_PAYEE")),
         Arguments.of("under twice the usual", Map.of("dbt_amount_ratio_median", 1.5), List.of()),
+        Arguments.of(
+            "exactly twice the usual",
+            Map.of("dbt_amount_ratio_median", 2.0),
+            List.of("AMOUNT_VS_HISTORY")),
         Arguments.of(
             "never paid before", Map.of("pair_secs_since_last", -1.0), List.of("NEW_PAYEE")),
         Arguments.of("never received", Map.of("dbt_secs_since_last_in", -1.0), List.of()),

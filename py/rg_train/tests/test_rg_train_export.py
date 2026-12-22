@@ -157,9 +157,12 @@ WEIGHTS = {"dbt_new_payee": 9.0, "is_night": 5.0, "pair_count_90d": -0.7, "amoun
          ["NEW_PAYEE", "NIGHT_TIME"]),  # hour_local is first and has no code: not replaced
         ({"amount_log": 1}, []),  # a value that lowers the score is no reason
         ({"amount_log": 5}, []),  # above the median, but not $1,000
-        ({"amount_log": 9}, ["AMOUNT_HIGH"]),
+        ({"amount_log": np.log1p(1_000)}, ["AMOUNT_HIGH"]),
+        ({"amount_log": np.log1p(999.99)}, []),
         ({"pair_count_90d": 5}, []),  # below the median, but not a new payee
+        ({"pair_count_90d": 0}, ["NEW_PAYEE"]),
         ({"dbt_amount_ratio_median": 1.5}, []),
+        ({"dbt_amount_ratio_median": 2}, ["AMOUNT_VS_HISTORY"]),
         ({"pair_secs_since_last": -1}, ["NEW_PAYEE"]),  # never paid before
         ({"dbt_secs_since_last_in": -1}, []),  # never received: not fast forwarding
         ({"dbt_secs_since_last_in": 60}, ["FAST_FORWARDING"]),

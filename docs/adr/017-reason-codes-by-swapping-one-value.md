@@ -20,13 +20,13 @@ The feature files stay frozen. Their `reason_code` fields no longer reach a deci
 
 ## Result
 
-`fraud_gbm` v9, synthetic data. The held test payments were looked at while the rule was chosen, so these aren't blind results. On 5,000 held validation payments the new rule gave 98.1% agreement and 86.7% overlap, close to the test figures. A later version's validation is the first independent check. Timings are from one Apple M5 Pro laptop, on battery.
+`fraud_gbm` v9, synthetic data. The held test payments were looked at while the rule was chosen, so these aren't blind results. On 5,000 held validation payments the new rule gave 98.1% agreement and 87.2% overlap, close to the test figures. A later version's validation is the first independent check. Timings are from one Apple M5 Pro laptop, on battery.
 
 | Held test payments | Agreement (EXPL-002) | Overlap | No reason given |
 | --- | --- | --- | --- |
 | Old rule | 21.0% | not measured | 51.6% |
-| New rule | 98.3% | 86.5% | 0% |
-| `QUIET_PAYEE` for every payment | 100% | 43.6% | 0% |
+| New rule | 98.3% | 86.8% | 0% |
+| `QUIET_PAYEE` for every payment | 100% | 43.7% | 0% |
 
 Read the last row before quoting 98.3%. SHAP gives almost every held payment `QUIET_PAYEE`, so the agreement is easy to reach, and the overlap is the number that shows the scorer does better than a constant answer. The first row used the old code names, the other two the new table, so the rows show the change in what a decision says, not only in how features are picked.
 
@@ -43,4 +43,6 @@ Cost: 26 scores instead of 1, a median of 0.041 ms and a p99 of 0.054 ms against
 
 - One value at a time misses pairs of values that matter only together.
 - A code means "compared with a typical legitimate payment", not "suspicious by itself".
+- "Typical" is the median over payments, and a few busy payees receive most of them, so `QUIET_PAYEE` fits most ordinary people's accounts. Spec §9.5 says what each code claims.
 - Decisions logged before this change keep their old codes.
+- Upgrade the monitor before the scorer. An older monitor refuses the two new codes and drops those decisions. On an existing kind cluster, run `make k8s-down`, then `make k8s-up`, because a rerun replaces only the scorer.

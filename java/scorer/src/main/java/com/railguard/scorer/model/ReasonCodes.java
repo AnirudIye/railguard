@@ -14,8 +14,8 @@ import java.util.stream.Stream;
  * Reason codes (spec 9.5, ADR-017): what raised the model's score for one payment. For each feature
  * the payment is scored again with that one value at its median on legitimate training payments;
  * the 3 features whose own values raised the score most give their codes. A code is always true of
- * the payment (reason-codes.v1.yaml), so a feature with nothing true to say gives none, and the
- * next one doesn't take its place. rg_train.codes is the Python copy.
+ * the value it is given for (reason-codes.v1.yaml), so a feature with nothing true to say gives
+ * none, and the next one doesn't take its place. rg_train.codes is the Python copy.
  */
 public final class ReasonCodes {
 

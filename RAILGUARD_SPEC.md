@@ -787,7 +787,23 @@ Exact SHAP values aren't available from an ONNX tree ensemble inside the service
 
 The workbench measures how often these codes agree with the codes of exact SHAP's top 3 features on held test payments (test EXPL-002). That agreement rate goes in the report and is never overstated: the report also gives the overlap of the two lists, and what one constant code would score.
 
-Reason codes: `AMOUNT_HIGH`, `AMOUNT_LOW` (less than a typical payment), `AMOUNT_VS_HISTORY`, `NEW_PAYEE`, `NEW_PAYEE_HIGH_AMOUNT`, `MANY_NEW_PAYEES`, `BURST_OUTGOING`, `FAST_FORWARDING` (money in, then out quickly), `PAYEE_FAN_IN`, `QUIET_PAYEE` (the payee receives fewer payments, or from fewer people, than a typical payee), `YOUNG_ACCOUNT`, `YOUNG_PAYEE`, `NIGHT_TIME`, `ROUND_AMOUNT`, `REMITTANCE_KEYWORD`.
+The reason codes, and what each one claims when the model gives it. "Typical" means the median over legitimate training payments, so for a payee it's the payee of a typical payment. A few busy payees receive most payments, and by this measure an ordinary person's account is quiet.
+
+| Code | What it claims |
+| --- | --- |
+| `AMOUNT_HIGH` | $1,000 or more, and more than a typical payment |
+| `AMOUNT_LOW` | Less than a typical payment |
+| `AMOUNT_VS_HISTORY` | At least twice the payer's usual amount |
+| `NEW_PAYEE` | The payer hasn't paid this payee in the last 90 days |
+| `MANY_NEW_PAYEES` | The payer paid at least two new payees in the last 24 hours |
+| `BURST_OUTGOING` | The payer made more payments, or paid more payees, in the last 24 hours than typical, or made another payment in the last hour |
+| `FAST_FORWARDING` | Money may be passing through: the payer received some in the last 24 hours, or the payee sent some in the last hour |
+| `PAYEE_FAN_IN` | The payee receives more payments, or from more people, than typical |
+| `QUIET_PAYEE` | The payee receives fewer payments, or from fewer people, than typical |
+| `YOUNG_ACCOUNT`, `YOUNG_PAYEE` | The payer's, or the payee's, account first appeared at most 14 days ago |
+| `NIGHT_TIME`, `ROUND_AMOUNT`, `REMITTANCE_KEYWORD` | What the feature of that name says (§8.1) |
+
+A code from a rule claims what the rule says instead (§9.6). `NEW_PAYEE_HIGH_AMOUNT` comes only from a rule.
 
 ### 9.6 Rules
 
