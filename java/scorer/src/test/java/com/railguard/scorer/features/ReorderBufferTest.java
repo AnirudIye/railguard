@@ -216,6 +216,17 @@ class ReorderBufferTest {
   }
 
   @Test
+  void lookingPastTheFirstLeavesInPiecesToo() {
+    for (int i = 0; i < 1_500; i++) {
+      buffer.add(record(HopMessage.Kind.PAYMENT, 200, "%04d".formatted(i)), 1_000);
+    }
+    assertThat(drain(1_000, 50)).isEmpty();
+    long now = 1_000 + ReorderBuffer.GIVE_UP_MS;
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "first"), now);
+    assertThat(drain(now, 50)).hasSize(1_000);
+  }
+
+  @Test
   void aSenderThatStartsAgainFromAnEarlierTimeIsWaitedFor() { // a second replay
     buffer.progress("0/1", 5_000);
     buffer.progress("0/1", 100);

@@ -541,6 +541,8 @@ class ScorerKafkaIntegrationTest {
     try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()));
         Backlog backlog = new Backlog(props)) {
       admin.deleteTopics(List.of(topics.hop2())).all().get();
+      // A look that still sees the topic is retried inside the client and never gets an error.
+      await().until(() -> !admin.listTopics().names().get().contains(topics.hop2()));
       await()
           .during(Duration.ofSeconds(1))
           .atMost(Duration.ofSeconds(10))

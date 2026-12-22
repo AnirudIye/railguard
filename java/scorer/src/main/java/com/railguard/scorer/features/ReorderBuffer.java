@@ -89,7 +89,7 @@ public final class ReorderBuffer {
     senders = Integer.parseInt(sender.substring(sender.indexOf('/') + 1));
   }
 
-  /** The time before which every record is here; the minimum until every sender has reported. */
+  /** Nothing new can come from before this time; the minimum until every sender has reported. */
   long complete() {
     return progress.size() < senders ? Long.MIN_VALUE : Collections.min(progress.values());
   }

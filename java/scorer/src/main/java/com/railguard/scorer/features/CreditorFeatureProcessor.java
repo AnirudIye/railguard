@@ -111,7 +111,7 @@ public final class CreditorFeatureProcessor
               Duration.ofMillis(reorder.tickMs()),
               PunctuationType.WALL_CLOCK_TIME,
               now -> {
-                progress.report(Long.MIN_VALUE); // its start only: the fan-out reports to hop 2
+                progress.report(Long.MIN_VALUE); // only its start, in case just this task moved
                 buffer.drain(now, reorder.graceMs(), readUntil, this::handle);
               });
     }
