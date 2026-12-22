@@ -6,8 +6,9 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -24,11 +25,14 @@ public final class ModelHolder implements AutoCloseable {
   private final Duration drain;
   private final Map<LoadedModel, Long> leftAt = new HashMap<>(); // nanoTime, guarded by this
   private final ScheduledExecutorService closer =
-      Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "model-drain");
-        t.setDaemon(true);
-        return t;
-      });
+      new ScheduledThreadPoolExecutor(
+          1,
+          r -> {
+            Thread t = new Thread(r, "model-drain");
+            t.setDaemon(true);
+            return t;
+          },
+          new ThreadPoolExecutor.DiscardPolicy()); // after close(), nothing is left to drain
 
   public ModelHolder(MeterRegistry meters, Duration drain) {
     this.drain = drain;
@@ -56,7 +60,8 @@ public final class ModelHolder implements AutoCloseable {
     return Optional.ofNullable(shadow.get());
   }
 
-  // Writers and the close check share a lock, so a check never lands between two slot changes.
+  // Writers and the close check share a lock, so a check sees a slot and its leftAt entry change
+  // together. A model moving between slots is safe because it drains from the last one it left.
   public synchronized void swapChampion(LoadedModel next) {
     retire(champion.getAndSet(next));
   }

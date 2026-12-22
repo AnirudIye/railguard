@@ -135,7 +135,7 @@ public final class Cli {
       if (row.raw() != null) {
         double diff = Math.abs(raw - row.raw());
         maxRaw = Math.max(maxRaw, diff);
-        failed = diff > PAR_002;
+        failed = !(diff <= PAR_002); // a NaN fails
       }
       if (row.calibrated() != null) {
         maxCalibrated = Math.max(maxCalibrated, Math.abs(calibrated - row.calibrated()));

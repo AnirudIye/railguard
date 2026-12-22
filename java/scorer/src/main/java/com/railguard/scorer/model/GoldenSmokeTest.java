@@ -20,7 +20,7 @@ public final class GoldenSmokeTest {
         x[i] = g.features().get(i).floatValue();
       }
       double raw = model.raw(x);
-      if (Math.abs(raw - g.raw()) > 1e-5) {
+      if (!(Math.abs(raw - g.raw()) <= 1e-5)) { // a NaN fails
         failures.add("golden " + g.uetr() + " raw " + raw + " against " + g.raw());
       }
       if (calibrationDisagrees(model, g.raw(), g.calibrated())) {
@@ -36,9 +36,9 @@ public final class GoldenSmokeTest {
     return failures;
   }
 
-  /** The model's calibration of a golden raw score is more than 1e-12 from its golden value. */
+  /** The model's calibration of a golden raw score isn't within 1e-12 of its golden value. */
   public static boolean calibrationDisagrees(
       LoadedModel model, double goldenRaw, double goldenCalibrated) {
-    return Math.abs(model.calibrated(goldenRaw) - goldenCalibrated) > 1e-12;
+    return !(Math.abs(model.calibrated(goldenRaw) - goldenCalibrated) <= 1e-12);
   }
 }

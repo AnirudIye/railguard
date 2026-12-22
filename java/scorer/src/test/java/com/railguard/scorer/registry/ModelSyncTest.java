@@ -151,6 +151,24 @@ class ModelSyncTest {
     assertThat(holder.shadow()).isEmpty();
   }
 
+  /** The inventory has ended the shadow it replaces, so that one mustn't score on. */
+  @Test
+  void refusedShadowEmptiesItsSlot() throws Exception {
+    registry.champion(v1).shadow(v2);
+    sync.syncNow();
+    LoadedModel champion = holder.champion().orElseThrow();
+    LoadedModel old = holder.shadow().orElseThrow();
+    registry.shadow(deployment(3)).tampered.add(3);
+    sync.syncNow();
+    assertThat(holder.shadow()).isEmpty();
+    assertThat(holder.champion()).containsSame(champion);
+    assertThat(refused("sha256")).isEqualTo(1);
+    await().atMost(Duration.ofSeconds(5)).until(old::isClosed);
+    registry.tampered.clear(); // repaired: the next sync takes it
+    sync.syncNow();
+    assertThat(holder.shadow()).get().extracting(m -> m.meta().version()).isEqualTo(3);
+  }
+
   @Test
   void retiringTheChampionMeansRulesOnly() {
     registry.champion(v1);

@@ -4,6 +4,7 @@ import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.model.GoldenSmokeTest;
 import com.railguard.scorer.model.LoadedModel;
 import com.railguard.scorer.model.ModelLoadException;
+import com.railguard.scorer.model.ModelMeta;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -15,8 +16,8 @@ import org.slf4j.LoggerFactory;
 /**
  * The scorer's last line of the approval gate (spec 4.3 step 5; plan D3: registry-api passes bytes
  * through unverified). Refuses, in this order: a status other than APPROVED or DEPLOYED, a sha256
- * that isn't the inventory's, metadata that won't load or doesn't match the bytes, and golden
- * vectors the model gets wrong.
+ * that isn't the inventory's, metadata that won't load, doesn't match the bytes or is another
+ * version's, and golden vectors the model gets wrong.
  */
 // Not final: ModelSyncTest records the models it returns.
 public class ArtifactVerifier {
@@ -57,19 +58,30 @@ public class ArtifactVerifier {
     } catch (ModelLoadException e) {
       throw refuse(d, "meta", e.getMessage());
     }
+    try {
+      check(d, model);
+    } catch (ModelRefusedException e) {
+      model.close();
+      throw e;
+    }
+    return model;
+  }
+
+  private void check(Deployment d, LoadedModel model) throws ModelRefusedException {
+    ModelMeta meta = model.meta();
+    if (!d.modelName().equals(meta.modelName()) || d.version() != meta.version()) {
+      throw refuse(d, "meta", "model_meta.json is for " + meta.modelName() + " v" + meta.version());
+    }
     List<String> failures;
     try {
       failures = GoldenSmokeTest.run(model);
     } catch (RuntimeException e) {
-      model.close();
       throw refuse(d, "smoke_test", "the golden vectors can't be run: " + e.getMessage());
     }
     if (!failures.isEmpty()) {
-      model.close();
       throw refuse(
           d, "smoke_test", String.join("; ", failures.subList(0, Math.min(3, failures.size()))));
     }
-    return model;
   }
 
   private ModelRefusedException refuse(Deployment d, String reason, String detail) {

@@ -92,6 +92,19 @@ class CliTest {
     assertThat(withReasons).isPositive(); // something raised the top-scored golden vectors
   }
 
+  @Test
+  void parityFailsAScoreThatCantBeCompared() throws Exception {
+    ObjectNode meta = (ObjectNode) JSON.readTree(Files.readString(Path.of(META)));
+    ((ObjectNode) meta.get("golden_vectors").get(0)).put("raw", Double.NaN);
+    Path nan = tmp.resolve("model_meta.json");
+    Files.writeString(nan, JSON.writeValueAsString(meta));
+    String out = tmp.resolve("o.jsonl").toString();
+    String[] args = {
+      "parity", "--model", MODEL, "--meta", nan.toString(), "--golden", "--out", out
+    };
+    assertThat(Cli.run(args)).isEqualTo(1);
+  }
+
   /**
    * parity skips the load-time golden smoke test but reaches its verdict: a golden raw score off by
    * more than 1e-5, or a golden calibrated score the table doesn't reproduce within 1e-12, is a

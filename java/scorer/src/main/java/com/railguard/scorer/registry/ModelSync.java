@@ -18,7 +18,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Keeps the champion and shadow slots matching registry-api (spec 4.3 step 5, 9.4; plan D4): on
  * startup, on each lifecycle event and every scorer.model.retry. A registry that can't answer
- * changes nothing; a refused model leaves its slot as it was; no champion means rules only.
+ * changes nothing; a refused champion leaves the current one serving; a refused shadow leaves its
+ * slot empty, because the inventory has ended the one before it; no champion means rules only.
  */
 public final class ModelSync implements AutoCloseable {
 
@@ -119,7 +120,7 @@ public final class ModelSync implements AutoCloseable {
     LoadedModel nextShadow;
     try {
       nextChampion = target(wantChampion, champion, held, refused);
-      nextShadow = target(wantShadow, shadow, held, refused);
+      nextShadow = target(wantShadow, null, held, refused);
     } catch (RegistryUnavailableException | RuntimeException e) {
       held.stream().filter(m -> m != champion && m != shadow).forEach(LoadedModel::close);
       throw e;
@@ -141,11 +142,11 @@ public final class ModelSync implements AutoCloseable {
   /**
    * The model a slot should hold (null for none): one already held if it is the version wanted, so
    * a promoted shadow is never loaded twice, else a verified download added to {@code held}. A
-   * refusal keeps the slot's current model and isn't retried for the other slot in this sync.
+   * refusal gives {@code ifRefused} and isn't retried for the other slot in this sync.
    */
   private LoadedModel target(
       Optional<Deployment> wanted,
-      LoadedModel current,
+      LoadedModel ifRefused,
       List<LoadedModel> held,
       Set<Deployment> refused)
       throws RegistryUnavailableException {
@@ -159,7 +160,7 @@ public final class ModelSync implements AutoCloseable {
       }
     }
     if (refused.contains(d)) {
-      return current;
+      return ifRefused;
     }
     try {
       LoadedModel loaded =
@@ -168,7 +169,7 @@ public final class ModelSync implements AutoCloseable {
       return loaded;
     } catch (ModelRefusedException e) {
       refused.add(d); // the verifier has logged and counted it
-      return current;
+      return ifRefused;
     }
   }
 
