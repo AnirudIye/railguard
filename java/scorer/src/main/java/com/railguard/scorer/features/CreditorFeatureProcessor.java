@@ -46,6 +46,7 @@ public final class CreditorFeatureProcessor
 
   private final FeatureSpec spec;
   private final ScorerProperties.Reorder reorder;
+  private final Progress.Partitioner toHop2;
   private ReorderBuffer buffer;
   private final Counter late;
   private ProcessorContext<String, HopMessage> context;
@@ -53,21 +54,30 @@ public final class CreditorFeatureProcessor
   private KeyValueStore<Bytes, byte[]> accounts;
 
   CreditorFeatureProcessor(
-      FeatureSpec spec, MeterRegistry meters, ScorerProperties.Reorder reorder) {
+      FeatureSpec spec,
+      MeterRegistry meters,
+      ScorerProperties.Reorder reorder,
+      Progress.Partitioner toHop2) {
     this.reorder = reorder;
+    this.toHop2 = toHop2;
     this.stageTimer = StageTimers.timer(meters, "hop1");
     this.spec = spec;
     this.late = meters.counter("railguard_feature_late_events", "hop", "1");
   }
 
-  /** Adds the processor and its stores (persistent, with changelogs) under parent. */
+  /**
+   * Adds the processor and its stores (persistent, with changelogs) under parent. toHop2 is the
+   * partitioner of the sink it writes to.
+   */
   public static void addTo(
       Topology topology,
       FeatureSpec spec,
       MeterRegistry meters,
       ScorerProperties.Reorder reorder,
+      Progress.Partitioner toHop2,
       String parent) {
-    topology.addProcessor(NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder), parent);
+    topology.addProcessor(
+        NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder, toHop2), parent);
     for (String store : STORES) {
       topology.addStateStore(
           ScorerTopology.persistentStore(store, Serdes.Bytes(), Serdes.ByteArray()), NAME);
@@ -88,16 +98,22 @@ public final class CreditorFeatureProcessor
     this.accounts = context.getStateStore(ACCOUNTS);
     this.buffer = new ReorderBuffer(context.getStateStore(REORDER));
     if (reorder.graceMs() > 0) {
+      Progress progress = new Progress(context, toHop2);
       context.schedule(
           Duration.ofMillis(reorder.tickMs()),
           PunctuationType.WALL_CLOCK_TIME,
-          now -> buffer.drain(now, reorder.graceMs(), this::handle));
+          now -> {
+            buffer.drain(now, reorder.graceMs(), this::handle);
+            progress.report(buffer.complete());
+          });
     }
   }
 
   @Override
   public void process(Record<String, HopMessage> record) {
-    if (reorder.graceMs() > 0) {
+    if (record.value().kind() == HopMessage.Kind.PROGRESS) {
+      buffer.progress(record.key(), record.value().eventMs());
+    } else if (reorder.graceMs() > 0) {
       buffer.add(record, context.currentSystemTimeMs());
     } else {
       handle(record);
@@ -132,7 +148,8 @@ public final class CreditorFeatureProcessor
               record.withKey(e.debtorAccount()).withValue(m.withCreditorFeatures(features)));
           context.forward(record.withKey(creditor).withValue(HopMessage.inflow(e)));
         }
-        case INFLOW -> throw new IllegalStateException("hop 1 never receives INFLOW records");
+        case INFLOW, PROGRESS ->
+            throw new IllegalStateException("hop 1 has no feature work for " + m.kind());
       }
     } finally {
       stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);

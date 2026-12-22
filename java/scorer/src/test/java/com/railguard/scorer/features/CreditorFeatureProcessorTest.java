@@ -76,6 +76,7 @@ class CreditorFeatureProcessorTest {
         FeatureSpec.load(),
         new SimpleMeterRegistry(),
         new ScorerProperties.Reorder(0, 10),
+        new Progress.Partitioner(),
         "in");
     topology.addSink(
         "out",
@@ -148,6 +149,7 @@ class CreditorFeatureProcessorTest {
         FeatureSpec.load(),
         new SimpleMeterRegistry(),
         new ScorerProperties.Reorder(0, 10),
+        new Progress.Partitioner(),
         "in");
     topology.addSink(
         "out",

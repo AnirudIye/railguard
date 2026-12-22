@@ -106,7 +106,9 @@ public final class DebtorFeatureProcessor
 
   @Override
   public void process(Record<String, HopMessage> record) {
-    if (reorder.graceMs() > 0) {
+    if (record.value().kind() == HopMessage.Kind.PROGRESS) {
+      buffer.progress(record.key(), record.value().eventMs());
+    } else if (reorder.graceMs() > 0) {
       buffer.add(record, context.currentSystemTimeMs());
     } else {
       handle(record);
@@ -128,7 +130,8 @@ public final class DebtorFeatureProcessor
           PaymentEvent e = m.payment();
           context.forward(record.withValue(new FeaturedPayment(e, features(e, m, t))));
         }
-        case OUTFLOW -> throw new IllegalStateException("hop 2 never receives OUTFLOW records");
+        case OUTFLOW, PROGRESS ->
+            throw new IllegalStateException("hop 2 has no feature work for " + m.kind());
       }
     } finally {
       stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);

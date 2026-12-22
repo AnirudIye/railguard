@@ -81,7 +81,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 
   M7's latency sweeps (ADR-010) measured a 10 ms commit at commits d2faa87 (9 Dec 2026), d0e6dcb and f2f6ace (both 10 Dec 2026). They measured a 5 ms commit at graces of 30 and 50 ms (d0e6dcb), with the 50 ms grace repeated at f2f6ace, and a 2 ms commit at a 50 ms grace only (d0e6dcb). All used synthetic data on the same laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB), the `sweep` profile (1,000 payments a second for 180 s) and rules-only decisions.
 
-  The 10 ms default stays, with its 100 ms grace. That setting gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace).
+  The 10 ms default stayed until ADR-018 (21 Dec 2026), which halved it: payments no longer wait out the grace, so the commit interval is a larger part of what's left. With the 100 ms grace, 10 ms gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace).
 
   At a 50 ms grace, the mismatch on the 50,000-payment slice was:
   - with a 5 ms commit, 16 payments with a feature off (0.032%, d0e6dcb), but 99 (0.198%, f2f6ace) on the repeat, which is over the 0.1% limit;

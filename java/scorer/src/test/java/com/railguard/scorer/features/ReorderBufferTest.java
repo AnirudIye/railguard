@@ -61,6 +61,29 @@ class ReorderBufferTest {
   }
 
   @Test
+  void whatEverySenderHasPassedLeavesWithoutWaiting() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 300, "c"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    buffer.progress("0/2", 250);
+    assertThat(drain(1_001, 50)).isEmpty(); // sender 1 hasn't reported: it may hold an earlier one
+    buffer.progress("1/2", 200);
+    assertThat(drain(1_002, 50)).containsExactly("a:PAYMENT"); // sender 1 may send more at 200
+    buffer.progress("1/2", 900);
+    assertThat(drain(1_003, 50)).containsExactly("b:PAYMENT");
+    assertThat(buffer.complete()).isEqualTo(250);
+    assertThat(drain(1_060, 50)).containsExactly("c:PAYMENT"); // sender 0 went quiet: the grace
+  }
+
+  @Test
+  void aSenderThatStartsAgainFromAnEarlierTimeIsWaitedFor() { // a second replay
+    buffer.progress("0/1", 5_000);
+    buffer.progress("0/1", 100);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 200, "a"), 1_000);
+    assertThat(drain(1_001, 50)).isEmpty();
+  }
+
+  @Test
   void aPaymentComesBeforeItsOwnActivityRecord() {
     buffer.add(record(HopMessage.Kind.OUTFLOW, 100, "a"), 1_000);
     buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);

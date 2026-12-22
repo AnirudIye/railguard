@@ -96,6 +96,12 @@ class ScorerKafkaIntegrationTest {
 
   private static ScorerStreams streams(Topics topics, String appId, Path stateDir)
       throws IOException {
+    return streams(topics, appId, stateDir, 1, new ScorerProperties.Reorder(0, 10));
+  }
+
+  private static ScorerStreams streams(
+      Topics topics, String appId, Path stateDir, int threads, ScorerProperties.Reorder reorder)
+      throws IOException {
     ScorerProperties props =
         new ScorerProperties(
             new ScorerProperties.Kafka(KAFKA.getBootstrapServers()),
@@ -108,12 +114,12 @@ class ScorerKafkaIntegrationTest {
                 topics.shadow(),
                 "models.lifecycle.v1"),
             Duration.ofDays(7),
-            new ScorerProperties.Streams(true, appId, 1, 100, stateDir.toString(), 500),
+            new ScorerProperties.Streams(true, appId, threads, 100, stateDir.toString(), 500),
             new ScorerProperties.Model(
                 Duration.ofSeconds(30), false, Duration.ofSeconds(30), 6, Duration.ofSeconds(1)),
             new ScorerProperties.Registry(
                 "http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
-            new ScorerProperties.Reorder(0, 10));
+            reorder);
     return new ScorerStreams(
         props,
         new SimpleMeterRegistry(),
@@ -290,6 +296,43 @@ class ScorerKafkaIntegrationTest {
       assertThat(rest).hasSizeGreaterThan(500);
       assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
     }
+  }
+
+  /**
+   * Three partitions and three threads: payments reach each hop from three tasks at once. With a
+   * grace of ten minutes, only the tasks' progress reports can release them, and the features must
+   * be exact. The last few payments, which some partition never passes, stay waiting.
+   */
+  @Test
+  void featuresAreExactAcrossPartitionsWithoutWaitingForTheGrace() throws Exception {
+    Topics topics = createTopics();
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    ScorerStreams scorer =
+        streams(
+            topics,
+            "it-progress-" + UUID.randomUUID(),
+            tmp.resolve("state"),
+            3,
+            new ScorerProperties.Reorder(600_000, 10));
+    Map<String, double[]> byUetr = new HashMap<>();
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions())) {
+      scorer.start();
+      send(producer, topics.inbound(), cases);
+      int most = cases.size() * 95 / 100;
+      await().atMost(Duration.ofMinutes(2)).until(() -> decisions.poll() >= most);
+      for (ConsumerRecord<String, byte[]> r : decisions.records) {
+        byUetr.put(r.key(), OnlineReferenceParityTest.features(MAPPER.readTree(r.value())));
+      }
+    } finally {
+      scorer.stop();
+    }
+    List<ParityFixture.Case> decided =
+        cases.stream().filter(c -> byUetr.containsKey(c.uetr())).toList();
+    List<double[]> actual = decided.stream().map(c -> byUetr.get(c.uetr())).toList();
+    ParityFixture.Report report =
+        ParityFixture.compare(FeatureSpec.load(), decided, actual, OnlineReferenceParityTest.ALL);
+    assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
   }
 
   private static void send(

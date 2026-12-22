@@ -1,6 +1,6 @@
 # ADR-010: Two-hop topology for creditor features, and putting each hop back in event-time order
 
-Status: accepted, 2 Dec 2026 (M4)
+Status: accepted, 2 Dec 2026 (M4). ADR-018 (21 Dec 2026) changed how long a payment waits: the grace is now the limit, and most payments leave a hop as soon as the tasks before it have passed them. The latencies here are from before that change, and so are the defaults of a 10 ms commit and tick.
 
 ## Context
 

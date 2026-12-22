@@ -3,7 +3,10 @@ package com.railguard.scorer.features;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.internals.RecordHeaders;
@@ -17,8 +20,9 @@ import org.apache.kafka.streams.state.KeyValueStore;
  * Puts each hop's input back into event-time order (ADR-010, option 2). Several upstream tasks
  * write to one hop partition, and each one's records become visible only when it commits, so
  * payments to a busy account arrive out of order. Records wait here, keyed by (event time, UETR,
- * kind) with a payment before its own activity record, and leave in that order once the earliest
- * has waited the grace. A record that arrives after later ones have left is still processed, out of
+ * kind) with a payment before its own activity record, and leave in that order once every upstream
+ * task has reported a later time (ADR-018), or once the earliest has waited the grace, when a task
+ * has gone quiet. A record that arrives after later ones have left is still processed, out of
  * order, and the window state counts it as late.
  */
 public final class ReorderBuffer {
@@ -35,8 +39,27 @@ public final class ReorderBuffer {
 
   private boolean scanned;
 
+  /**
+   * Each upstream task's latest report. Not stored: after a restart the grace decides until every
+   * task has reported again.
+   */
+  private final Map<String, Long> progress = new HashMap<>();
+
+  private int senders = Integer.MAX_VALUE;
+
   public ReorderBuffer(KeyValueStore<Bytes, byte[]> store) {
     this.store = store;
+  }
+
+  /** Takes a report from sender, "task/tasks": what it sends from now on is at or after eventMs. */
+  public void progress(String sender, long eventMs) {
+    progress.put(sender, eventMs);
+    senders = Integer.parseInt(sender.substring(sender.indexOf('/') + 1));
+  }
+
+  /** The time before which every record is here; the minimum until every sender has reported. */
+  public long complete() {
+    return progress.size() < senders ? Long.MIN_VALUE : Collections.min(progress.values());
   }
 
   public void add(Record<String, HopMessage> record, long arrivedMs) {
@@ -53,19 +76,22 @@ public final class ReorderBuffer {
   }
 
   /**
-   * Hands every record to handler in key order, as long as the earliest left has waited graceMs;
-   * stops at the first that hasn't, so a late arrival holds back the records after it.
+   * Hands every record to handler in key order, as long as the earliest left is from before {@link
+   * #complete()} or has waited graceMs; stops at the first that neither holds for, so a late
+   * arrival holds back the records after it.
    */
   public void drain(long nowMs, long graceMs, Consumer<Record<String, HopMessage>> handler) {
     if (scanned && floor == null) {
       return;
     }
+    long complete = complete();
     List<KeyValue<Bytes, byte[]>> ready = new ArrayList<>();
     Bytes stop = null;
     try (KeyValueIterator<Bytes, byte[]> it = scanned ? store.range(floor, null) : store.all()) {
       while (it.hasNext()) {
         KeyValue<Bytes, byte[]> kv = it.next();
-        if (ByteBuffer.wrap(kv.value).getLong() > nowMs - graceMs) {
+        boolean mayComeLate = ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
+        if (mayComeLate && ByteBuffer.wrap(kv.value).getLong() > nowMs - graceMs) {
           stop = kv.key;
           break;
         }
