@@ -6,6 +6,7 @@ nor the battery's id gets in.
 """
 
 import json
+import os
 import platform
 import re
 import subprocess
@@ -38,7 +39,8 @@ def _docker() -> dict[str, Any]:
 
 
 def _scorer_container() -> str:
-    labels = ("com.docker.compose.project=railguard", "com.docker.compose.service=scorer")
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "railguard")
+    labels = (f"com.docker.compose.project={project}", "com.docker.compose.service=scorer")
     filters = [arg for label in labels for arg in ("--filter", f"label={label}")]
     return _run("docker", "ps", "-q", *filters).stdout.split()[0]
 

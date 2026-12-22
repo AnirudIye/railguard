@@ -408,6 +408,7 @@ def test_settings_are_the_scorers_effective_values(monkeypatch: pytest.MonkeyPat
         "stream_threads": scorer["streams"]["threads"],
         "commit_interval_ms": 100,  # compose's override, not the file's value
         "reorder_grace_ms": scorer["reorder"]["grace-ms"],
+        "reorder_tick_ms": scorer["reorder"]["tick-ms"],
         "fetch_max_wait_ms": scorer["streams"]["fetch-max-wait-ms"],
     }
 

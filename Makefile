@@ -4,6 +4,9 @@
 # Override to run the wrapper elsewhere, e.g. inside a JDK container when no JDK is installed.
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
+# COMPOSE_PROJECT_NAME=other make up runs a second stack with volumes of its own, one at a time:
+# both use the same ports.
+PROJECT = $(or $(COMPOSE_PROJECT_NAME),railguard)
 
 # WeasyPrint (PDF validation reports) loads pango from Homebrew (`brew install pango`). macOS drops
 # DYLD_* variables when /bin/sh or caffeinate starts, so uv sets the path for Python itself.
@@ -54,17 +57,17 @@ reset:
 # scorer and registry-api go too, so neither keeps a champion or a connection from the old
 # inventory. Run make up after it.
 inventory-reset:
-	@echo "Deleting the inventory: the Postgres and object-store volumes of compose project railguard, shared by every clone on this machine."
-	$(COMPOSE) rm --stop --force postgres objectstore objectstore-init registry-api scorer
-	docker volume rm --force railguard_postgres-data railguard_objectstore-data
+	@echo "Deleting the inventory: the Postgres and object-store volumes of compose project $(PROJECT), shared by every clone on this machine."
+	$(COMPOSE) rm --stop --force -v postgres objectstore objectstore-init registry-api scorer
+	docker volume rm --force $(PROJECT)_postgres-data $(PROJECT)_objectstore-data
 
 # Empties Kafka and the scorer's state (M7 plan D4): deletes only the Kafka and scorer-state volumes,
 # synthetic stream data that a replay regenerates. The inventory (Postgres and the object store)
 # stays, so the champion does too. Run make up after it.
 kafka-reset:
-	@echo "Deleting Kafka's topics and the scorer's state: the kafka-data and scorer-state volumes of compose project railguard, shared by every clone on this machine. The inventory stays."
-	$(COMPOSE) rm --stop --force kafka kafka-init scorer
-	docker volume rm --force railguard_kafka-data railguard_scorer-state
+	@echo "Deleting Kafka's topics and the scorer's state: the kafka-data and scorer-state volumes of compose project $(PROJECT), shared by every clone on this machine. The inventory stays."
+	$(COMPOSE) rm --stop --force -v kafka kafka-init scorer
+	docker volume rm --force $(PROJECT)_kafka-data $(PROJECT)_scorer-state
 
 demo-m0: up
 	scripts/demo-m0.sh
