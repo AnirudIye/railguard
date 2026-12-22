@@ -37,8 +37,12 @@ class ReorderBufferTest {
   }
 
   private List<String> drain(long now, long grace) {
+    return drain(now, grace, Long.MAX_VALUE); // nothing is left to read
+  }
+
+  private List<String> drain(long now, long grace, long readUntil) {
     released.clear();
-    buffer.drain(now, grace, released::add);
+    buffer.drain(now, grace, readUntil, released::add);
     return released.stream().map(r -> r.value().uetr() + ":" + r.value().kind()).toList();
   }
 
@@ -73,6 +77,26 @@ class ReorderBufferTest {
     assertThat(drain(1_003, 50)).containsExactly("b:PAYMENT");
     assertThat(buffer.complete()).isEqualTo(250);
     assertThat(drain(1_060, 50)).containsExactly("c:PAYMENT"); // sender 0 went quiet: the grace
+  }
+
+  @Test
+  void theGraceOnlyCountsOnceEverythingFromBeforeTheRecordHasBeenRead() { // else a task is behind
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_010);
+    assertThat(drain(9_000, 50, 999)).isEmpty();
+    assertThat(drain(9_000, 50, 1_000)).containsExactly("a:PAYMENT");
+    buffer.progress("0/1", 201); // a report still releases at once
+    assertThat(drain(9_001, 50, 1_000)).containsExactly("b:PAYMENT");
+  }
+
+  @Test
+  void noRecordWaitsLongerThanTheLimitOrALongerGrace() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    long limit = 1_000 + ReorderBuffer.LIMIT_MS;
+    assertThat(drain(1_000, 50, 0)).isEmpty();
+    assertThat(drain(limit - 1, 50, 0)).isEmpty();
+    assertThat(drain(limit, 600_000, 0)).isEmpty();
+    assertThat(drain(limit, 50, 0)).containsExactly("a:PAYMENT");
   }
 
   @Test
@@ -150,9 +174,20 @@ class ReorderBufferTest {
     KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
     ReorderBuffer before = new ReorderBuffer(store);
     before.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
-    before.drain(1_010, 50, r -> {}); // b hasn't waited the grace
+    before.drain(1_010, 50, Long.MAX_VALUE, r -> {}); // b hasn't waited the grace
     before.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_020);
     buffer = new ReorderBuffer(store);
     assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
+  }
+
+  @Test
+  void theLimitCountsFromTheStartForWhatWaitedThroughAStop() { // however long the scorer was down
+    KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
+    new ReorderBuffer(store).add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    buffer = new ReorderBuffer(store);
+    long start = 9_000_000;
+    assertThat(drain(start, 50, 0)).isEmpty();
+    assertThat(drain(start + ReorderBuffer.LIMIT_MS - 1, 50, 0)).isEmpty();
+    assertThat(drain(start + ReorderBuffer.LIMIT_MS, 50, 0)).containsExactly("a:PAYMENT");
   }
 }

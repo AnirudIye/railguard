@@ -1,5 +1,6 @@
 package com.railguard.scorer.config;
 
+import com.railguard.scorer.features.Backlog;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.ModelHolder;
@@ -71,6 +72,15 @@ public class ScorerConfig {
         sync::syncNow);
   }
 
+  @Bean(initMethod = "start", destroyMethod = "close")
+  @ConditionalOnProperty(
+      name = "scorer.streams.enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  Backlog backlog(ScorerProperties props) {
+    return new Backlog(props);
+  }
+
   @Bean
   @ConditionalOnProperty(
       name = "scorer.streams.enabled",
@@ -81,10 +91,12 @@ public class ScorerConfig {
       IngestService ingest,
       RuleSet rules,
       MeterRegistry meters,
-      ModelHolder holder) {
+      ModelHolder holder,
+      Backlog backlog) {
     return new ScorerStreams(
         props,
         meters,
-        ScorerTopology.build(props, ingest, rules, System::currentTimeMillis, meters, holder));
+        ScorerTopology.build(
+            props, ingest, rules, System::currentTimeMillis, meters, holder, backlog::readUntil));
   }
 }

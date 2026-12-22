@@ -76,6 +76,7 @@ class CreditorFeatureProcessorTest {
         FeatureSpec.load(),
         new SimpleMeterRegistry(),
         new ScorerProperties.Reorder(0, 10),
+        () -> Long.MAX_VALUE,
         new Progress.Partitioner(),
         "in");
     topology.addSink(
@@ -149,6 +150,7 @@ class CreditorFeatureProcessorTest {
         FeatureSpec.load(),
         new SimpleMeterRegistry(),
         new ScorerProperties.Reorder(0, 10),
+        () -> Long.MAX_VALUE,
         new Progress.Partitioner(),
         "in");
     topology.addSink(

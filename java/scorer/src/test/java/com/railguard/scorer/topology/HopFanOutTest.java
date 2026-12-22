@@ -11,6 +11,7 @@ import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.ingest.PaymentEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import org.apache.kafka.streams.StreamsConfig;
@@ -23,6 +24,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** What the fan-out tells hop 1 about how far it has got (ADR-018). */
 class HopFanOutTest {
+
+  /** The report that only says a task has started. */
+  private static final long STARTED = Long.MIN_VALUE;
 
   private final Progress.Partitioner toHop1 = new Progress.Partitioner();
   private final HopFanOut fanOut = new HopFanOut(new ScorerProperties.Reorder(100, 10), toHop1);
@@ -37,6 +41,7 @@ class HopFanOutTest {
     config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
     context = new MockProcessorContext<>(config, new TaskId(0, partition), stateDir.toFile());
     toHop1.partitions("scorer.hop1.v1", "k", HopMessage.progress(0), hopPartitions);
+    context.setCurrentSystemTimeMs(0);
     fanOut.init(context);
   }
 
@@ -52,24 +57,27 @@ class HopFanOutTest {
     fanOut.process(new Record<>("k", payment, 0));
   }
 
-  /** Runs every tick that is still scheduled and returns how many reports they sent. */
-  private long tick() {
+  /** Runs every tick that is still scheduled and returns the times they reported. */
+  private List<Long> tick() {
     context.resetForwards();
     context.scheduledPunctuators().stream()
         .filter(p -> !p.cancelled())
         .forEach(p -> p.getPunctuator().punctuate(0));
     return context.forwarded().stream()
-        .filter(f -> ((HopMessage) f.record().value()).kind() == HopMessage.Kind.PROGRESS)
-        .count();
+        .map(f -> (HopMessage) f.record().value())
+        .filter(m -> m.kind() == HopMessage.Kind.PROGRESS)
+        .map(HopMessage::eventMs)
+        .toList();
   }
 
   @Test
-  void itReportsOnlyNews() {
+  void itReportsItsStartAndThenOnlyNews() {
     start(0, 1);
-    assertThat(tick()).isZero(); // nothing sent yet
+    assertThat(tick()).containsExactly(STARTED);
+    assertThat(tick()).isEmpty();
     send();
-    assertThat(tick()).isEqualTo(1);
-    assertThat(tick()).isZero();
+    assertThat(tick()).containsExactly(HopMessage.payment(payment).eventMs());
+    assertThat(tick()).isEmpty();
   }
 
   /**
@@ -78,15 +86,16 @@ class HopFanOutTest {
    * holds. It never drops the ticks from before.
    */
   @Test
-  void aRevivedTaskReportsNothingUntilItHasSentAgain() {
+  void aRevivedTaskReportsOnlyItsStartUntilItHasSentAgain() {
+    long sent = HopMessage.payment(payment).eventMs();
     start(0, 1);
     send();
-    assertThat(tick()).isEqualTo(1);
+    assertThat(tick()).containsExactly(STARTED, sent);
     fanOut.close();
     fanOut.init(context);
-    assertThat(tick()).isZero();
+    assertThat(tick()).containsExactly(STARTED);
     send();
-    assertThat(tick()).isEqualTo(1);
+    assertThat(tick()).containsExactly(sent);
   }
 
   /** A hop task that never heard from this one would wait out the grace for every payment. */

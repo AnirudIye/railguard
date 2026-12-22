@@ -55,7 +55,8 @@ class OnlineReferenceParityTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(
@@ -112,7 +113,8 @@ class OnlineReferenceParityTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(
@@ -185,7 +187,8 @@ class OnlineReferenceParityTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(
@@ -207,7 +210,8 @@ class OnlineReferenceParityTest {
       assertThat(decisions.getQueueSize()).isEqualTo(passed); // only the last still waits
       long reports = 0;
       for (TestRecord<String, byte[]> r : hop1.readRecordsToList()) {
-        if (JSON.readValue(r.value(), HopMessage.class).kind() == HopMessage.Kind.PROGRESS) {
+        HopMessage m = JSON.readValue(r.value(), HopMessage.class);
+        if (m.kind() == HopMessage.Kind.PROGRESS && m.eventMs() > Long.MIN_VALUE) {
           assertThat(r.key()).isEqualTo("0/1"); // task 0 of 1
           reports++;
         }
@@ -245,7 +249,8 @@ class OnlineReferenceParityTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(

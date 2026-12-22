@@ -78,7 +78,10 @@ public record HopMessage(
         e.amountCents());
   }
 
-  /** Whatever the sender sends from now on is at or after eventMs (see {@link Progress}). */
+  /**
+   * Whatever the sender sends from now on is at or after eventMs. The minimum says only that it has
+   * started (see {@link Progress}).
+   */
   public static HopMessage progress(long eventMs) {
     return new HopMessage(Kind.PROGRESS, null, null, null, null, eventMs, null, 0);
   }

@@ -18,7 +18,9 @@ public final class Progress {
   /** Sends a report to every partition of the hop's topic, and every other record by its key. */
   public static final class Partitioner implements StreamPartitioner<String, HopMessage> {
 
-    /** 0 until the first record. A hop's topic has a partition for each task that writes to it. */
+    /**
+     * Known from the first record. A hop's topic has a partition for each task that writes to it.
+     */
     private volatile int partitions;
 
     @Override
@@ -34,6 +36,7 @@ public final class Progress {
 
   private final ProcessorContext<String, HopMessage> context;
   private final Partitioner partitioner;
+  private boolean started;
   private long reported = Long.MIN_VALUE;
 
   public Progress(ProcessorContext<String, HopMessage> context, Partitioner partitioner) {
@@ -43,8 +46,15 @@ public final class Progress {
 
   /** Says that whatever this task sends from now on is at or after eventMs, if that's news. */
   public void report(long eventMs) {
+    if (!started) {
+      // A crash can leave records at the end of a partition that no one will ever see. The task
+      // there commits past them, and Backlog stops calling them unread, once it has read this.
+      context.forward(
+          new Record<>("", HopMessage.progress(Long.MIN_VALUE), context.currentSystemTimeMs()));
+      started = true;
+    }
     int tasks = partitioner.partitions;
-    if (eventMs == reported || tasks == 0) {
+    if (eventMs == reported) {
       return;
     }
     int task = context.taskId().partition();

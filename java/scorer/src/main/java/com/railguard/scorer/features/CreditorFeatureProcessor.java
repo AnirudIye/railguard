@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
@@ -47,6 +48,7 @@ public final class CreditorFeatureProcessor
 
   private final FeatureSpec spec;
   private final ScorerProperties.Reorder reorder;
+  private final LongSupplier readUntil;
   private final Progress.Partitioner toHop2;
   private ReorderBuffer buffer;
   private Cancellable tick;
@@ -59,8 +61,10 @@ public final class CreditorFeatureProcessor
       FeatureSpec spec,
       MeterRegistry meters,
       ScorerProperties.Reorder reorder,
+      LongSupplier readUntil,
       Progress.Partitioner toHop2) {
     this.reorder = reorder;
+    this.readUntil = readUntil;
     this.toHop2 = toHop2;
     this.stageTimer = StageTimers.timer(meters, "hop1");
     this.spec = spec;
@@ -76,10 +80,11 @@ public final class CreditorFeatureProcessor
       FeatureSpec spec,
       MeterRegistry meters,
       ScorerProperties.Reorder reorder,
+      LongSupplier readUntil,
       Progress.Partitioner toHop2,
       String parent) {
     topology.addProcessor(
-        NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder, toHop2), parent);
+        NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder, readUntil, toHop2), parent);
     for (String store : STORES) {
       topology.addStateStore(
           ScorerTopology.persistentStore(store, Serdes.Bytes(), Serdes.ByteArray()), NAME);
@@ -106,7 +111,7 @@ public final class CreditorFeatureProcessor
               Duration.ofMillis(reorder.tickMs()),
               PunctuationType.WALL_CLOCK_TIME,
               now -> {
-                buffer.drain(now, reorder.graceMs(), this::handle);
+                buffer.drain(now, reorder.graceMs(), readUntil.getAsLong(), this::handle);
                 progress.report(buffer.complete());
               });
     }

@@ -38,7 +38,12 @@ class DebtorFeatureProcessorTest {
     topology.addSource(
         "in", Serdes.String().deserializer(), HopMessage.SERDE.deserializer(), "hop2");
     DebtorFeatureProcessor.addTo(
-        topology, SPEC, new SimpleMeterRegistry(), new ScorerProperties.Reorder(0, 10), "in");
+        topology,
+        SPEC,
+        new SimpleMeterRegistry(),
+        new ScorerProperties.Reorder(0, 10),
+        () -> Long.MAX_VALUE,
+        "in");
     topology.addProcessor(
         "collect",
         () ->

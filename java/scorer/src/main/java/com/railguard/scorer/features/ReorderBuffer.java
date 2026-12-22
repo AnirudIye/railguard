@@ -21,11 +21,14 @@ import org.apache.kafka.streams.state.KeyValueStore;
  * write to one hop partition, and each one's records become visible only when it commits, so
  * payments to a busy account arrive out of order. Records wait here, keyed by (event time, UETR,
  * kind) with a payment before its own activity record, and leave in that order once every upstream
- * task has reported a later time (ADR-018), or once the earliest has waited the grace, when a task
- * has gone quiet. A record that arrives after later ones have left is still processed, out of
- * order, and the window state counts it as late.
+ * task has reported a later time (ADR-018), or once the earliest has waited the grace and a task
+ * that hasn't reported has nothing left to read. A record that arrives after later ones have left
+ * is still processed, out of order, and the window state counts it as late.
  */
 public final class ReorderBuffer {
+
+  /** No record waits longer than this, whatever is unread: a task can be down for good. */
+  static final long LIMIT_MS = 60_000;
 
   private final KeyValueStore<Bytes, byte[]> store;
 
@@ -39,9 +42,12 @@ public final class ReorderBuffer {
 
   private boolean scanned;
 
+  /** The first drain. The limit counts from here for records that waited through a stop. */
+  private long startedMs;
+
   /**
-   * Each upstream task's latest report. Not stored: after a restart the grace decides until every
-   * task has reported again.
+   * Each upstream task's latest report. Not stored: after a restart, records wait until every task
+   * has reported again or has nothing left to read.
    */
   private final Map<String, Long> progress = new HashMap<>();
 
@@ -53,6 +59,9 @@ public final class ReorderBuffer {
 
   /** Takes a report from sender, "task/tasks": what it sends from now on is at or after eventMs. */
   public void progress(String sender, long eventMs) {
+    if (eventMs == Long.MIN_VALUE) {
+      return; // the sender has only started
+    }
     progress.put(sender, eventMs);
     senders = Integer.parseInt(sender.substring(sender.indexOf('/') + 1));
   }
@@ -77,21 +86,31 @@ public final class ReorderBuffer {
 
   /**
    * Hands every record to handler in key order, as long as the earliest left is from before {@link
-   * #complete()} or has waited graceMs; stops at the first that neither holds for, so a late
-   * arrival holds back the records after it.
+   * #complete()}, or has waited graceMs and arrived by readUntilMs ({@link Backlog}), or has waited
+   * the limit; stops at the first that none of these holds for, so a late arrival holds back the
+   * records after it.
    */
-  public void drain(long nowMs, long graceMs, Consumer<Record<String, HopMessage>> handler) {
+  public void drain(
+      long nowMs, long graceMs, long readUntilMs, Consumer<Record<String, HopMessage>> handler) {
     if (scanned && floor == null) {
       return;
     }
+    if (!scanned) {
+      startedMs = nowMs;
+    }
     long complete = complete();
+    long waitedEnough = Math.min(nowMs - graceMs, readUntilMs);
+    long limitMs = Math.max(graceMs, LIMIT_MS);
+    if (nowMs - startedMs >= limitMs) {
+      waitedEnough = Math.max(waitedEnough, nowMs - limitMs);
+    }
     List<KeyValue<Bytes, byte[]>> ready = new ArrayList<>();
     Bytes stop = null;
     try (KeyValueIterator<Bytes, byte[]> it = scanned ? store.range(floor, null) : store.all()) {
       while (it.hasNext()) {
         KeyValue<Bytes, byte[]> kv = it.next();
         boolean mayComeLate = ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
-        if (mayComeLate && ByteBuffer.wrap(kv.value).getLong() > nowMs - graceMs) {
+        if (mayComeLate && ByteBuffer.wrap(kv.value).getLong() > waitedEnough) {
           stop = kv.key;
           break;
         }

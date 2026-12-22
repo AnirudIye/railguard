@@ -35,7 +35,7 @@ scorer:
     lifecycle: models.lifecycle.v1
   dedupe-retention: 7d
   reorder: # how each hop puts payments back in event-time order (ADR-010)
-    grace-ms: 100 # the longest it waits for a task before it to say that it has got further
+    grace-ms: 100 # how long it waits for a silent task before it that has nothing left to read
     tick-ms: 5 # how often a task says how far it has got, and a hop releases payments (ADR-018)
   registry: # where the champion and shadow come from (spec 4.3 step 5)
     url: ${SCORER_REGISTRY_URL:http://localhost:8081}

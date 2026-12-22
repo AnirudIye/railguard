@@ -55,7 +55,8 @@ class ModelDecisionsTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                holder),
+                holder,
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(

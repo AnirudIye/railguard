@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.config.ScorerStreams;
+import com.railguard.scorer.features.Backlog;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.ParityFixture;
 import com.railguard.scorer.ingest.IngestService;
@@ -41,6 +42,7 @@ import org.apache.kafka.streams.KafkaStreams;
 import org.apache.kafka.streams.Topology;
 import org.apache.kafka.streams.processor.internals.DefaultKafkaClientSupplier;
 import org.awaitility.core.ConditionFactory;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -69,7 +71,15 @@ class ScorerKafkaIntegrationTest {
           // Same as compose: simulated 2027 event times are ahead of the wall clock (plan gap G5).
           .withEnv("KAFKA_LOG_MESSAGE_TIMESTAMP_AFTER_MAX_MS", "9223372036854775807");
 
+  private static final List<Backlog> BACKLOGS = new ArrayList<>();
+
   @TempDir Path tmp;
+
+  @AfterEach
+  void closeBacklogs() {
+    BACKLOGS.forEach(Backlog::close);
+    BACKLOGS.clear();
+  }
 
   private record Topics(
       String inbound, String decisions, String dlq, String hop1, String hop2, String shadow) {}
@@ -134,13 +144,17 @@ class ScorerKafkaIntegrationTest {
   }
 
   private static Topology topology(ScorerProperties props) throws IOException {
+    Backlog backlog = new Backlog(props);
+    BACKLOGS.add(backlog);
+    backlog.start();
     return ScorerTopology.build(
         props,
         IngestService.fromClasspath(),
         ScorerTopologyTest.rules(),
         System::currentTimeMillis,
         new SimpleMeterRegistry(),
-        new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)));
+        new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+        backlog::readUntil);
   }
 
   /** Kafka clients whose next commit times out when told to, as after a minute with no broker. */
@@ -382,6 +396,128 @@ class ScorerKafkaIntegrationTest {
       scorer.stop();
     }
     assertExact(cases.stream().filter(c -> byUetr.containsKey(c.uetr())).toList(), byUetr);
+  }
+
+  /**
+   * Payments queued while the scorer was down. Its tasks start one by one, each at its own pace, so
+   * a task that has sent nothing yet may only be late: no hop may give up on it after the grace.
+   */
+  @Test
+  void featuresAreExactForWhatQueuedWhileItWasDown() throws Exception {
+    Topics topics = createTopics(6);
+    String appId = "it-queued-" + UUID.randomUUID();
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    int half = cases.size() / 2;
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions())) {
+      ScorerStreams before = streams(properties(topics, appId, tmp.resolve("before"), 3, SHIPPED));
+      before.start();
+      send(producer, topics.inbound(), cases.subList(0, half));
+      await().atMost(Duration.ofMinutes(2)).until(() -> decisions.poll() >= half);
+      before.stop();
+      send(producer, topics.inbound(), cases.subList(half, cases.size()));
+      ScorerStreams after =
+          streams(
+              properties(
+                  topics,
+                  appId,
+                  tmp.resolve("after"),
+                  3,
+                  SHIPPED)); // no local state, as after a crash
+      after.start();
+      try {
+        await().atMost(Duration.ofMinutes(2)).until(() -> decisions.poll() >= cases.size());
+      } finally {
+        after.stop();
+      }
+      assertExact(cases, features(decisions));
+    }
+  }
+
+  /**
+   * As in a rolling update: a second scorer joins while payments flow, then the first one leaves.
+   */
+  @Test
+  void featuresAreExactWhileTasksMoveToAnotherScorer() throws Exception {
+    Topics topics = createTopics();
+    String appId = "it-move-" + UUID.randomUUID();
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    ScorerStreams first = streams(topics, appId, tmp.resolve("first"));
+    ScorerStreams second = streams(topics, appId, tmp.resolve("second"));
+    int step = cases.size() / 60;
+    first.start();
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions())) {
+      for (int i = 0; i < cases.size(); i += step) {
+        if (i == 20 * step) {
+          second.start();
+        } else if (i == 40 * step) {
+          await()
+              .atMost(Duration.ofMinutes(1))
+              .until(() -> second.state() == KafkaStreams.State.RUNNING);
+          first.stop();
+        }
+        send(producer, topics.inbound(), cases.subList(i, Math.min(i + step, cases.size())));
+        decisions.poll(); // spreads the payments over about 12 s
+      }
+      await().atMost(Duration.ofMinutes(2)).until(() -> decisions.poll() >= cases.size());
+      assertThat(decisions.records).hasSameSizeAs(cases);
+      assertExact(cases, features(decisions));
+    } finally {
+      first.stop();
+      second.stop();
+    }
+  }
+
+  /**
+   * A crash leaves records at the end of a partition that no consumer will ever see. They aren't
+   * unread payments, so the next payment must not wait for them.
+   */
+  @Test
+  void whatACrashLeftBehindHoldsNothingUp() throws Exception {
+    Topics topics = createTopics(6);
+    String appId = "it-aborted-" + UUID.randomUUID();
+    Path state = tmp.resolve("state");
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions())) {
+      ScorerStreams before = streams(properties(topics, appId, state, 3, SHIPPED));
+      before.start();
+      String first = UUID.randomUUID().toString();
+      producer.send(record(topics.inbound(), "CA-905-000000012345", payment(first))).get();
+      await().atMost(Duration.ofSeconds(60)).until(() -> decisions.poll() >= 1);
+      before.stop();
+      abortedTransaction(topics.hop1(), topics.hop2());
+      ScorerStreams after = streams(properties(topics, appId, state, 3, SHIPPED));
+      after.start();
+      try {
+        await()
+            .atMost(Duration.ofSeconds(60))
+            .until(() -> after.state() == KafkaStreams.State.RUNNING);
+        String second = UUID.randomUUID().toString();
+        producer.send(record(topics.inbound(), "CA-905-000000012345", payment(second))).get();
+        await().atMost(Duration.ofSeconds(20)).until(() -> decisions.poll() >= 2);
+      } finally {
+        after.stop();
+      }
+    }
+  }
+
+  /** Leaves an aborted record in each of the topics' six partitions. */
+  private static void abortedTransaction(String... topics) throws Exception {
+    Properties p = new Properties();
+    p.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
+    p.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "crashed-" + UUID.randomUUID());
+    try (KafkaProducer<String, byte[]> crashed =
+        new KafkaProducer<>(p, new StringSerializer(), new ByteArraySerializer())) {
+      crashed.initTransactions();
+      crashed.beginTransaction();
+      for (String topic : topics) {
+        for (int partition = 0; partition < 6; partition++) {
+          crashed.send(new ProducerRecord<>(topic, partition, "never seen", new byte[1])).get();
+        }
+      }
+      crashed.abortTransaction();
+    }
   }
 
   private static Map<String, double[]> features(Reader decisions) {

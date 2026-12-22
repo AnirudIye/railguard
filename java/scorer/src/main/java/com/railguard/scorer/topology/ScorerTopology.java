@@ -63,7 +63,8 @@ public final class ScorerTopology {
       RuleSet rules,
       LongSupplier wallClock,
       MeterRegistry meters,
-      ModelHolder holder) {
+      ModelHolder holder,
+      LongSupplier readUntil) {
     FeatureSpec spec = FeatureSpec.load();
     AtomicLong entriesKept = meters.gauge("railguard_dedupe_entries", new AtomicLong());
     Topology topology = new Topology();
@@ -92,7 +93,8 @@ public final class ScorerTopology {
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop1());
-    CreditorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), toHop2, "from-hop1");
+    CreditorFeatureProcessor.addTo(
+        topology, spec, meters, props.reorder(), readUntil, toHop2, "from-hop1");
     topology.addSink(
         "to-hop2",
         props.topics().hop2(),
@@ -105,7 +107,7 @@ public final class ScorerTopology {
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop2());
-    DebtorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop2");
+    DebtorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), readUntil, "from-hop2");
     topology.addProcessor(
         "decide",
         () -> new DecisionProcessor(rules, wallClock, holder, spec, meters),

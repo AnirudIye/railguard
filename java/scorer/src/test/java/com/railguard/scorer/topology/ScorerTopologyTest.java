@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -44,6 +45,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** The scorer topology on one partition, driven by the golden pacs.008 samples (spec 9.3). */
 class ScorerTopologyTest {
+
+  /** No broker to ask: nothing is ever left to read. */
+  static final LongSupplier ALL_READ = () -> Long.MAX_VALUE;
 
   static final JsonMapper MAPPER = JsonMapper.builder().build();
   static final long WALL_CLOCK = 1_798_963_000_777L;
@@ -120,7 +124,8 @@ class ScorerTopologyTest {
                 rules(),
                 () -> WALL_CLOCK,
                 meters,
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ALL_READ),
             config);
     inbound =
         driver.createInputTopic(

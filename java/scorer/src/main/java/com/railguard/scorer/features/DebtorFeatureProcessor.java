@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
@@ -53,6 +54,7 @@ public final class DebtorFeatureProcessor
 
   private final FeatureSpec spec;
   private final ScorerProperties.Reorder reorder;
+  private final LongSupplier readUntil;
   private ReorderBuffer buffer;
   private Cancellable tick;
   private final Counter late;
@@ -62,8 +64,13 @@ public final class DebtorFeatureProcessor
   private KeyValueStore<Bytes, byte[]> pairs;
   private long pairWindowMs;
 
-  DebtorFeatureProcessor(FeatureSpec spec, MeterRegistry meters, ScorerProperties.Reorder reorder) {
+  DebtorFeatureProcessor(
+      FeatureSpec spec,
+      MeterRegistry meters,
+      ScorerProperties.Reorder reorder,
+      LongSupplier readUntil) {
     this.reorder = reorder;
+    this.readUntil = readUntil;
     this.stageTimer = StageTimers.timer(meters, "hop2");
     this.spec = spec;
     this.late = meters.counter("railguard_feature_late_events", "hop", "2");
@@ -75,8 +82,10 @@ public final class DebtorFeatureProcessor
       FeatureSpec spec,
       MeterRegistry meters,
       ScorerProperties.Reorder reorder,
+      LongSupplier readUntil,
       String parent) {
-    topology.addProcessor(NAME, () -> new DebtorFeatureProcessor(spec, meters, reorder), parent);
+    topology.addProcessor(
+        NAME, () -> new DebtorFeatureProcessor(spec, meters, reorder, readUntil), parent);
     for (String store : STORES) {
       topology.addStateStore(
           ScorerTopology.persistentStore(store, Serdes.Bytes(), Serdes.ByteArray()), NAME);
@@ -103,7 +112,7 @@ public final class DebtorFeatureProcessor
           context.schedule(
               Duration.ofMillis(reorder.tickMs()),
               PunctuationType.WALL_CLOCK_TIME,
-              now -> buffer.drain(now, reorder.graceMs(), this::handle));
+              now -> buffer.drain(now, reorder.graceMs(), readUntil.getAsLong(), this::handle));
     }
   }
 
