@@ -19,7 +19,7 @@ from rg_common.inventory import (
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
 from rg_train.evaluate import BANNER
-from rg_wb.actions import ActionError, _find, current_deployment
+from rg_wb.actions import ActionError, current_deployment, find_version
 from rg_wb.identity import refuse_developer
 
 UNHELD = "ALLOW"
@@ -134,7 +134,7 @@ def compare_shadow(
 ) -> ShadowComparison:  # fmt: skip
     """Compare the shadow with the model's champion (or its rules-only decisions) over the
     monitor's logs."""
-    model, mv = _find(session, name, version)
+    model, mv = find_version(session, name, version)
     refuse_developer(actor, mv.developer, "compare a shadow", what="comparison")
     shadow = current_deployment(session, model, DeploymentMode.SHADOW)
     if shadow is None or shadow.version_id != mv.id:

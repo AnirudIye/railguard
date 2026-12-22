@@ -18,6 +18,8 @@ from rg_common.settings import Settings
 
 log = logging.getLogger(__name__)
 TOPIC = "models.lifecycle.v1"
+FLUSH_S = 10
+MAX_RETRY_S = 10.0
 
 
 def publish_pending(
@@ -52,7 +54,12 @@ class Publisher:
     def __init__(self, settings: Settings, interval_s: float = 1.0) -> None:
         self._engine = make_engine(settings.database_url)
         self._producer = Producer(
-            {"bootstrap.servers": settings.rg_kafka_bootstrap, "enable.idempotence": True}
+            {
+                "bootstrap.servers": settings.rg_kafka_bootstrap,
+                "enable.idempotence": True,
+                # Given up before the flush is, so no failed batch stays queued behind its resend.
+                "message.timeout.ms": 1000 * FLUSH_S - 2000,
+            }
         )
         self._interval_s = interval_s
         self._stop = threading.Event()
@@ -67,20 +74,26 @@ class Publisher:
         self._producer.produce(TOPIC, value, key, on_delivery=on_delivery)
 
     def _flush(self) -> None:
-        pending = self._producer.flush(10)
+        pending = self._producer.flush(FLUSH_S)
         failed, self._failed = self._failed, []
         if failed or pending:
             raise KafkaException(failed[0] if failed else f"{pending} messages not delivered")
 
     def _run(self) -> None:
+        retry_s = self._interval_s
         while not self._stop.is_set():
+            wait_s = self._interval_s
             try:
                 with Session(self._engine) as session:
                     while publish_pending(session, self._produce, self._flush):
                         pass
-            except Exception:  # D9: schema or broker not ready yet; retry next tick
-                log.exception("lifecycle publish failed; retrying")
-            self._stop.wait(self._interval_s)
+                retry_s = self._interval_s
+            except Exception:  # D9: schema or broker not ready yet; one traceback, then backoff
+                wait_s = retry_s
+                log.error("lifecycle publish failed; retrying in %.3g s", wait_s,
+                          exc_info=retry_s == self._interval_s)  # fmt: skip
+                retry_s = min(2 * retry_s, MAX_RETRY_S)
+            self._stop.wait(wait_s)
 
     def start(self) -> None:
         self._thread.start()

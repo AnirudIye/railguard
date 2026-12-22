@@ -144,9 +144,15 @@ def small_evidence(small_artifacts: Path, small_run: Path) -> Evidence:
             put_bytes(
                 client, "railguard", f"{prefix}/{name}", (small_artifacts / name).read_bytes()
             )
-        eval_sha256 = hashlib.sha256((small_artifacts / "eval.json").read_bytes()).hexdigest()
+        submitted = {
+            name: hashlib.sha256((small_artifacts / name).read_bytes()).hexdigest()
+            for name in SUBMITTED_FILES
+        }
         tolerance = load_thresholds()["recompute_tolerance"]
-        return gather(version, client, settings, eval_sha256=eval_sha256, tolerance=tolerance)
+        ev = gather(version, client, settings, submitted=submitted, tolerance=tolerance)
+    for array in (*ev.raw.values(), ev.calibrated, ev.held):  # every test shares them
+        array.setflags(write=False)
+    return ev
 
 
 @pytest.fixture
@@ -245,7 +251,8 @@ def approved(add_version: Callable[..., ModelVersion]) -> ModelVersion:
 @pytest.fixture
 def champion_v1(session: Session, add_version: Callable[..., ModelVersion]) -> ModelVersion:
     v1 = add_version(1, Status.DEPLOYED)
-    session.add(Deployment(version_id=v1.id, mode=DeploymentMode.CHAMPION, promoted_by="x.val"))
+    session.add(Deployment(model_id=v1.model_id, version_id=v1.id, mode=DeploymentMode.CHAMPION,
+                           promoted_by="x.val"))  # fmt: skip
     session.commit()
     return v1
 

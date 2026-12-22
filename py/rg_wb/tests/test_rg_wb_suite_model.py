@@ -6,6 +6,7 @@ import shlex
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -84,11 +85,19 @@ def test_rob_001_leaves_sentinels_alone() -> None:
     assert out.status is TestStatus.PASS and out.value == 0
 
 
-def test_rob_001_flips_binary_features_instead_of_scaling_them() -> None:
-    # is_night 1 is held. Scaling 1 by 0.9 or 1.1 keeps it above 0.5; flipping changes every row.
-    ev = toy_evidence(3, [0.0, 0.0, 0.0, 1.0], threshold=0.5)
-    out = rob_001(ev, load_thresholds())
-    assert out.details["flip_share"]["is_night"] == pytest.approx(4 / 1)
+def test_rob_001_flips_the_five_0_1_features_and_scales_the_rest() -> None:
+    # A 1 is held. Scaling it by 0.9 or 1.1 keeps it above 0.5; flipping changes all 4 rows.
+    shares = {
+        name: rob_001(
+            toy_evidence(i, [0.0, 0.0, 0.0, 1.0], threshold=0.5), load_thresholds()
+        ).details["flip_share"][name]
+        for i, name in enumerate(NAMES)
+    }
+    flipped = {name for name, share in shares.items() if share == 4}
+    assert flipped == {
+        "is_round_amount", "is_night", "cross_institution", "remit_keyword", "dbt_new_payee",
+    }  # fmt: skip
+    assert all(shares[name] == 0 for name in set(NAMES) - flipped)
 
 
 def test_rob_001_is_na_when_nothing_is_held() -> None:
@@ -122,6 +131,19 @@ def test_rob_002_never_passes_a_nan_curve(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(rob, "onnx_probability", lambda _, x: np.full(len(x), np.nan))
     out = rob_002(ev, load_thresholds())
     assert out.status is TestStatus.WARN and "amount_log" in out.details["mismatches"]
+
+
+def test_expl_001_fails_when_no_feature_matters(small_evidence: Evidence) -> None:
+    flat = SimpleNamespace(shap_values=lambda x: np.zeros_like(x))
+    ev = replace(small_evidence, artifacts=replace(small_evidence.artifacts, model=flat))
+    out = TESTS["EXPL-001"].run(ev, load_thresholds())
+    assert out.status is TestStatus.FAIL and out.details["reason"] == "no SHAP importance"
+
+
+def test_ops_001_warns_above_its_limit(small_evidence: Evidence) -> None:
+    strict = load_thresholds() | {"OPS-001": {"vectors": 200, "warn_p99_ms": 0.0}}
+    out = TESTS["OPS-001"].run(small_evidence, strict)
+    assert out.status is TestStatus.WARN and out.value is not None and out.value > 0
 
 
 def test_expl_002_agreement_formula() -> None:
@@ -225,6 +247,38 @@ def test_scorer_jar_error_is_raised_on_a_crash(tmp_path: Path) -> None:
     # exit 1 without a summary is a model that can't load, not a parity failure
     with pytest.raises(scorer_jar.ScorerJarError, match="needs model.onnx and model_meta.json"):
         scorer_jar.parity(FAKE_CMD, model, meta, golden=True)
+
+
+def prints(stdout: str, stderr: str = "") -> str:
+    code = f"import sys; print({stdout!r}); print({stderr!r}, file=sys.stderr)"
+    return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+
+
+SUMMARY = '{"rows": 1, "failures": 0, "max_raw_diff": 0.0}'
+
+
+@pytest.mark.parametrize(
+    ("line", "summary"),
+    [("not json", SUMMARY), ("[1]", SUMMARY), ('{"uetr": "a"}', SUMMARY),
+     ('{"uetr": "a", "reasons": []}', '{"rows": 1}')],
+)  # fmt: skip
+def test_scorer_output_that_makes_no_sense_is_a_scorer_jar_error(
+    tmp_path: Path, line: str, summary: str
+) -> None:
+    with pytest.raises(scorer_jar.ScorerJarError, match="printed something unexpected"):
+        scorer_jar.parity(prints(line, summary), tmp_path / "m", tmp_path / "j", golden=True)
+
+
+def test_a_bench_without_a_p99_is_a_scorer_jar_error(tmp_path: Path) -> None:
+    with pytest.raises(scorer_jar.ScorerJarError, match="printed something unexpected"):
+        scorer_jar.bench(prints('{"p50_ms": 1.0}'), tmp_path / "m", tmp_path / "j", 10)
+
+
+def test_a_scorer_that_hangs_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scorer_jar, "TIMEOUT_S", 0.5)
+    hangs = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(60)'"
+    with pytest.raises(scorer_jar.ScorerJarError, match="still running after 0.5 s"):
+        scorer_jar.bench(hangs, tmp_path / "m", tmp_path / "j", 10)
 
 
 def test_scorer_jar_returns_the_data_of_a_parity_failure(

@@ -8,6 +8,7 @@ Nothing here reads a number from eval.json except to compare against it.
 import hashlib
 import io
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -20,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rg_common.inventory import AuditLog, ModelVersion
-from rg_common.objectstore import get_verified, parse_s3_uri
+from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
 from rg_common.settings import Settings
 from rg_credit.dataset import build_credit_dataset
 from rg_credit.policy import policy_held
@@ -74,25 +75,33 @@ def submitted_sha256(session: Session, version: ModelVersion) -> dict[str, str]:
     return dict(payload["sha256"])
 
 
-def load_artifacts(version: ModelVersion, client: Any, bucket: str, eval_sha256: str) -> Artifacts:
-    """model.onnx must match the inventory's artifact_sha256 and model.joblib the inventory meta's
-    sklearn_sha256 before anything is unpickled (D5); either mismatch raises IntegrityError.
-    eval.json must match eval_sha256, the hash submit recorded. One that was changed after submit,
-    or is malformed, reads as empty, so every compared number becomes a mismatch: an edit can't
-    hide a difference."""
-    _, onnx_key = parse_s3_uri(version.artifact_uri)
+def load_artifacts(version: ModelVersion, client: Any, submitted: Mapping[str, str]) -> Artifacts:
+    """submitted: submitted_sha256's hashes. model.onnx and model.joblib must match theirs, and so
+    must the inventory's own copies of the two hashes, before anything is unpickled (D5); a mismatch
+    raises IntegrityError. An eval.json that was changed after submit, or is malformed, reads as
+    empty, so every compared number becomes a mismatch: an edit can't hide a difference."""
+    for name, sha256 in (
+        ("model.onnx", version.artifact_sha256),
+        ("model.joblib", version.meta["sklearn_sha256"]),
+    ):
+        if sha256 != submitted[name]:
+            raise IntegrityError(
+                f"{name}: the inventory has sha256 {sha256}, but submit recorded {submitted[name]}"
+            )
+    bucket, onnx_key = parse_s3_uri(version.artifact_uri)
     prefix = onnx_key.rsplit("/", 1)[0]
-    onnx = get_verified(client, bucket, onnx_key, version.artifact_sha256)
-    pickled = get_verified(client, bucket, f"{prefix}/model.joblib", version.meta["sklearn_sha256"])
+    onnx = get_verified(client, bucket, onnx_key, submitted["model.onnx"])
+    pickled = get_verified(client, bucket, f"{prefix}/model.joblib", submitted["model.joblib"])
     # Hashed here, not by get_verified, so the finding can quote the hash it found.
     body = client.get_object(Bucket=bucket, Key=f"{prefix}/eval.json")["Body"].read()
     found = hashlib.sha256(body).hexdigest()
     changed = None
-    if found != eval_sha256:
-        changed = f"eval.json changed after submit: sha256 {eval_sha256} vs {found}"
+    if found != submitted["eval.json"]:
+        changed = f"eval.json changed after submit: sha256 {submitted['eval.json']} vs {found}"
     try:
-        evaluation = None if changed else json.loads(body)
-    except ValueError:  # not JSON, or not UTF-8
+        # As floats: a 400-digit integer can't be subtracted from one, and becomes infinity.
+        evaluation = None if changed else json.loads(body, parse_int=float)
+    except (ValueError, RecursionError):  # not JSON, not UTF-8, or nested too deep
         evaluation = None
     if not isinstance(evaluation, dict):
         evaluation = {}
@@ -100,12 +109,13 @@ def load_artifacts(version: ModelVersion, client: Any, bucket: str, eval_sha256:
 
 
 def gather(
-    version: ModelVersion, client: Any, settings: Settings, *, eval_sha256: str, tolerance: float
-) -> Evidence:
+    version: ModelVersion, client: Any, settings: Settings, *, submitted: Mapping[str, str],
+    tolerance: float,
+) -> Evidence:  # fmt: skip
     """Load, rebuild, rescore and recompute (D7). Mismatches beyond tolerance and a dataset hash
     that differs are reported in the Evidence, not raised; a changed model.onnx or model.joblib
     raises IntegrityError."""
-    artifacts = load_artifacts(version, client, settings.s3_bucket, eval_sha256)
+    artifacts = load_artifacts(version, client, submitted)
     meta = artifacts.meta
     run_dir = settings.rg_runs_dir / meta["run_id"]
     # The inventory's seed, the one training passed to both the baseline and the bootstrap.

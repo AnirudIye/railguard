@@ -1,3 +1,4 @@
+import hashlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,12 +20,12 @@ SubmitEval = Callable[..., ModelVersion]
 
 
 def gathered(version: ModelVersion, s3: Any, settings: Settings) -> Evidence:
-    """gather() the way validate calls it: eval.json checked against the hash submit recorded,
+    """gather() the way validate calls it: the files checked against the hashes submit recorded,
     numbers compared to thresholds.yaml's tolerance."""
     session = object_session(version)
     assert session is not None
     return gather(
-        version, s3, settings, eval_sha256=submitted_sha256(session, version)["eval.json"],
+        version, s3, settings, submitted=submitted_sha256(session, version),
         tolerance=load_thresholds()["recompute_tolerance"],
     )  # fmt: skip
 
@@ -78,9 +79,15 @@ def test_compare_handles_none() -> None:  # Review Focus 4
     ]
     assert compare({"m": {"brier": 0.2}}, {"m": {"brier": None}}, 1e-6) == ["m.brier: 0.2 vs None"]
     assert compare({"m": {"brier": 0.2}}, {"m": {}}, 1e-6) == ["m.brier: 0.2 vs None"]
+    assert compare({"m": {"brier": True}}, {"m": {"brier": 1.0}}, 1e-6) == ["m.brier: True vs 1.0"]
 
 
-@pytest.mark.parametrize("body", [b"not json", b"[]", b'{"models": []}'])
+@pytest.mark.parametrize(
+    "body",
+    [b"not json", b"[]", b'{"models": []}', b"[" * 100_000,
+     b'{"models": {"champion": {"brier": 1%s}}}' % (b"0" * 400)],
+    ids=["not json", "a list", "models is a list", "nested too deep", "a huge number"],
+)  # fmt: skip
 def test_a_malformed_eval_json_is_mismatches_not_a_crash(
     settings: Settings, s3: Any, submit_eval: SubmitEval, body: bytes
 ) -> None:
@@ -103,9 +110,37 @@ def test_tampered_artifact_is_never_unpickled(
     s3.put_object(Bucket="railguard", Key=f"models/fraud_gbm/1/{name}", Body=b"not the model")
     monkeypatch.setattr(joblib, "load", lambda *a, **k: pytest.fail("unpickled"))
     with pytest.raises(IntegrityError, match=name):
-        load_artifacts(
-            submitted, s3, "railguard", submitted_sha256(session, submitted)["eval.json"]
-        )
+        load_artifacts(submitted, s3, submitted_sha256(session, submitted))
+
+
+@pytest.mark.parametrize("name", ["model.onnx", "model.joblib"])
+def test_a_swapped_model_is_refused_even_when_the_inventory_was_edited_to_match(
+    session: Session, s3: Any, submitted: ModelVersion, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    swapped = b"another model"
+    s3.put_object(Bucket="railguard", Key=f"models/fraud_gbm/1/{name}", Body=swapped)
+    if name == "model.onnx":
+        submitted.artifact_sha256 = hashlib.sha256(swapped).hexdigest()
+    else:
+        sha256 = hashlib.sha256(swapped).hexdigest()
+        submitted.meta = submitted.meta | {"sklearn_sha256": sha256}
+    session.commit()
+    monkeypatch.setattr(joblib, "load", lambda *a, **k: pytest.fail("unpickled"))
+    with pytest.raises(IntegrityError, match=f"{name}.*submit recorded"):
+        load_artifacts(submitted, s3, submitted_sha256(session, submitted))
+
+
+def test_artifacts_are_read_from_the_bucket_the_version_names(
+    session: Session, s3: Any, submitted: ModelVersion
+) -> None:
+    s3.create_bucket(Bucket="archive")
+    for o in s3.list_objects_v2(Bucket="railguard")["Contents"]:
+        s3.copy_object(Bucket="archive", Key=o["Key"],
+                       CopySource={"Bucket": "railguard", "Key": o["Key"]})  # fmt: skip
+        s3.delete_object(Bucket="railguard", Key=o["Key"])
+    submitted.artifact_uri = submitted.artifact_uri.replace("s3://railguard/", "s3://archive/")
+    session.commit()
+    assert load_artifacts(submitted, s3, submitted_sha256(session, submitted)).eval
 
 
 def test_dataset_hash_mismatch_is_reported(

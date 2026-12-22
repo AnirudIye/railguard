@@ -6,11 +6,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
+from registry_api import app as app_module
 from registry_api.app import create_app
 from rg_common.inventory import (
     Deployment,
@@ -56,7 +59,11 @@ def _add_version(
 @pytest.fixture
 def champion_v1(session: Session, registered: Model, s3: Any, small_artifacts: Path) -> None:
     v1 = _add_version(session, s3, small_artifacts, registered, 1, Status.DEPLOYED)
-    session.add(Deployment(version_id=v1.id, mode=DeploymentMode.CHAMPION, promoted_by="t"))
+    session.add(
+        Deployment(
+            model_id=registered.id, version_id=v1.id, mode=DeploymentMode.CHAMPION, promoted_by="t"
+        )
+    )
     session.commit()
 
 
@@ -66,7 +73,9 @@ def champion_v1_shadow_v2(
 ) -> None:
     for v, mode in ((1, DeploymentMode.CHAMPION), (2, DeploymentMode.SHADOW)):
         mv = _add_version(session, s3, small_artifacts, registered, v, Status.DEPLOYED)
-        session.add(Deployment(version_id=mv.id, mode=mode, promoted_by="t"))
+        session.add(
+            Deployment(model_id=registered.id, version_id=mv.id, mode=mode, promoted_by="t")
+        )
     session.commit()
 
 
@@ -120,3 +129,52 @@ def test_no_schema_is_503(unmigrated_api: TestClient) -> None:  # D9
     assert r.status_code == 503
     assert "detail" in r.json()
     assert unmigrated_api.get("/healthz").status_code == 200
+
+
+@pytest.mark.parametrize("version", [0, 2**31, 10**30])
+def test_a_version_no_row_can_have_is_404(api: TestClient, champion_v1: None, version: int) -> None:
+    for what in ("meta", "artifact"):
+        assert api.get(f"/models/fraud_gbm/versions/{version}/{what}").status_code == 404
+
+
+def test_a_malformed_artifact_uri_is_404(
+    api: TestClient, champion_v1: None, session: Session
+) -> None:
+    session.execute(text("UPDATE model_versions SET artifact_uri = 'model.onnx'"))
+    session.commit()
+    assert api.get("/models/fraud_gbm/versions/1/artifact").status_code == 404
+
+
+def test_an_unreachable_database_is_503(settings: Settings) -> None:
+    down = settings.model_copy(update={"rg_database_url": "postgresql+psycopg://x:x@127.0.0.1:1/x"})
+    assert TestClient(create_app(down)).get("/models/fraud_gbm/champion").status_code == 503
+
+
+def test_an_exhausted_pool_is_503(api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(_: object) -> None:
+        raise PoolTimeout("QueuePool limit reached")
+
+    monkeypatch.setattr(app_module, "Session", full)
+    assert api.get("/models/fraud_gbm/champion").status_code == 503
+
+
+def test_an_unreachable_store_is_503(
+    api: TestClient, champion_v1: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Down:
+        def get_object(self, **_: str) -> None:
+            raise EndpointConnectionError(endpoint_url="http://objectstore:8333")
+
+    monkeypatch.setattr(app_module, "s3_client", lambda _: Down())
+    assert api.get("/models/fraud_gbm/versions/1/artifact").status_code == 503
+
+
+def test_a_postgres_restart_costs_no_request(
+    api: TestClient, champion_v1: None, session: Session
+) -> None:
+    assert api.get("/models/fraud_gbm/champion").status_code == 200
+    session.execute(text(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+    ))  # fmt: skip
+    assert api.get("/models/fraud_gbm/champion").status_code == 200

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
@@ -29,12 +30,13 @@ class Settings(BaseSettings):
     rg_runs_dir: Path = Path("data/runs")
     rg_reports_dir: Path = Path("reports")
     rg_scorer_cmd: str = "java -jar java/scorer/build/libs/scorer.jar"
+    rg_publisher: bool = False  # registry-api also publishes lifecycle events
 
     @property
     def database_url(self) -> str:
         if self.rg_database_url:
             return self.rg_database_url
-        return (
-            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return URL.create(
+            "postgresql+psycopg", self.postgres_user, self.postgres_password,
+            self.postgres_host, self.postgres_port, self.postgres_db,
+        ).render_as_string(hide_password=False)  # fmt: skip

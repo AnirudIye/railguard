@@ -99,14 +99,16 @@ def main() -> None:
             artifact_uri=s3_uri(settings.s3_bucket, f"{prefix}/model.onnx"),
             artifact_sha256=sha256,
             meta=meta,
-            feature_spec_version=meta["feature_spec_version"],
+            feature_spec_version=meta.get("feature_spec_version", ""),
             developer=meta.get("developer", ACTOR),
             git_commit=meta.get("git_commit", ""),
             dataset_sha256=meta.get("dataset_sha256", ""),
         )
         session.add(version)
         session.flush()
-        deployment = Deployment(version_id=version.id, mode=mode, promoted_by=ACTOR)
+        deployment = Deployment(
+            model_id=model.id, version_id=version.id, mode=mode, promoted_by=ACTOR
+        )
         session.add(deployment)
         session.flush()
         action = (

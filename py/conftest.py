@@ -2,9 +2,11 @@
 Postgres template database, a mocked S3 and generated loans in Freddie Mac's file shape."""
 
 import os
+import time
 import uuid
 import zipfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -57,12 +59,17 @@ def small_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="session")
 def pg_template() -> Iterator[str]:
     """A Postgres container with an empty `rg_template` database; yields its admin URL."""
-    # Colima (the dev laptop) needs these; Docker Desktop and CI don't. Same as scorer's gradle.
-    if COLIMA_SOCKET.exists() and "DOCKER_HOST" not in os.environ:
-        os.environ["DOCKER_HOST"] = f"unix://{COLIMA_SOCKET}"
-        os.environ["TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE"] = "/var/run/docker.sock"
     # The reaper image already pulled locally; the library's default tag is not.
     testcontainers_config.ryuk_image = "testcontainers/ryuk:0.14.0"
+    with pytest.MonkeyPatch.context() as env:
+        # Colima (the dev laptop) needs these; Docker Desktop and CI don't. Same as scorer's gradle.
+        if COLIMA_SOCKET.exists() and "DOCKER_HOST" not in os.environ:
+            env.setenv("DOCKER_HOST", f"unix://{COLIMA_SOCKET}")
+            env.setenv("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+        yield from _postgres()
+
+
+def _postgres() -> Iterator[str]:
     with PostgresContainer(POSTGRES_IMAGE, driver="psycopg") as pg:
         url = pg.get_connection_url()
         with create_engine(url, isolation_level="AUTOCOMMIT").connect() as c:
@@ -124,6 +131,29 @@ def session(db_url: str) -> Iterator[Session]:
     with Session(engine) as s:
         yield s
     engine.dispose()
+
+
+@pytest.fixture
+def race(session: Session) -> Callable[[Callable[[Session], Any]], Any]:
+    """Calls `second` in a transaction of its own while the session's is still open, waits until it
+    is blocked, then commits the session's. Returns what second returned, or raises its error."""
+
+    def run(second: Callable[[Session], Any]) -> Any:
+        def attempt() -> Any:
+            with Session(session.get_bind()) as other, other.begin():
+                return second(other)
+
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(attempt)
+            deadline = time.monotonic() + 10
+            blocked = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            while not (future.done() or session.scalar(blocked)):
+                assert time.monotonic() < deadline, "second neither finished nor blocked"
+                time.sleep(0.01)
+            session.commit()
+            return future.result(10)
+
+    return run
 
 
 @pytest.fixture

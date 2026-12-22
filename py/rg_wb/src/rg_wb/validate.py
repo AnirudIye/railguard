@@ -2,8 +2,9 @@
 suite, then record the results, the findings, the report and the verdict.
 
 Three transactions. The move to IN_VALIDATION commits, then the run row commits, so a crash after
-either leaves a version that validate takes up again (D3). Everything the run decides commits
-together at the end, or none of it does."""
+either leaves a version that validate takes up again (D3), or that a validator rejects if no run can
+finish. Everything the run decides commits together at the end, or none of it does: then only the
+audit row validation.error does."""
 
 import json
 import time
@@ -30,7 +31,7 @@ from rg_common.inventory import (
 )
 from rg_common.objectstore import put_bytes, s3_uri
 from rg_common.settings import Settings
-from rg_wb.actions import ActionError, open_finding
+from rg_wb.actions import ActionError, find_version, open_finding
 from rg_wb.evidence import Evidence, gather, submitted_sha256
 from rg_wb.identity import refuse_developer
 from rg_wb.metrics import COMPARED
@@ -38,7 +39,9 @@ from rg_wb.report.render import build_context, jsonable, render_html, render_pdf
 from rg_wb.suite import SUITE_VERSION, Outcome, catalogue, load_thresholds, run_suite
 
 SEVERITY = {TestStatus.FAIL: Severity.HIGH, TestStatus.WARN: Severity.MEDIUM}  # D10
-DETAIL = 600  # characters of a test's details quoted in its finding
+DETAIL = (
+    600  # characters of a test's details quoted in its finding, or of an error in the audit log
+)
 
 
 def validate(
@@ -51,14 +54,7 @@ def validate(
     actor: str,
     thresholds: Mapping[str, Any] | None = None,
 ) -> ValidationRun:
-    found = session.execute(
-        select(Model, ModelVersion)
-        .join(ModelVersion, ModelVersion.model_id == Model.id)
-        .where(Model.name == name, ModelVersion.version == version)
-    ).one_or_none()
-    if found is None:
-        raise ActionError(f"{name} has no version {version}")
-    model, mv = found
+    model, mv = find_version(session, name, version, lock=True)
     refuse_developer(actor, mv.developer, "validate")  # D4
     # IN_VALIDATION: a crashed run's, taken up (D3)
     if mv.status not in (Status.SUBMITTED, Status.IN_VALIDATION):
@@ -85,19 +81,30 @@ def validate(
     session.commit()
 
     clock = time.perf_counter()
-    thresholds = load_thresholds() if thresholds is None else thresholds
-    evidence = gather(
-        mv, client, settings, eval_sha256=submitted_sha256(session, mv)["eval.json"],
-        tolerance=thresholds["recompute_tolerance"],
-    )  # fmt: skip
-    seconds = {"gather": time.perf_counter() - clock}
-    outcomes = run_suite(evidence, model.risk_tier, thresholds)
-    seconds["suite"] = time.perf_counter() - clock - seconds["gather"]
     try:
+        thresholds = load_thresholds() if thresholds is None else thresholds
+        evidence = gather(
+            mv, client, settings, submitted=submitted_sha256(session, mv),
+            tolerance=thresholds["recompute_tolerance"],
+        )  # fmt: skip
+        seconds = {"gather": time.perf_counter() - clock}
+        outcomes = run_suite(evidence, model.risk_tier, thresholds)
+        seconds["suite"] = time.perf_counter() - clock - seconds["gather"]
+        find_version(session, name, version, lock=True)  # reads mv again, minutes later
+        if mv.status is not Status.IN_VALIDATION:
+            raise ActionError(
+                f"{name} v{version} became {mv.status.value} while run {run.id} was working, so "
+                "this run records nothing"
+            )
         _record(session, client, settings, actor, model, mv, run, evidence, outcomes, seconds)
         session.commit()
-    except BaseException:
+    except BaseException as e:
         session.rollback()
+        error = f"{type(e).__name__}: {e}"[:DETAIL]
+        audit(session, actor=actor, action="validation.error", entity="validation_run",
+              entity_id=run.id,
+              payload={"model": name, "version": version, "error": error})  # fmt: skip
+        session.commit()
         raise
     return run
 

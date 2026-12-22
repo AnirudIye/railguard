@@ -26,6 +26,12 @@ def test_s3_uri_round_trips() -> None:
     assert parse_s3_uri(s3_uri("railguard", "models/m/1/x")) == ("railguard", "models/m/1/x")
 
 
+@pytest.mark.parametrize("uri", ["", "s3://", "s3://b", "s3://b/", "s3:///k", "/b/k", "http://b/k"])
+def test_parse_s3_uri_refuses_anything_else(uri: str) -> None:
+    with pytest.raises(ValueError, match="not an s3://bucket/key URI"):
+        parse_s3_uri(uri)
+
+
 def test_db_url_fixture_gives_a_fresh_database(db_url: str) -> None:
     with create_engine(db_url).connect() as c:
         assert c.execute(text("select 1")).scalar() == 1

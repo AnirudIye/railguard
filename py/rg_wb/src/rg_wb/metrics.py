@@ -131,15 +131,17 @@ def _at(node: Any, path: str) -> Any:
 def compare(developer: Any, recomputed: dict[str, Any], tol: float) -> list[str]:
     """Each COMPARED path where the two differ by more than tol, as "model.path: developer vs
     recomputed". A missing value on either side, or a developer side that isn't an object at
-    some level, reads as None. Two Nones agree; None against a number, or a non-numeric value,
-    doesn't."""
+    some level, reads as None. Two Nones agree; None against a number, or a value that isn't a
+    number (true and false aren't), doesn't."""
     out = []
     for name, ours in recomputed.items():
         for path in COMPARED:
             theirs, mine = _at(developer, f"{name}.{path}"), ours.get(path)
             if theirs is None and mine is None:
                 continue
-            numbers = isinstance(theirs, int | float) and isinstance(mine, int | float)
+            numbers = all(
+                isinstance(v, int | float) and not isinstance(v, bool) for v in (theirs, mine)
+            )
             if not (numbers and abs(theirs - mine) <= tol):
                 out.append(f"{name}.{path}: {theirs} vs {mine}")
     return out

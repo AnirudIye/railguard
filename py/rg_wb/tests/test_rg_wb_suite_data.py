@@ -96,6 +96,15 @@ def test_data_005_finds_gt_in_training_code_and_columns(tmp_path: Path) -> None:
     assert data_005(frame.with_columns(pl.lit(1).alias(gt)), clean).status is TestStatus.FAIL
 
 
+def test_data_005_exempts_two_files_not_every_file_of_their_name(tmp_path: Path) -> None:
+    gt = "gt" + "_is_fraud"
+    (tmp_path / "sub").mkdir()
+    for path in ("honesty.py", "checks.py", "sub/checks.py"):
+        (tmp_path / path).write_text(f'x = "{gt}"\n')
+    (tmp_path / "ok.py").write_text("wgt_sum = 1\n")  # not the prefix, only inside a word
+    assert data_005(pl.DataFrame({"x": [1.0]}), tmp_path).details["code"] == ["sub/checks.py:1"]
+
+
 def test_data_005_default_scan_passes_on_the_real_training_code(dev_dataset: Dataset) -> None:
     assert data_005(dev_dataset.frame).status is TestStatus.PASS
 
@@ -139,9 +148,16 @@ def test_data_003_names_each_kind_of_split_problem(dev_dataset: Dataset) -> None
     assert data_003(frame, out_of_order).status is TestStatus.FAIL
 
 
-def test_data_001_does_not_pass_an_empty_frame(dev_dataset: Dataset) -> None:
-    out = data_001(dev_dataset.frame.head(0), load_feature_spec())
-    assert out.status is TestStatus.FAIL and "no rows" in out.details["reason"]
+def test_an_empty_frame_never_passes(dev_dataset: Dataset, small_run: Path) -> None:
+    empty = dev_dataset.frame.head(0)
+    for out in (
+        data_001(empty, load_feature_spec()),
+        data_002(empty, as_of_ms(dev_dataset, small_run), dev_dataset.maturity_days),
+        data_003(empty, dev_dataset.splits),
+        data_004(empty),
+    ):
+        assert out.status is TestStatus.FAIL and "no rows" in out.details["reason"]
+        assert out.threshold
 
 
 def _recent(

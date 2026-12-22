@@ -12,29 +12,43 @@ from pathlib import Path
 from typing import Any
 
 BATCH_ONLY = "batch only: no Java scorer"  # why PAR-002 and EXPL-002 are NA for a credit model
+TIMEOUT_S = 600.0  # each call takes seconds, so this only stops a scorer that hangs
 
 
 class ScorerJarError(Exception):
-    """The scorer crashed, refused its arguments or couldn't load the model."""
+    """The scorer crashed, hung, refused its arguments, couldn't load the model or printed something
+    else than its results."""
 
 
 def _run(cmd: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            [*shlex.split(cmd), *args], capture_output=True, text=True, check=False
-        )
+            [*shlex.split(cmd), *args], capture_output=True, text=True, errors="replace",
+            check=False, timeout=TIMEOUT_S,
+        )  # fmt: skip
     except OSError as e:  # the program itself isn't there
         raise ScorerJarError(f"can't run {cmd!r}: {e}") from e
+    except subprocess.TimeoutExpired as e:
+        raise ScorerJarError(
+            f"{cmd!r} {args[0]} was still running after {TIMEOUT_S:g} s, so it was stopped"
+        ) from e
 
 
-def _last_json(text: str) -> dict[str, Any] | None:
-    """The last line as a JSON object; the JVM may warn on stderr before it."""
+def _last_line(text: str) -> str:
+    """The JVM may print warnings before the results."""
     lines = text.strip().splitlines()
+    return lines[-1] if lines else ""
+
+
+def _object(proc: subprocess.CompletedProcess[str], line: str, *fields: str) -> dict[str, Any]:
+    """A line of the scorer's output as the JSON object it should be, with these fields."""
     try:
-        out = json.loads(lines[-1]) if lines else None
+        out = json.loads(line)
     except ValueError:
-        return None
-    return out if isinstance(out, dict) else None
+        out = None
+    if not isinstance(out, dict) or not set(fields) <= out.keys():
+        raise ScorerJarError(f"{shlex.join(proc.args)} printed something unexpected: {line[:500]}")
+    return out
 
 
 def _error(proc: subprocess.CompletedProcess[str]) -> ScorerJarError:
@@ -53,20 +67,22 @@ def parity(
         raise ValueError("pass golden=True or a fixture, not both or neither")
     source = ["--golden"] if golden else ["--fixture", str(fixture)]
     proc = _run(cmd, ["parity", "--model", str(onnx), "--meta", str(meta), *source])
-    summary = _last_json(proc.stderr) if proc.returncode in (0, 1) else None
-    if summary is None:
+    summary = _last_line(proc.stderr)
+    if proc.returncode not in (0, 1) or not summary.startswith("{"):
         raise _error(proc)
-    return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()], summary
+    return (
+        [_object(proc, line, "uetr", "reasons") for line in proc.stdout.splitlines() if line],
+        _object(proc, summary, "rows", "failures", "max_raw_diff"),
+    )
 
 
 def bench(cmd: str, onnx: Path, meta: Path, vectors: int) -> dict[str, Any]:
     """p50_ms, p99_ms and max_ms of `vectors` in-process scorings, among others."""
     args = ["bench", "--model", str(onnx), "--meta", str(meta), "--vectors", str(vectors)]
     proc = _run(cmd, args)
-    result = _last_json(proc.stdout) if proc.returncode == 0 else None
-    if result is None:
+    if proc.returncode != 0:
         raise _error(proc)
-    return result
+    return _object(proc, _last_line(proc.stdout), "p99_ms")
 
 
 @contextmanager

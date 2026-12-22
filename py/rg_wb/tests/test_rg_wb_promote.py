@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select
@@ -305,7 +306,9 @@ def test_a_shadow_row_on_a_version_that_is_not_deployed_cannot_be_promoted(
 ) -> None:
     # What a write that bypassed retire() would leave: an open shadow row on a RETIRED version.
     v2 = add_version(2, Status.RETIRED)
-    session.add(Deployment(version_id=v2.id, mode=SHADOW, promoted_by="x.val"))
+    session.add(
+        Deployment(model_id=v2.model_id, version_id=v2.id, mode=SHADOW, promoted_by="x.val")
+    )
     session.commit()
     with pytest.raises(ActionError, match=r"status is RETIRED"):
         go(session, 2, CHAMPION)
@@ -348,3 +351,44 @@ def test_promotion_leaves_validation_findings_alone(
     go(session, 2, CHAMPION)
     assert validation.status is FindingStatus.OPEN and shadows_own.status is FindingStatus.OPEN
     assert "finding.close" not in [a.action for a in audits(session)]
+
+
+def test_two_shadow_promotions_at_once_take_turns(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion,
+    add_version: Callable[..., ModelVersion], race: Callable[..., Any],
+) -> None:  # fmt: skip
+    add_version(3, Status.APPROVED)
+    go(session, 2, SHADOW)
+    with pytest.raises(ActionError, match="v2 is already the shadow"):
+        race(lambda other: go(other, 3, SHADOW))
+
+
+def test_a_retirement_at_the_same_time_as_a_promotion_ends_its_deployment(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion,
+    race: Callable[..., Any],
+) -> None:  # fmt: skip
+    go(session, 2, SHADOW)
+    race(lambda other: retire(other, name="fraud_gbm", version=2, actor=VALIDATOR))
+    assert status_of(session, 2) is Status.RETIRED
+    model = session.get_one(Model, approved_v2.model_id)
+    assert current_deployment(session, model, SHADOW) is None
+
+
+def test_a_failure_part_way_through_a_promotion_leaves_nothing(
+    session: Session, champion_v1: ModelVersion, approved_v2: ModelVersion,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    go(session, 2, SHADOW)
+    add_comparison(session, version=2, sim_days=3)
+    session.commit()
+    before = (len(audits(session)), len(outbox(session)))
+
+    def fail(*_: object, **__: object) -> None:
+        raise RuntimeError("planted")
+
+    monkeypatch.setattr("rg_wb.actions.transition", fail)  # after the deployments changed
+    with pytest.raises(RuntimeError, match="planted"):
+        go(session, 2, CHAMPION)
+    session.rollback()
+    assert champion_version(session) == 1 and status_of(session, 1) is Status.DEPLOYED
+    assert (len(audits(session)), len(outbox(session))) == before

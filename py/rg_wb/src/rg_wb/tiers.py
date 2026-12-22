@@ -1,6 +1,8 @@
 """Risk tiers and what each requires (spec 10.5)."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from rg_common.inventory import Level
 
@@ -33,13 +35,15 @@ class TierRules:
 # Every family in the spec 10.6 catalogue; Tier 2 is "all except ROB and OPS".
 _FAMILIES = frozenset({"CAL", "DATA", "DOC", "EXPL", "FAIR", "OPS", "PAR", "PERF", "ROB", "STAB"})
 
-TIER_RULES: dict[int, TierRules] = {
-    1: TierRules(None, frozenset(), 3, 90, "daily"),
-    2: TierRules(_FAMILIES - {"ROB", "OPS"}, frozenset(), 1, 180, "weekly"),
-    3: TierRules(
-        frozenset({"DATA"}), frozenset({"PERF-001", "CAL-001", "PAR-001"}), 0, 365, "monthly"
-    ),
-}
+TIER_RULES: Mapping[int, TierRules] = MappingProxyType(
+    {
+        1: TierRules(None, frozenset(), 3, 90, "daily"),
+        2: TierRules(_FAMILIES - {"ROB", "OPS"}, frozenset(), 1, 180, "weekly"),
+        3: TierRules(
+            frozenset({"DATA"}), frozenset({"PERF-001", "CAL-001", "PAR-001"}), 0, 365, "monthly"
+        ),
+    }
+)
 
 
 def required(test_id: str, tier: int) -> bool:

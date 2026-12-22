@@ -106,16 +106,19 @@ demo-m4:
 
 # The workbench as the validator (spec 10.1), whose identity Settings reads from the environment or
 # .env. For example: make validate VERSION=6, then make approve VERSION=6 CONDITIONS="...".
-MODEL ?= fraud_gbm
+MODEL := fraud_gbm
 VALIDATOR = uv run python -c "from rg_common.settings import Settings; print(Settings().rg_validator_identity)"
 
 validate:
 	$(if $(VERSION),,$(error set VERSION, for example make validate VERSION=6))
 	uv run rg-wb --as "$$($(VALIDATOR))" validate $(MODEL) $(VERSION)
 
+# Through the environment, so a quote or a $ in CONDITIONS reaches rg-wb as typed.
+approve: export APPROVE_CONDITIONS = $(value CONDITIONS)
 approve:
 	$(if $(VERSION),,$(error set VERSION, for example make approve VERSION=6 CONDITIONS="..."))
-	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$(CONDITIONS)"
+	$(if $(strip $(value CONDITIONS)),,$(error set CONDITIONS, for example CONDITIONS="Daily monitoring"))
+	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$$APPROVE_CONDITIONS"
 
 # Also as the validator (M6 plan D7): make promote VERSION=6 MODE=shadow, then MODE=champion once a
 # shadow comparison covers the tier's shadow days. make retire VERSION=6 ends its deployment.

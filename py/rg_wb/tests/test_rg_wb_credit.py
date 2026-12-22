@@ -69,7 +69,7 @@ def submit_credit(
 
 def gathered(version: ModelVersion, session: Session, s3: Any, settings: Settings) -> Evidence:
     return gather(
-        version, s3, settings, eval_sha256=submitted_sha256(session, version)["eval.json"],
+        version, s3, settings, submitted=submitted_sha256(session, version),
         tolerance=load_thresholds()["recompute_tolerance"],
     )  # fmt: skip
 

@@ -24,6 +24,7 @@ from rg_common.inventory import (
     TestResult,
     TestStatus,
     ValidationRun,
+    transition,
 )
 from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
 from rg_common.settings import Settings
@@ -179,6 +180,12 @@ def test_validate_after_a_crash_resumes(  # Review Focus 1
     [crashed] = runs(session)
     assert crashed.result is None and crashed.finished_at is None
     assert count(session, TestResult) == 0
+    error = audits(session)[-1]
+    assert (error.action, error.actor) == ("validation.error", VALIDATOR)
+    assert (error.entity, error.entity_id) == ("validation_run", crashed.id)
+    assert error.payload == {
+        "model": "fraud_gbm", "version": 1, "error": "RuntimeError: crashed partway",
+    }  # fmt: skip
     run = validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
     assert run.result is RunResult.PASS and status_of(submitted) is Status.VALIDATED_PASS
     assert count(session, TestResult) == 22 and count(session, TestResult, run_id=run.id) == 22
@@ -252,6 +259,50 @@ def test_a_crash_while_writing_the_results_leaves_none_of_them(
         "version.submit",
         "version.transition",
         "validation.start",
+        "validation.error",
+    ]
+
+
+def test_a_crash_after_the_verdict_leaves_the_version_in_validation(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite()
+
+    def move_then_crash(*args: Any, **kwargs: Any) -> None:
+        transition(*args, **kwargs)
+        if args[2] is Status.VALIDATED_PASS:
+            boom()
+
+    monkeypatch.setattr(validate_module, "transition", move_then_crash)
+    with pytest.raises(RuntimeError, match="crashed partway"):
+        validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    assert status_of(submitted) is Status.IN_VALIDATION
+    assert transitions(session) == [("SUBMITTED", "IN_VALIDATION")]
+    assert count(session, TestResult) == 0
+
+
+def test_of_two_runs_at_once_only_the_first_to_finish_counts(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite()
+    suite = vars(validate_module)["run_suite"]
+
+    def overtaken(*args: Any) -> Any:
+        monkeypatch.setattr(validate_module, "run_suite", suite)
+        with Session(session.get_bind()) as other:
+            validate(other, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+        return suite(*args)
+
+    monkeypatch.setattr(validate_module, "run_suite", overtaken)
+    with pytest.raises(ActionError, match="VALIDATED_PASS.*records nothing"):
+        validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    assert [r.result for r in runs(session)] == [None, RunResult.PASS]
+    assert count(session, TestResult) == 22
+    assert transitions(session) == [
+        ("SUBMITTED", "IN_VALIDATION"),
+        ("IN_VALIDATION", "VALIDATED_PASS"),
     ]
 
 

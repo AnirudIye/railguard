@@ -14,11 +14,12 @@ from rg_common.inventory import (
     ApprovalDecision,
     AuditLog,
     Finding,
+    Model,
     ModelVersion,
     Status,
     ValidationRun,
 )
-from rg_common.objectstore import get_verified, parse_s3_uri
+from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
 from rg_common.settings import Settings
 from rg_wb import actions
 from rg_wb import cli as cli_module
@@ -191,3 +192,82 @@ def test_approve_without_a_finished_run_is_an_action_error(
     with pytest.raises(actions.ActionError, match="no finished validation run"):
         actions.approve(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR,
                         conditions="c")  # fmt: skip
+
+
+def test_a_failed_version_can_be_rejected_but_not_approved(
+    cli: Cli, validated: ModelVersion, session: Session
+) -> None:
+    validated.status = Status.VALIDATED_FAIL
+    session.commit()
+    r = cli("--as", VALIDATOR, *APPROVE, "c")
+    assert r.exit_code == 1 and "status is VALIDATED_FAIL" in r.stderr
+    r = cli("--as", VALIDATOR, "reject", "fraud_gbm", "1", "--reason", "It failed")
+    assert r.exit_code == 0, r.output
+    assert status_of(session, validated) is Status.REJECTED
+
+
+def test_a_version_that_cannot_be_validated_can_be_rejected(
+    cli: Cli, submitted: ModelVersion, session: Session
+) -> None:
+    reject = ("reject", "fraud_gbm", "1", "--reason", "Its world is gone")
+    r = cli("--as", VALIDATOR, *reject)
+    assert r.exit_code == 1 and "status is SUBMITTED" in r.stderr
+    submitted.status = Status.IN_VALIDATION  # as a run that failed leaves it
+    session.commit()
+    r = cli("--as", VALIDATOR, *APPROVE, "c")
+    assert r.exit_code == 1 and "status is IN_VALIDATION" in r.stderr
+    assert cli("--as", "anirud.dev", *reject).exit_code == 1
+    r = cli("--as", VALIDATOR, *reject)
+    assert r.exit_code == 0, r.output
+    assert status_of(session, submitted) is Status.REJECTED
+    a = only_approval(session)
+    assert a.decision is ApprovalDecision.REJECT and a.conditions == "Its world is gone"
+    row = session.scalars(select(AuditLog).where(AuditLog.action == "approval.REJECT")).one()
+    assert row.payload["run_id"] is None and "new_report_sha256" not in row.payload
+
+
+def test_two_decisions_at_once_leave_the_first(
+    session: Session, s3: Any, settings: Settings, validated: ModelVersion,
+    race: Callable[..., Any],
+) -> None:  # fmt: skip
+    actions.approve(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR,
+                    conditions="c")  # fmt: skip
+    with pytest.raises(actions.ActionError, match="status is APPROVED"):
+        race(lambda other: actions.reject(
+            other, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR, reason="no"
+        ))  # fmt: skip
+    assert only_approval(session).decision is ApprovalDecision.APPROVE
+    assert status_of(session, validated) is Status.APPROVED
+
+
+def test_a_changed_report_context_stops_the_decision_before_it_writes(
+    session: Session, s3: Any, settings: Settings, validated: ModelVersion
+) -> None:
+    key = f"reports/fraud_gbm/1/run-{latest_run(session).id}/context.json"
+    s3.put_object(Bucket="railguard", Key=key, Body=b"{}")
+    with pytest.raises(IntegrityError, match="context.json"):
+        actions.approve(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR,
+                        conditions="c")  # fmt: skip
+    session.commit()  # even a caller that carries on has nothing to commit
+    assert session.scalars(select(Approval)).all() == []
+    assert status_of(session, validated) is Status.VALIDATED_PASS
+
+
+@pytest.mark.parametrize(("tier", "days"), [(1, 90), (2, 180), (3, 365)])
+def test_the_revalidation_day_follows_the_tier(
+    session: Session, s3: Any, settings: Settings, validated: ModelVersion, tier: int, days: int
+) -> None:
+    session.get_one(Model, validated.model_id).risk_tier = tier
+    a = actions.approve(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR,
+                        conditions="c")  # fmt: skip
+    assert a.revalidate_by_sim_day == validated.meta["label_as_of_day"] + days
+
+
+def test_the_sign_off_escapes_the_conditions(
+    cli: Cli, validated: ModelVersion, s3: Any, session: Session
+) -> None:
+    assert cli("--as", VALIDATOR, *APPROVE, "<script>alert(1)</script> & more").exit_code == 0
+    session.expire_all()
+    signed = signed_of(s3, latest_run(session))
+    assert "<script>alert" not in signed
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; more" in signed

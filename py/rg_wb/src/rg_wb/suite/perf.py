@@ -12,10 +12,10 @@ from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
 
 
-def _undefined(**numbers: float | None) -> Outcome:
+def _undefined(threshold: str, **numbers: float | None) -> Outcome:
     """FAIL, not NA: an undefined number (no labelled fraud in the test split) can't show the
     model works, and NA would open no finding."""
-    return Outcome(TestStatus.FAIL, details={"reason": "undefined number", **numbers})
+    return Outcome(TestStatus.FAIL, None, threshold, {"reason": "undefined number", **numbers})
 
 
 @suite_test("PERF-001")
@@ -23,7 +23,7 @@ def perf_001(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     low = ev.recomputed["champion"].get("pr_auc_ci.low")
     rules = ev.recomputed["rules_only"].get("pr_auc")
     if low is None or rules is None:
-        return _undefined(ci_low=low, rules_pr_auc=rules)
+        return _undefined("> rules-only PR-AUC", ci_low=low, rules_pr_auc=rules)
     status = TestStatus.PASS if low > rules else TestStatus.FAIL
     return Outcome(status, low, f"> rules-only PR-AUC {rules:.6g}", {"rules_pr_auc": rules})
 
@@ -34,7 +34,9 @@ def perf_002(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     recall = champion.get("recall_at_rules_hold_rate.recall")
     rules_recall = rules.get("at_t_hold.recall")
     if recall is None or rules_recall is None:
-        return _undefined(recall=recall, rules_recall=rules_recall)
+        return _undefined(
+            ">= rules-only recall at the same hold rate", recall=recall, rules_recall=rules_recall
+        )
     status = TestStatus.PASS if recall >= rules_recall else TestStatus.FAIL
     return Outcome(
         status, recall, f">= rules-only recall {rules_recall:.6g} at the same hold rate",
@@ -50,7 +52,7 @@ def perf_003(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     high = ev.recomputed["champion"].get("pr_auc_ci.high")
     baseline = ev.recomputed["logistic_regression"].get("pr_auc")
     if high is None or baseline is None:
-        return _undefined(ci_high=high, baseline_pr_auc=baseline)
+        return _undefined(">= logistic PR-AUC", ci_high=high, baseline_pr_auc=baseline)
     status = TestStatus.PASS if high >= baseline else TestStatus.FAIL
     return Outcome(status, high, f">= logistic PR-AUC {baseline:.6g}", {"baseline": baseline})
 

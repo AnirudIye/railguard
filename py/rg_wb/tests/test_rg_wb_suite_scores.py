@@ -10,6 +10,7 @@ import pytest
 from rg_common.drift import bin_edges, psi
 from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
+from rg_train.export import onnx_probability
 from rg_wb.evidence import Evidence
 from rg_wb.suite import (
     CATALOGUE,
@@ -77,6 +78,7 @@ def test_an_undefined_number_fails(test_id: str) -> None:
     # undefined; NA would open no finding and let the run pass.
     out = run_one(test_id, fake_evidence())
     assert out.status is TestStatus.FAIL and out.value is None and out.details["reason"]
+    assert out.threshold  # its finding quotes the rule it couldn't be held to
 
 
 def test_perf_004_skips_days_without_fraud() -> None:  # D8
@@ -180,6 +182,12 @@ def test_evidence_scores_are_row_aligned_with_the_dataset(small_evidence: Eviden
         assert scores.size == frame.filter(pl.col("split") == split).height
     n_test = small_evidence.raw["test"].size
     assert small_evidence.held.size == small_evidence.calibrated.size == n_test
+    # Row i of the frame's test split, scored on its own, has score i.
+    test = frame.filter(pl.col("split") == "test")
+    for i in (0, int(np.argmax(small_evidence.raw["test"])), n_test - 1):
+        row = test[i].select(small_evidence.dataset.spec.names).to_numpy().astype(np.float32)
+        alone = onnx_probability(small_evidence.artifacts.onnx, row)
+        assert alone[0] == pytest.approx(small_evidence.raw["test"][i], abs=1e-9)
 
 
 def test_tier_3_marks_rob_na(small_evidence: Evidence) -> None:
