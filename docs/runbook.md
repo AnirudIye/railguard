@@ -182,6 +182,13 @@ Each failure below happened at least once on this laptop, except the inotify one
 - Fix: put the files back and run `rg-wb --as anirud.validator validate <model> <version>` again, or give up on the version with `rg-wb --as anirud.validator reject <model> <version> --reason "..."`.
 - Reference: spec §10.4.
 
+### Decisions pause after a scorer is killed
+
+- Symptom: a scorer is killed instead of stopped, and decisions stop for about 45 seconds.
+- Cause: Kafka waits 45 seconds before it gives a missing scorer's partitions to another one. Payments that need those partitions wait too, so that their features stay exact.
+- Fix: wait. The scorer catches up and loses nothing. To avoid the pause, stop a scorer with `docker stop` or `make down`, which hands its partitions over at once. If decisions stay slow and the scorer logs `can't see what is unread`, it can't reach Kafka, so check the broker.
+- Reference: [ADR-008](adr/008-exactly-once-and-uetr-dedupe.md), [ADR-018](adr/018-release-on-progress.md).
+
 ### An older scorer stops on the hop topics
 
 - Symptom: after you go back to a commit before 1a13ccd, the scorer turns unhealthy and logs a deserialization error.

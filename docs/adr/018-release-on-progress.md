@@ -23,9 +23,17 @@ The reorder tick and the commit interval both drop from 10 ms to 5 ms. A payment
 
 ## A late task isn't a quiet one
 
-A silent task may have nothing to send. It may also be starting, moving to another scorer or working through a queue, and the grace alone can't tell which. It gave up on all of them after 100 ms, so when payments had queued up during a restart, later ones went through first. In a test with 50,000 payments at 1,000 a second (synthetic data, 57e9341), 694 got a wrong feature after a clean restart, and 16,606 did after a kill. ADR-010's rule had the same fault.
+A silent task may have nothing to send. It may also be starting, moving to another scorer or working through a queue, and the grace alone can't tell which. It gave up on all of them after 100 ms, so whenever payments had queued up, later ones went through first. The table counts the payments with a wrong feature among 50,000 of the dev world's (synthetic data, one run each).
 
-So the scorer now asks the broker how far its own consumer group has read the inbound and hop topics, and asks again 20 ms after each answer (`Backlog`). The answer has to come from the broker, because the late task may belong to another scorer. With this check, the same test gave no wrong feature after either (094dc99).
+| Test | Before (57e9341) | Now |
+| --- | --- | --- |
+| 1,000 a second, with a clean restart partway | 694 | 0 (094dc99) |
+| 1,000 a second, with a kill partway | 16,606 | 0 (094dc99) |
+| All 50,000 at once | 32,360 | 0 (c94186f) |
+
+ADR-010's rule had the same fault: on `main` (0aafc92), 32,605 were wrong when all 50,000 came at once. The demos replay at full speed, so they must have had it too, though nobody measured how much. At a steady 1,000 a second without a restart, 4 to 22 were wrong (ADR-010).
+
+So while a payment waits, the scorer now asks the broker how far its own consumer group has read the inbound and hop topics, and asks again 20 ms after each answer (`Backlog`). The answer has to come from the broker, because the late task may belong to another scorer. Asking costs nothing that shows: at 1,000 a second the scorer and Kafka use as much CPU as before, and the 50,000 at once cleared at 9,202 payments a second, against 8,300 on `main`.
 
 - A record waits 60 seconds at most, because a task can be down for good. The broker needs 45 seconds to notice that a killed scorer is gone, so a shorter limit would run out first.
 - Each task sends one record to every partition of the next hop when it starts. A crash can leave a partition ending in records from an aborted transaction, and a task commits past those only after it reads something newer. Until then the partition looks unread, and a payment on a quiet system would wait out the 60 seconds.

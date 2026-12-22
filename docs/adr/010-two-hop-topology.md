@@ -1,6 +1,6 @@
 # ADR-010: Two-hop topology for creditor features, and putting each hop back in event-time order
 
-Status: accepted, 2 Dec 2026 (M4). ADR-018 (21 Dec 2026) changed how long a payment waits: the grace is now the limit, and most payments leave a hop as soon as the tasks before it have passed them. The latencies here are from before that change, and so are the defaults of a 10 ms commit and tick.
+Status: accepted, 2 Dec 2026 (M4). ADR-018 (21 Dec 2026) changed how long a payment waits: most payments leave a hop as soon as the tasks before it have passed them, and the grace now only covers a task that has nothing to send. The latencies here are from before that change, and so are the defaults of a 10 ms commit and tick.
 
 ## Context
 
@@ -151,6 +151,6 @@ Memory is now bounded, but §9.7's end-to-end p99 target of 100 ms is still miss
 
 ## Consequences
 
-- Each hop adds up to its grace (plus a punctuation tick) to every payment's latency, on top of the exactly-once commit intervals. The grace and the commit interval are set together: the buffer must outwait the commit that makes an upstream record visible.
+- Until ADR-018, each hop added up to its grace (plus a punctuation tick) to every payment's latency, on top of the exactly-once commit intervals. The grace and the commit interval are set together: the buffer must outwait the commit that makes an upstream record visible.
 - A scorer started on a world partway through sees every account as new (gap G1). The live demo therefore replays from day 1, and decisions on early days hold more than a warm scorer would.
 - The late-event metric is the live signal that the grace is too short for the load. M7's monitor can alert on it.
