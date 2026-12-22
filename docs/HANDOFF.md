@@ -13,11 +13,22 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_credit`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
 
-## Where things stand (updated 21 Dec 2026)
+## Where things stand (updated 22 Dec 2026)
 
 - M9 is done and merged: Tasks 1 to 10 and the final review's fixes. `make demo-smoke` passes on the doubled smoke world (Open 25 closed), and `make k8s-demo` passed after the chart changes.
 - M10 is built, independently reviewed and merged into `main` (5d977c4). The workbench part works; both final credit models failed validation and were rejected (PROGRESS, "M10 Credit default model"; Open 26).
-- Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
+- Open items to know about on `main`: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
+- Branch `open-items` fixes most of the open items. It isn't merged or pushed, both need Anirud's yes, and PROGRESS doesn't record it yet.
+
+What's left on `open-items`, in order:
+
+1. Small findings from the independent review: `report.html.j2` line 139 still quotes a feature mismatch from before ADR-018, and `scripts/k8s-up.sh` line 21 looks only for the compose project `railguard`. The reviewer was stopped before it finished, and nobody has reviewed cabd493 or later. Its notes are in `data/open-items/review-report.md`.
+2. Rerun `make check`, `make py-test`, `make parity`, `make e2e` and `make e2e-kill`. The end-to-end and kill tests last passed at 8a5aad4, before the latest scorer fixes. Use a second stack (runbook, "Use a separate stack") so that the main inventory stays.
+3. On AC power, log the latency: `scripts/latency-sweep.py --settings A,K,L` twice, then `make load`. The new defaults (100 ms grace, 5 ms commit, 5 ms tick) rest on unlogged trials on battery. If the logged runs don't support them, use setting K and say so. Then update ADR-003, 010, 013 and 018, `bench/README.md` and `docs/experience-points.md`.
+4. Validate model v8 with the final code in the second stack, then finish the README from `data/open-items/README.draft.md`. Its `@@` placeholders, the fraud-detection table and the `demo-m3` world size still need filling or fixing.
+5. Record everything in PROGRESS, then ask Anirud about the merge. Name what changes the spec or behavior: reason codes (§9.5), rejecting a version that can't be validated (§10.4), a refused shadow model emptying its slot, the progress records between hops with the new timings, and payments dated before 1970 going to the DLQ.
+
+Anirud decides: whether EXPL-002 also needs a bound on the overlap, because one constant code scores 100% on v9; and what to do about a payment dated far ahead, which holds that account's one-hour counts at 1 afterwards (also on `main`).
 
 ## Rules that bind every agent
 
@@ -34,7 +45,7 @@ Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `
 ## Running things
 
 - `make bootstrap` once per clone (it copies `.env.example` to `.env`). `make check`, `make py-test` (about 5 min, needs Docker for Testcontainers), `make java-test`.
-- `make up` / `make down` start and stop the compose stack. `make e2e` and `make e2e-kill` are the end-to-end and kill tests (each about 10 min).
+- `make up` / `make down` start and stop the compose stack. `make e2e` and `make e2e-kill` are the end-to-end and kill tests (each about 2.5 min once the images are built).
 - Colima runs Docker: `colima start` if `docker ps` fails. Colima mounts only `$HOME`, so clones must live under `/Users/anirud`.
 - WeasyPrint PDFs need `UV_ENV_FILE=deploy/macos-uv.env` outside `make`.
 - Heavy runs (full demo, load tests) need AC power: check `pmset -g batt` and stop if it says Battery.
