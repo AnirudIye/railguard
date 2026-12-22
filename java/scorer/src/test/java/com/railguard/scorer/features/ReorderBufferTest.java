@@ -171,6 +171,18 @@ class ReorderBufferTest {
   }
 
   @Test
+  void aQueueLongerThanThatStillLeavesInOrder() {
+    buffer.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    long now = 1_000 + ReorderBuffer.GIVE_UP_MS;
+    long readUntil = 999; // what may come before b is still unread
+    assertThat(drain(1_000, 50, readUntil)).isEmpty();
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), now);
+    assertThat(drain(now, 50, readUntil)).isEmpty();
+    assertThat(drain(now + ReorderBuffer.LIMIT_MS, 50, readUntil))
+        .containsExactly("a:PAYMENT", "b:PAYMENT");
+  }
+
+  @Test
   void aPaymentThatNeverComesIsGivenUp() {
     KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
     buffer = new ReorderBuffer(store);

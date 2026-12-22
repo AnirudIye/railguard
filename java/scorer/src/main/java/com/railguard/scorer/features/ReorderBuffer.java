@@ -37,8 +37,8 @@ public final class ReorderBuffer {
 
   /**
    * An expected payment is given up after this long. With a million payments queued, hop 1 can hold
-   * one for over two minutes. Every other record leaves by then too, next in the order or not: a
-   * payment dated far ahead is never the next one while others flow.
+   * one for over two minutes. Once nothing from before it is unread, any other record leaves by
+   * then too: a payment dated far ahead is never the next in the order while others flow.
    */
   static final long GIVE_UP_MS = 10 * LIMIT_MS;
 
@@ -131,7 +131,8 @@ public final class ReorderBuffer {
       startedMs = nowMs;
     }
     long complete = complete();
-    long waitedEnough = Math.min(nowMs - graceMs, readUntil.getAsLong());
+    long read = readUntil.getAsLong();
+    long waitedEnough = Math.min(nowMs - graceMs, read);
     waitedEnough = Math.max(waitedEnough, arrivedBy(nowMs, Math.max(graceMs, LIMIT_MS)));
     long givenUp = arrivedBy(nowMs, Math.max(2 * graceMs, GIVE_UP_MS));
     boolean lookPast = givenUp > Long.MIN_VALUE && nowMs - lookedPastMs >= LOOK_PAST_MS;
@@ -150,7 +151,7 @@ public final class ReorderBuffer {
         } else if (stop == null) {
           waits = arrivedMs > waitedEnough && ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
         } else {
-          waits = arrivedMs > givenUp;
+          waits = arrivedMs > Math.min(givenUp, read); // in a long queue, everything is this old
         }
         if (!waits && ready.size() < MOST_AT_ONCE) {
           ready.add(kv);
