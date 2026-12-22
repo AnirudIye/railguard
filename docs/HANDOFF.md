@@ -27,7 +27,7 @@ What's left on `open-items`, in order:
 4. Finish the README from `data/open-items/README.draft.md`: fill its `@@` placeholders, copy it over `README.md`, and commit it with `docs/images/validation-report.png`.
 5. Write the PROGRESS entry and its Final summary, then ask Anirud about the merge. Name what changes the spec or behavior: reason codes (§9.5); rejecting a version that can't be validated (§10.4); a refused shadow model empties its slot; progress records between the hops, with the new timings; payments dated outside the years 1970 to 9999 go to the DLQ; and migration 0004, after which an older checkout can't open the inventory. The monitor has to be upgraded before the scorer, which `make up` does together.
 
-Anirud decides whether EXPL-002 also needs a bound on the overlap, because answering one code every time scores 99.5% on the main model. What happens to a payment with a wild date or amount is Open 27.
+Anirud decides whether EXPL-002 also needs a bound on the overlap, because answering one code every time scores 99.5% on the main model (v8's) and 99.95% on v9. What happens to a payment with a wild date or amount is Open 27.
 
 ## Rules that bind every agent
 
