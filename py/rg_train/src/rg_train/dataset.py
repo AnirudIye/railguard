@@ -67,18 +67,25 @@ class Dataset:
         return x, rows["is_fraud"].to_numpy().astype(np.int64)
 
 
-def dataset_sha256(frame: pl.DataFrame, names: Sequence[str] | None = None) -> str:
+def dataset_sha256(
+    frame: pl.DataFrame, names: Sequence[str] | None = None, *, raw_logs: bool = False
+) -> str:
     """G6: sha256 of the UETRs (36 ASCII bytes each), then the float64 feature matrix in C order,
-    little-endian, then the labels as uint8, all in row order. Independent of Parquet bytes.
-    names is the matrix's features; None means v1's."""
+    little-endian, then the labels as uint8, all in row order. Independent of Parquet bytes and of
+    the platform: a log's last bit isn't, so each log goes in as the whole cents behind it (for
+    log_upb, less 100). raw_logs hashes the logs themselves, as versions trained before 22 Dec 2026
+    recorded. names is the matrix's features; None means v1's."""
     uetrs = frame["uetr"]
     if frame.height and (uetrs.str.len_bytes() != 36).any():
         raise ValueError("every UETR must be 36 ASCII characters")
     digest = hashlib.sha256("".join(uetrs.to_list()).encode("ascii"))
     names = load_feature_spec().names if names is None else names
+    logs = [i for i, name in enumerate(names) if "log" in name.split("_") and not raw_logs]
     for start in range(0, frame.height, HASH_CHUNK):
         chunk = frame.slice(start, HASH_CHUNK).select(names).to_numpy()
-        digest.update(np.ascontiguousarray(chunk, dtype="<f8"))
+        matrix = np.array(chunk, dtype="<f8", order="C")  # a copy, to write to
+        matrix[:, logs] = np.rint(np.expm1(matrix[:, logs]) * 100)
+        digest.update(matrix)
     digest.update(frame["is_fraud"].to_numpy().astype(np.uint8))
     if "weight" in frame.columns and (frame["weight"] != 1.0).any():  # v1 hashes stay as they were
         digest.update(np.ascontiguousarray(frame["weight"].to_numpy(), dtype="<f8"))

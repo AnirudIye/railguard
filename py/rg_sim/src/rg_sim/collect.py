@@ -464,7 +464,9 @@ class LiveCollector:
 
 
 def _gaps(decisions: Sequence[Record]) -> dict[str, Any]:
-    """Version mix and holes in the decision stream, in decided_at_wall order (roadmap G10)."""
+    """Version mix and holes in the decision stream, in decided_at_wall order (roadmap G10).
+    version_switches can exceed the swaps: for a moment, partitions still on the old version
+    interleave with those on the new one."""
     rows = sorted(
         (
             (v["decided_at_wall"], v["mode"] == "MODEL", v.get("model_version"))
@@ -472,7 +474,7 @@ def _gaps(decisions: Sequence[Record]) -> dict[str, Any]:
         ),
         key=lambda r: r[0],
     )
-    labels = [str(ver) if is_model else "rules_only" for _, is_model, ver in rows]
+    labels = [str(ver or "no_version") if is_model else "rules_only" for _, is_model, ver in rows]
     model_times = [at for at, is_model, _ in rows if is_model]
     first, last = (model_times[0], model_times[-1]) if model_times else (0, -1)
     times = [at for at, _, _ in rows]

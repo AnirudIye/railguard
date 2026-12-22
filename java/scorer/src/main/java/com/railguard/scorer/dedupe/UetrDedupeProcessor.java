@@ -20,9 +20,10 @@ import org.apache.kafka.streams.state.KeyValueStore;
 
 /**
  * Drops any payment whose UETR was already seen in the retention window (spec 9.3, ADR-008). The
- * store maps UETR to event time. A punctuator on stream time evicts entries older than the
+ * store maps UETR to event time. Once a simulated day a punctuator evicts entries older than the
  * retention, so the store stays bounded and its changelog is compact-only (no windowed store, plan
- * gap G5).
+ * gap G5). It reads the whole store on the stream thread, and a replay passes an hour in seconds,
+ * so not more often.
  */
 public final class UetrDedupeProcessor
     implements Processor<String, PaymentEvent, String, PaymentEvent> {
@@ -61,7 +62,7 @@ public final class UetrDedupeProcessor
     this.context = context;
     this.seen = context.getStateStore(storeName);
     context.schedule(
-        Duration.ofHours(1), PunctuationType.STREAM_TIME, this::evictOlderThanRetention);
+        Duration.ofDays(1), PunctuationType.STREAM_TIME, this::evictOlderThanRetention);
   }
 
   @Override

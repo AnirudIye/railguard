@@ -28,7 +28,7 @@ from rg_credit.policy import policy_held
 from rg_credit.run import credit_logistic, dataset_facts, kind_of
 from rg_train.baseline import fit_logistic, rules_only
 from rg_train.calibration import CalibrationTable, calibrate
-from rg_train.dataset import Dataset, build_dataset
+from rg_train.dataset import Dataset, build_dataset, dataset_sha256
 from rg_train.export import onnx_probability
 from rg_train.scored import Bools, Floats, ScoredModel, binary_model
 from rg_wb.metrics import compare, model_metrics
@@ -108,6 +108,15 @@ def load_artifacts(version: ModelVersion, client: Any, submitted: Mapping[str, s
     return Artifacts(onnx, joblib.load(io.BytesIO(pickled)), version.meta, evaluation, changed)
 
 
+def rebuilt_sha256(dataset: Dataset, recorded: str) -> str:
+    """The rebuilt dataset's hash, taken the older way if that is how the recorded one was."""
+    if dataset.sha256 != recorded:
+        older = dataset_sha256(dataset.frame, dataset.spec.names, raw_logs=True)
+        if older == recorded:
+            return older
+    return dataset.sha256
+
+
 def gather(
     version: ModelVersion, client: Any, settings: Settings, *, submitted: Mapping[str, str],
     tolerance: float,
@@ -173,6 +182,7 @@ def gather(
             rules_held.astype(np.float64), calibrated=None, t_hold=1.0, t_block=None
         ),
     }
+    rebuilt = rebuilt_sha256(dataset, version.dataset_sha256)
     return Evidence(
         artifacts=artifacts,
         dataset=dataset,
@@ -186,8 +196,8 @@ def gather(
         },
         recomputed=recomputed,
         mismatches=compare(artifacts.eval.get("models"), recomputed, tolerance),
-        dataset_sha256=dataset.sha256,
-        dataset_matches=dataset.sha256 == meta["dataset_sha256"] == version.dataset_sha256,
+        dataset_sha256=rebuilt,
+        dataset_matches=rebuilt == meta["dataset_sha256"] == version.dataset_sha256,
         scorer_cmd=settings.rg_scorer_cmd,
         tolerance=tolerance,
         meta_mismatches=meta_mismatches,

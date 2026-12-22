@@ -258,6 +258,15 @@ class ScorerTopologyTest {
   }
 
   @Test
+  void scansForExpiredEntriesOnceASimulatedDay() throws IOException {
+    long midnight = eventMs("2027-01-04T00:00:00.000Z");
+    for (int hour = 0; hour < 48; hour++) {
+      send("CA-905-000000012345", "valid-01.xml", midnight + hour * DAY_MS / 24);
+    }
+    assertThat(meters.get("railguard_dedupe_eviction").timer().count()).isEqualTo(2);
+  }
+
+  @Test
   void rulesOnlyModeHoldsFromThreeThousandDollars() throws IOException {
     // Warm the account first (a $10 payment 3 days earlier), so only R005 is left to fire.
     String warm =

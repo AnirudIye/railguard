@@ -16,7 +16,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 
 - **Exactly-once v2.** Kafka Streams runs with `processing.guarantee=exactly_once_v2`. Consumed offsets, state-store changelogs and output records commit in one transaction, so a crash can't produce a duplicate or lost decision.
 - **UETR dedupe.** A persistent RocksDB key-value store, `uetr-seen`, maps each UETR to its event time and is backed by a compact changelog. A UETR already in the store is dropped and counted in `railguard_duplicates_dropped`.
-  - A punctuator running on stream time, every simulated hour, deletes entries more than 7 days older than stream time.
+  - A punctuator running on stream time deletes entries more than 7 days older than stream time, once a simulated day (every simulated hour until 21 Dec 2026).
   - There are no windowed stores: their changelogs use time-based deletion, which breaks on simulated timestamps (ADR-002).
 - **Rejections never crash the stream.** Values are read as raw bytes, so deserialization can't fail, and every problem becomes a DLQ record inside the topology.
 - **DLQ classification order.** The first failing check decides the code:
@@ -57,7 +57,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 
 - **Dedupe is per partition.** The input is keyed by debtor account, so a reused UETR arriving under a different debtor key lands in another partition's store and isn't caught. Real resends keep the debtor, so this is accepted and listed here as a known limit.
 - **Changelog restore is tested.** `ScorerKafkaIntegrationTest` restarts the scorer with an empty local state directory and checks that a duplicate is still dropped. A check that disables the changelog makes that test fail.
-- **Eviction cost at full scale is unmeasured.** Eviction scans the whole store every simulated hour. At full-world scale, about 1.3M UETRs over 7 days, that may be slow at maximum replay speed. M7 measures it.
+- **Each eviction reads the whole store on the stream thread.** M7 measured a p99 of 85 to 89.5 ms a scan at about 1.2 million entries (2901c1e, synthetic data, Apple M5 Pro, Colima 8 CPUs and 10 GiB, 1,000 payments a second). The scan ran every simulated hour then, and a replay at that rate passes an hour in seconds, so a 10-minute run made 406 to 521 scans. Once a simulated day makes 24 times fewer, and a UETR is remembered for 7 to 8 days instead of 7 days and up to an hour. A scan still grows with the store. A rail with many more than a million payments a week would need its entries grouped by day, so that a day can be dropped without a scan.
 - **Commit interval and latency (gap G4).** Spec §9.7 measures end-to-end latency from `rg-sent-at` to `decided_at_wall`. In M1's single sub-topology, the input comes from a non-transactional producer, so the commit interval enters only indirectly. M4's two repartition hops each wait for the previous transaction to commit, so expect the interval to matter much more there.
 
   Measured on 30 Nov 2026 on the dev laptop (Apple M5 Pro, Colima VM with 8 CPUs and 10 GiB), 3 stream threads, 6 inbound partitions. One dev sim-day was replayed at a steady 200 payments/s, one run per setting, M1 code at commit ac709a3. This is an early signal, not a claim:

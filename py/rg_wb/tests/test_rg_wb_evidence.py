@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, object_session
 from rg_common.inventory import Model, ModelVersion
 from rg_common.objectstore import IntegrityError
 from rg_common.settings import Settings
+from rg_train.dataset import dataset_sha256
 from rg_train.run import run
 from rg_train.submit import submit
 from rg_wb.evidence import Evidence, gather, load_artifacts, submitted_sha256
@@ -141,6 +142,18 @@ def test_artifacts_are_read_from_the_bucket_the_version_names(
     submitted.artifact_uri = submitted.artifact_uri.replace("s3://railguard/", "s3://archive/")
     session.commit()
     assert load_artifacts(submitted, s3, submitted_sha256(session, submitted)).eval
+
+
+def test_a_hash_from_before_logs_were_hashed_as_cents_still_matches(
+    settings: Settings, s3: Any, submitted: ModelVersion, session: Session, small_evidence: Evidence
+) -> None:
+    old = dataset_sha256(small_evidence.dataset.frame, raw_logs=True)
+    assert old != small_evidence.dataset_sha256
+    submitted.dataset_sha256 = old
+    submitted.meta = submitted.meta | {"dataset_sha256": old}
+    session.commit()
+    ev = gathered(submitted, s3, settings)
+    assert ev.dataset_matches and ev.dataset_sha256 == old
 
 
 def test_dataset_hash_mismatch_is_reported(

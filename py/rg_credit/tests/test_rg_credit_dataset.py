@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 import pytest
 from typer.testing import CliRunner
@@ -23,6 +24,7 @@ from rg_credit.dataset import (
     day_of,
 )
 from rg_credit.freddie import PERFORMANCE_COLUMNS
+from rg_train.dataset import dataset_sha256
 
 WriteYear = Callable[[Path, int, list[dict[str, Any]]], Path]
 YEARS = range(1999, 2027)
@@ -58,6 +60,8 @@ def test_dataset_shape(credit_run: Path) -> None:
     assert x.shape == (y.size, len(load_feature_spec("credit1").names))
     assert 0 < y.mean() < 0.5
     assert build_credit_dataset(credit_run).sha256 == data.sha256
+    nudged = data.frame.with_columns(log_upb=np.nextafter(data.frame["log_upb"].to_numpy(), 99.0))
+    assert dataset_sha256(nudged, data.spec.names) == data.sha256  # the platform's last bit
 
 
 def test_unknown_outcomes_are_excluded_and_counted(write_year: WriteYear, tmp_path: Path) -> None:
