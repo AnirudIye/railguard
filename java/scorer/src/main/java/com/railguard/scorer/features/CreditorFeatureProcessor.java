@@ -111,7 +111,7 @@ public final class CreditorFeatureProcessor
               Duration.ofMillis(reorder.tickMs()),
               PunctuationType.WALL_CLOCK_TIME,
               now -> {
-                buffer.drain(now, reorder.graceMs(), readUntil.getAsLong(), this::handle);
+                buffer.drain(now, reorder.graceMs(), readUntil, this::handle);
                 progress.report(buffer.complete());
               });
     }

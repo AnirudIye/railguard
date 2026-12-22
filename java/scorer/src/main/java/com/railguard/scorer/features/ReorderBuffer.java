@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.utils.Bytes;
@@ -86,12 +87,15 @@ public final class ReorderBuffer {
 
   /**
    * Hands every record to handler in key order, as long as the earliest left is from before {@link
-   * #complete()}, or has waited graceMs and arrived by readUntilMs ({@link Backlog}), or has waited
+   * #complete()}, or has waited graceMs and arrived by readUntil ({@link Backlog}), or has waited
    * the limit; stops at the first that none of these holds for, so a late arrival holds back the
    * records after it.
    */
   public void drain(
-      long nowMs, long graceMs, long readUntilMs, Consumer<Record<String, HopMessage>> handler) {
+      long nowMs,
+      long graceMs,
+      LongSupplier readUntil,
+      Consumer<Record<String, HopMessage>> handler) {
     if (scanned && floor == null) {
       return;
     }
@@ -99,7 +103,7 @@ public final class ReorderBuffer {
       startedMs = nowMs;
     }
     long complete = complete();
-    long waitedEnough = Math.min(nowMs - graceMs, readUntilMs);
+    long waitedEnough = Math.min(nowMs - graceMs, readUntil.getAsLong());
     long limitMs = Math.max(graceMs, LIMIT_MS);
     if (nowMs - startedMs >= limitMs) {
       waitedEnough = Math.max(waitedEnough, nowMs - limitMs);

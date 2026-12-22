@@ -7,6 +7,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.processor.api.Record;
@@ -42,7 +43,7 @@ class ReorderBufferTest {
 
   private List<String> drain(long now, long grace, long readUntil) {
     released.clear();
-    buffer.drain(now, grace, readUntil, released::add);
+    buffer.drain(now, grace, () -> readUntil, released::add);
     return released.stream().map(r -> r.value().uetr() + ":" + r.value().kind()).toList();
   }
 
@@ -54,6 +55,19 @@ class ReorderBufferTest {
     assertThat(drain(1_040, 50)).isEmpty(); // nothing has waited 50 ms
     assertThat(drain(1_060, 50)).containsExactly("a:PAYMENT", "b:PAYMENT", "c:PAYMENT");
     assertThat(drain(5_000, 50)).isEmpty();
+  }
+
+  @Test
+  void asksWhatIsUnreadOnlyWhileSomethingWaits() {
+    AtomicInteger asked = new AtomicInteger();
+    Runnable drain = () -> buffer.drain(1_000, 50, () -> asked.incrementAndGet(), released::add);
+    drain.run(); // the first drain can't know yet
+    asked.set(0);
+    drain.run();
+    assertThat(asked).hasValue(0);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    drain.run();
+    assertThat(asked).hasPositiveValue();
   }
 
   @Test
@@ -174,7 +188,7 @@ class ReorderBufferTest {
     KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
     ReorderBuffer before = new ReorderBuffer(store);
     before.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
-    before.drain(1_010, 50, Long.MAX_VALUE, r -> {}); // b hasn't waited the grace
+    before.drain(1_010, 50, () -> Long.MAX_VALUE, r -> {}); // b hasn't waited the grace
     before.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_020);
     buffer = new ReorderBuffer(store);
     assertThat(drain(2_000, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");

@@ -474,6 +474,19 @@ class ScorerKafkaIntegrationTest {
    * unread payments, so the next payment must not wait for them.
    */
   @Test
+  void theBrokerIsAskedWhatIsUnreadOnlyWhileAHopWaits() throws Exception {
+    try (Backlog backlog = new Backlog(properties(createTopics(), "idle", tmp, 1, SHIPPED))) {
+      backlog.start();
+      long before = System.currentTimeMillis();
+      await().until(() -> backlog.readUntil() >= before);
+      Thread.sleep(1_000); // no hop asks
+      long after = System.currentTimeMillis();
+      assertThat(backlog.readUntil()).isLessThan(after - 500);
+      await().until(() -> backlog.readUntil() >= after);
+    }
+  }
+
+  @Test
   void whatACrashLeftBehindHoldsNothingUp() throws Exception {
     Topics topics = createTopics(6);
     String appId = "it-aborted-" + UUID.randomUUID();

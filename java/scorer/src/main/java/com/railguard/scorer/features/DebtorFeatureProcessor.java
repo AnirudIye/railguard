@@ -112,7 +112,7 @@ public final class DebtorFeatureProcessor
           context.schedule(
               Duration.ofMillis(reorder.tickMs()),
               PunctuationType.WALL_CLOCK_TIME,
-              now -> buffer.drain(now, reorder.graceMs(), readUntil.getAsLong(), this::handle));
+              now -> buffer.drain(now, reorder.graceMs(), readUntil, this::handle));
     }
   }
 

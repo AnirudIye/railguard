@@ -28,7 +28,10 @@ public final class Backlog implements AutoCloseable {
 
   private static final Logger LOG = LoggerFactory.getLogger(Backlog.class);
 
-  /** Two looks fit in the 100 ms grace, so a task that really is quiet costs nothing extra. */
+  /**
+   * It takes three looks to answer for a new record. They fit in the 100 ms grace, so a task that
+   * really is quiet costs nothing extra.
+   */
   private static final long LOOK_MS = 20;
 
   private final Admin admin;
@@ -47,6 +50,7 @@ public final class Backlog implements AutoCloseable {
   private long markedAt = Long.MIN_VALUE;
   private long passedAt = Long.MIN_VALUE;
   private volatile long readUntil = Long.MIN_VALUE;
+  private volatile boolean asked;
   private boolean failing;
 
   public Backlog(ScorerProperties props) {
@@ -64,10 +68,15 @@ public final class Backlog implements AutoCloseable {
    * those tasks sent on at once.
    */
   public long readUntil() {
+    asked = true;
     return readUntil;
   }
 
   private void look() {
+    if (!asked) {
+      return; // nothing waits, so an idle scorer leaves the broker alone
+    }
+    asked = false;
     try {
       if (starts == null) {
         starts = offsets(partitions(), OffsetSpec.earliest());
