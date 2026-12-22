@@ -187,6 +187,12 @@ Each failure below happened at least once on this laptop, except the inotify one
 - Fix: start the newer scorer again, and it carries on without losing a payment. To stay on the older one, run `make kafka-reset`, which deletes every topic, then `make up`.
 - Reference: [ADR-018](adr/018-release-on-progress.md).
 
+### An older checkout can't open the inventory
+
+- Symptom: `make up` stops with `Can't locate revision identified by '0004'`.
+- Cause: a newer checkout migrated the inventory. Every clone on the laptop shares its volumes, and an older one doesn't know the new migration.
+- Fix: go back to the newer checkout. To stay on the older one, run it on [a separate stack](#use-a-separate-stack).
+
 ### registry-api answers 503 and the scorer starts rules-only
 
 - Symptom: on a fresh Postgres volume, `registry-api` answers 503 on the model endpoints, and the scorer starts in rules-only mode after about 31 s of retries.
