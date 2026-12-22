@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -147,6 +148,11 @@ public final class LoadedModel implements AutoCloseable {
       throw new ModelLoadException(
           "feature_names don't match features." + spec.version() + ".yaml");
     }
+    if (!spec.names()
+        .equals(meta.reasonReference().stream().map(ModelMeta.ReasonRef::name).toList())) {
+      throw new ModelLoadException(
+          "reason_reference doesn't match features." + spec.version() + ".yaml");
+    }
     if (!sha256(onnx).equals(meta.onnxSha256())) {
       throw new ModelLoadException("model.onnx doesn't match its onnx_sha256");
     }
@@ -162,10 +168,15 @@ public final class LoadedModel implements AutoCloseable {
 
   /** The model's fraud probability for one float32 feature vector. */
   public double raw(float[] features) {
-    try (OnnxTensor tensor = OnnxTensor.createTensor(env, new float[][] {features});
+    return raw(new float[][] {features})[0];
+  }
+
+  /** As above for several vectors; on one thread a score doesn't depend on its batch. */
+  public double[] raw(float[][] rows) {
+    try (OnnxTensor tensor = OnnxTensor.createTensor(env, rows);
         OrtSession.Result result = session.run(Map.of("features", tensor))) {
       float[][] probabilities = (float[][]) result.get("probabilities").orElseThrow().getValue();
-      return probabilities[0][1];
+      return Arrays.stream(probabilities).mapToDouble(p -> p[1]).toArray();
     } catch (OrtException e) {
       throw new IllegalStateException("scoring failed", e);
     }

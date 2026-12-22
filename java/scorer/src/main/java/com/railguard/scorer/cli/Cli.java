@@ -128,7 +128,8 @@ public final class Cli {
     int failures = 0;
     List<String> lines = new ArrayList<>(rows.size());
     for (Row row : rows) {
-      double raw = model.raw(modelInput(row.features(), spec, model.spec()));
+      FeatureVector seen = modelInput(row.features(), spec, model.spec());
+      double raw = model.raw(seen.asFloats());
       double calibrated = model.calibrated(raw);
       boolean failed = false;
       if (row.raw() != null) {
@@ -152,11 +153,7 @@ public final class Cli {
           "model_outcome",
           DecisionPolicy.modelOutcome(calibrated, model.meta().tHold(), model.meta().tBlock())
               .name());
-      FeatureVector vector =
-          new FeatureVector(
-              spec, row.features().stream().mapToDouble(Double::doubleValue).toArray());
-      line.put(
-          "reasons", ReasonCodes.from(List.of(), vector, model.meta().reasonReference(), spec));
+      line.put("reasons", ReasonCodes.ofModel(seen, model));
       lines.add(JSON.writeValueAsString(line));
     }
     String out = options.get("--out");
@@ -224,12 +221,9 @@ public final class Cli {
    * A fixture row (a v1 vector, as export-fixture writes it) as the model's own spec sees it
    * (ADR-014). Golden vectors are already model inputs; min() leaves them as they are.
    */
-  static float[] modelInput(List<Double> row, FeatureSpec v1, FeatureSpec target) {
-    double[] values = new double[row.size()];
-    for (int i = 0; i < values.length; i++) {
-      values[i] = row.get(i);
-    }
-    return new FeatureVector(v1, values).forSpec(target).asFloats();
+  static FeatureVector modelInput(List<Double> row, FeatureSpec v1, FeatureSpec target) {
+    double[] values = row.stream().mapToDouble(Double::doubleValue).toArray();
+    return new FeatureVector(v1, values).forSpec(target);
   }
 
   private static float[] floats(List<Double> values) {

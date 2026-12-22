@@ -1,7 +1,8 @@
 """A Python stand-in for scorer.jar's command-line modes (spec 9.8, Cli.java), so the Python tests
 never need the jar. Same arguments, stdout lines, stderr summary and exit codes: 0 success, 1 a
 parity failure or a model that can't load, 2 bad arguments. It scores with onnxruntime on one
-thread, like the jar, and gives the model's reason codes with a Python copy of ReasonCodes.
+thread, like the jar, and gives the model's reason codes with rg_train.codes, the Python copy of
+ReasonCodes that the Java tests compare with the scorer's own.
 
 Like the jar (M5 Rulings R13, R15), bench loads only a model whose golden vectors agree; parity
 skips that smoke test at load but makes the same checks per golden row, so it reports a mismatch
@@ -24,6 +25,7 @@ import onnxruntime as ort
 
 from rg_common.features import load_feature_spec
 from rg_train.calibration import CalibrationTable, calibrate
+from rg_train.codes import swap_contributions, top_codes
 from rg_train.export import onnx_session
 
 PAR_002 = 1e-5
@@ -37,26 +39,6 @@ class BadArguments(Exception):
 
 class LoadError(Exception):
     pass
-
-
-def reasons(
-    v: dict[str, float], refs: list[dict[str, Any]], sentinels: dict[str, float]
-) -> list[str]:
-    """ReasonCodes.from(List.of(), ...) (spec 9.5): the unusual features' codes, most important
-    first, without repeats, at most 3. A sentinel, and a feature with no code, never is unusual."""
-
-    def unusual(r: dict[str, Any]) -> bool:
-        x = v[r["name"]]
-        if r["reason_code"] is None or sentinels.get(r["name"]) == x:
-            return False
-        if r["direction"] == "up":
-            return None not in (r["p99"], r["p50"]) and x >= r["p99"] and x > r["p50"]
-        if r["direction"] == "down":
-            return None not in (r["p01"], r["p50"]) and x <= r["p01"] and x < r["p50"]
-        return False
-
-    hits = sorted((r for r in refs if unusual(r)), key=lambda r: -r["importance"])  # stable
-    return list(dict.fromkeys(r["reason_code"] for r in hits))[:3]
 
 
 def options(args: list[str]) -> dict[str, str]:
@@ -133,7 +115,8 @@ def parity(session: ort.InferenceSession, meta: dict[str, Any], opts: dict[str, 
     x = np.array([features for _, features, _, _ in rows], dtype=np.float32).reshape(-1, 25)
     raw = score(session, x)
     calibrated = calibrate(raw, CalibrationTable(**meta["calibration"]))
-    sentinels = {f.name: f.missing_value for f in SPEC.features if f.missing_value is not None}
+    reference = meta["reason_reference"]
+    raised = swap_contributions(lambda batch: score(session, batch), x, reference)
     # Like the jar (Ruling R15): with --golden, the smoke test's calibration check fails a row too.
     bad_calibration = (
         calibration_disagrees(meta, [row[2] for row in rows], [row[3] for row in rows])
@@ -143,8 +126,8 @@ def parity(session: ort.InferenceSession, meta: dict[str, Any], opts: dict[str, 
     max_raw = max_calibrated = 0.0
     failures = 0
     lines = []
-    for (uetr, features, want_raw, want_cal), r, c, failed in zip(
-        rows, raw, calibrated, bad_calibration, strict=True
+    for (uetr, _, want_raw, want_cal), r, c, failed, values, by in zip(
+        rows, raw, calibrated, bad_calibration, x, raised, strict=True
     ):
         if want_raw is not None:
             max_raw = max(max_raw, abs(r - want_raw))
@@ -163,8 +146,7 @@ def parity(session: ort.InferenceSession, meta: dict[str, Any], opts: dict[str, 
             "raw": float(r),
             "calibrated": float(c),
             "model_outcome": outcome,
-            "reasons": reasons(dict(zip(SPEC.names, features, strict=True)),
-                               meta["reason_reference"], sentinels),
+            "reasons": top_codes(by, values, reference, SPEC),
         }  # fmt: skip
         lines.append(json.dumps(scored))
     if "--out" in opts:

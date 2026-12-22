@@ -7,6 +7,7 @@ import com.railguard.scorer.features.ParityFixture;
 import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.LoadedModel;
 import com.railguard.scorer.model.ModelHolder;
+import com.railguard.scorer.model.ReasonCodes;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -80,13 +81,18 @@ class ModelDecisionsTest {
     }
   }
 
-  static Map<String, Double> expectedCalibrated() throws IOException {
-    Map<String, Double> out = new HashMap<>();
+  /** Python's score and model reason codes for each fixture payment, by UETR. */
+  static Map<String, JsonNode> scoredByPython() throws IOException {
+    Map<String, JsonNode> out = new HashMap<>();
     for (String line : Files.readAllLines(TEST_MODEL.resolve("scored.jsonl"))) {
       JsonNode row = JSON.readTree(line);
-      out.put(row.get("uetr").asString(), row.get("calibrated").asDouble());
+      out.put(row.get("uetr").asString(), row);
     }
     return out;
+  }
+
+  static List<String> strings(JsonNode array) {
+    return array.valueStream().map(JsonNode::asString).toList();
   }
 
   @Test
@@ -96,7 +102,15 @@ class ModelDecisionsTest {
     LoadedModel model = LoadedModel.load(TEST_MODEL, FeatureSpec.load());
     holder.swapChampion(model);
     Run run = run(cases, holder, stateDir);
-    Map<String, Double> expected = expectedCalibrated();
+    Map<String, JsonNode> expected = scoredByPython();
+    Map<String, String> ruleCodes =
+        Map.of(
+            "R001", "NEW_PAYEE_HIGH_AMOUNT",
+            "R002", "MANY_NEW_PAYEES",
+            "R003", "YOUNG_ACCOUNT",
+            "R004", "FAST_FORWARDING");
+    int byModel = 0;
+    int byRulesAlone = 0;
     assertThat(run.decisions()).hasSize(cases.size());
     assertThat(run.shadow()).isEmpty();
     Map<String, Integer> outcomes = new HashMap<>();
@@ -107,18 +121,27 @@ class ModelDecisionsTest {
       assertThat(d.get("model_version").asInt()).isEqualTo(1);
       assertThat(ScorerTopologyTest.schema("decision").validate(d)).isEmpty();
       double score = d.get("score").asDouble();
-      worst = Math.max(worst, Math.abs(score - expected.get(d.get("uetr").asString())));
+      JsonNode python = expected.get(d.get("uetr").asString());
+      worst = Math.max(worst, Math.abs(score - python.get("calibrated").asDouble()));
       String outcome = d.get("decision").asString();
       outcomes.merge(outcome, 1, Integer::sum);
       if (score >= model.meta().tHold()) {
         assertThat(outcome).isNotEqualTo("ALLOW");
       }
+      List<String> modelCodes = strings(python.get("reasons"));
+      List<String> rules = strings(d.get("rules_fired")).stream().map(ruleCodes::get).toList();
+      boolean heldByModel = score >= model.meta().tHold();
       if (outcome.equals("ALLOW")) {
         assertThat(d.get("reasons").size()).isZero();
-      } else {
-        assertThat(d.get("reasons").size()).isBetween(1, 3);
+      } else { // the rules' codes, then Python's for the model, if the model itself held it
+        assertThat(strings(d.get("reasons")))
+            .isEqualTo(ReasonCodes.join(rules, heldByModel ? modelCodes : List.of()));
+        byModel += heldByModel && !modelCodes.isEmpty() ? 1 : 0;
+        byRulesAlone += !heldByModel && !modelCodes.isEmpty() ? 1 : 0;
       }
     }
+    assertThat(byModel).as("held by the model, with a code").isPositive();
+    assertThat(byRulesAlone).as("held by rules alone, the model's codes left out").isPositive();
     assertThat(worst).as("largest |Java - Python| calibrated score").isLessThanOrEqualTo(1e-12);
     assertThat(outcomes).containsKeys("ALLOW", "HOLD");
     holder.close();

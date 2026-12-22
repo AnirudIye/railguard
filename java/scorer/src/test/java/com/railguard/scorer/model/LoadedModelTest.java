@@ -104,6 +104,30 @@ class LoadedModelTest {
   }
 
   @Test
+  void aReasonReferenceOutOfStepWithTheSpecIsRefused() throws Exception {
+    Path dir = copy();
+    editMeta(dir, m -> m.withArray("reason_reference").remove(24));
+    assertThatThrownBy(() -> LoadedModel.load(dir, SPEC)).hasMessageContaining("reason_reference");
+  }
+
+  @Test
+  void aBatchScoresLikeOnePaymentAtATime() throws Exception {
+    try (LoadedModel model = LoadedModel.load(TEST_MODEL, SPEC)) {
+      float[][] rows = new float[60][25];
+      java.util.Random random = new java.util.Random(7);
+      for (float[] row : rows) {
+        for (int i = 0; i < row.length; i++) {
+          row[i] = (float) random.nextGaussian();
+        }
+      }
+      double[] batch = model.raw(rows);
+      for (int i = 0; i < rows.length; i++) {
+        assertThat(batch[i]).isEqualTo(model.raw(rows[i]));
+      }
+    }
+  }
+
+  @Test
   void aGoldenVectorThatDisagreesFailsTheSmokeTest() throws Exception {
     Path dir = copy();
     editMeta(dir, m -> ((ObjectNode) m.withArray("golden_vectors").get(3)).put("raw", 0.123456));

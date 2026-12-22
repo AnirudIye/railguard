@@ -1,6 +1,8 @@
-"""Loader for the feature spec (contracts/features/features.vN.yaml, spec 8.1)."""
+"""Loaders for the feature spec (contracts/features/features.vN.yaml, spec 8.1) and the reason-code
+table (reason-codes.v1.yaml, spec 9.5)."""
 
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 import yaml
@@ -66,3 +68,31 @@ def load_feature_spec(version: str = "v1") -> FeatureSpec:
         remit_keywords=frozenset(raw["remit_keywords"]),
         features=features,
     )
+
+
+@dataclass(frozen=True)
+class ReasonRule:
+    """What one feature's value may be called; the table's own comments define each field."""
+
+    above: str | None = None
+    below: str | None = None
+    missing: str | None = None
+    at_least: float | None = None
+    at_most: float | None = None
+
+    def code(self, value: float, median: float, missing_value: float | None) -> str | None:
+        """The code that is true of value, if any."""
+        if missing_value is not None and value == missing_value:
+            return self.missing
+        if value > median and (self.at_least is None or value >= self.at_least):
+            return self.above
+        if value < median and (self.at_most is None or value <= self.at_most):
+            return self.below
+        return None
+
+
+@cache
+def load_reason_codes() -> dict[str, ReasonRule]:
+    """The reason-code table, by feature name; a feature it doesn't list has no code."""
+    raw = yaml.safe_load((CONTRACTS_DIR / "features" / "reason-codes.v1.yaml").read_text())
+    return {name: ReasonRule(**rule) for name, rule in raw["features"].items()}

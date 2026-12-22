@@ -68,6 +68,8 @@ val testModel by
       "uv", "run", "python", "scripts/make-test-model.py", "--out", out.path, "--fixture", fixture.path,
     )
     inputs.file(repo.resolve("scripts/make-test-model.py"))
+    inputs.files(fileTree(repo.resolve("py/rg_train/src")) { include("**/*.py") })
+    inputs.dir(repo.resolve("contracts/features"))
     inputs.dir(fixture)
     outputs.dir(out)
   }

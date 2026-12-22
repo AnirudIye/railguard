@@ -1,0 +1,35 @@
+# What a feature's value may be called in a decision's reasons (spec 9.5), for every feature spec
+# version. The features files are frozen and name one code per feature, for its expected direction;
+# this table replaces those codes. It also names the opposite side, so a reason is always true of
+# the payment it is given for.
+# above, below: the code when the value is above or below the feature's median on legitimate
+#   training payments (p50 in the model's reason_reference). No entry: nothing true to say.
+# missing: the code when the value is the feature's missing_value.
+# at_least (with above), at_most (with below): a further bound, where the code's name claims more
+#   than "above the median" or "below the median".
+# A feature that isn't listed never gives a reason.
+version: v1
+features:
+  amount_log: {above: AMOUNT_HIGH, at_least: 6.909, below: AMOUNT_LOW} # log1p($1,000), R003's amount
+  is_round_amount: {above: ROUND_AMOUNT}
+  is_night: {above: NIGHT_TIME}
+  remit_keyword: {above: REMITTANCE_KEYWORD}
+  dbt_out_count_1h: {above: BURST_OUTGOING}
+  dbt_out_count_24h: {above: BURST_OUTGOING}
+  dbt_out_sum_log_24h: {above: BURST_OUTGOING}
+  dbt_amount_ratio_median: {above: AMOUNT_VS_HISTORY, at_least: 2} # twice the account's usual amount
+  dbt_new_payee: {above: NEW_PAYEE}
+  dbt_new_payees_24h: {above: MANY_NEW_PAYEES, at_least: 2}
+  dbt_distinct_payees_24h: {above: BURST_OUTGOING} # distinct payees needn't be new ones
+  dbt_secs_since_last_out: {below: BURST_OUTGOING, at_most: 3600}
+  dbt_age_days: {below: YOUNG_ACCOUNT, at_most: 14}
+  dbt_in_sum_log_1h: {above: FAST_FORWARDING}
+  dbt_secs_since_last_in: {below: FAST_FORWARDING, at_most: 86400}
+  dbt_in_out_ratio_24h: {above: FAST_FORWARDING}
+  cdt_in_count_1h: {above: PAYEE_FAN_IN, below: QUIET_PAYEE}
+  cdt_in_count_24h: {above: PAYEE_FAN_IN, below: QUIET_PAYEE}
+  cdt_distinct_senders_24h: {above: PAYEE_FAN_IN, below: QUIET_PAYEE}
+  cdt_age_days: {below: YOUNG_PAYEE, at_most: 14}
+  cdt_out_count_1h: {above: FAST_FORWARDING}
+  pair_count_90d: {below: NEW_PAYEE, at_most: 0}
+  pair_secs_since_last: {missing: NEW_PAYEE}

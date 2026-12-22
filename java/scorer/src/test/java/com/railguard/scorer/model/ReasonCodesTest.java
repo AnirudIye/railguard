@@ -4,82 +4,116 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.FeatureVector;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
-/** Reason codes (spec 9.5) under PROGRESS Open item 8's option B rule. */
+/** Reason codes (spec 9.5, ADR-017). test_rg_train_export.py runs the same cases in Python. */
 class ReasonCodesTest {
 
   static final FeatureSpec SPEC = FeatureSpec.load();
 
-  static ModelMeta.ReasonRef ref(
-      String name, double p01, double p50, double p99, double imp, String code, String dir) {
-    return new ModelMeta.ReasonRef(name, p01, p50, p99, imp, code, dir);
+  static final Map<String, Double> MEDIANS =
+      Map.of(
+          "dbt_new_payee", 0.0,
+          "is_night", 0.0,
+          "pair_count_90d", 9.0,
+          "amount_log", 4.0,
+          "dbt_secs_since_last_in", 5_000.0,
+          "hour_local", 12.0,
+          "cdt_in_count_24h", 74.0,
+          "cdt_distinct_senders_24h", 51.0,
+          "dbt_amount_ratio_median", 1.0,
+          "pair_secs_since_last", 9_000.0);
+
+  static final Map<String, Double> WEIGHTS =
+      Map.of(
+          "dbt_new_payee", 9.0,
+          "is_night", 5.0,
+          "pair_count_90d", -0.7,
+          "amount_log", 0.6,
+          "dbt_secs_since_last_in", -0.001,
+          "hour_local", -3.0,
+          "cdt_in_count_24h", -0.02,
+          "cdt_distinct_senders_24h", -0.04,
+          "dbt_amount_ratio_median", 1.5,
+          "pair_secs_since_last", -0.01);
+
+  /** A stand-in model whose score is a weighted sum, so each value's share of it is known. */
+  static double[] score(float[][] rows) {
+    return Arrays.stream(rows)
+        .mapToDouble(row -> {
+          double sum = 0;
+          for (int i = 0; i < row.length; i++) {
+            sum += WEIGHTS.getOrDefault(SPEC.names().get(i), 1.0) * row[i];
+          }
+          return sum;
+        })
+        .toArray();
   }
 
-  static final List<ModelMeta.ReasonRef> REFS =
-      List.of(
-          ref("dbt_new_payee", 0, 0, 1, 0.9, "NEW_PAYEE", "up"), // a flag at its maximum
-          ref("is_night", 0, 0, 1, 0.5, "NIGHT_TIME", "up"),
-          ref("remit_keyword", 0, 0, 0, 0.1, "REMITTANCE_KEYWORD", "up"), // p99 equals p50
-          ref("pair_count_90d", 0, 9, 137, 0.7, "NEW_PAYEE", "down"),
-          ref("dbt_secs_since_last_in", 27, 5_000, 1e6, 0.8, "FAST_FORWARDING", "down"),
-          ref("amount_log", 1, 4, 8, 0.6, "AMOUNT_HIGH", "up"),
-          ref("hour_local", 0, 12, 23, 0.95, null, "none"));
-
-  static FeatureVector vector(Object... namesAndValues) {
+  static List<String> codes(Map<String, Double> values) {
     double[] v = new double[FeatureSpec.SIZE];
-    v[SPEC.index("pair_count_90d")] = 5; // ordinary unless a test sets it
-    v[SPEC.index("dbt_secs_since_last_in")] = 9_000;
-    v[SPEC.index("amount_log")] = 4;
-    for (int i = 0; i < namesAndValues.length; i += 2) {
-      v[SPEC.index((String) namesAndValues[i])] = ((Number) namesAndValues[i + 1]).doubleValue();
-    }
-    return new FeatureVector(SPEC, v);
+    MEDIANS.forEach((name, median) -> v[SPEC.index(name)] = median);
+    values.forEach((name, value) -> v[SPEC.index(name)] = value);
+    List<ModelMeta.ReasonRef> refs =
+        SPEC.names().stream()
+            .map(n -> new ModelMeta.ReasonRef(n, null, MEDIANS.get(n), null, 0, null, "none"))
+            .toList();
+    return ReasonCodes.ofModel(new FeatureVector(SPEC, v), refs, SPEC, ReasonCodesTest::score);
   }
 
-  @Test
-  void flagsAtTheirMaximumAndRareFlagsWhenSetAreUnusual() {
-    assertThat(ReasonCodes.unusual(vector("dbt_new_payee", 1, "is_night", 1), REFS, SPEC))
-        .containsExactly("NEW_PAYEE", "NIGHT_TIME");
-    assertThat(ReasonCodes.unusual(vector("remit_keyword", 1), REFS, SPEC))
-        .containsExactly("REMITTANCE_KEYWORD");
-    assertThat(ReasonCodes.unusual(vector(), REFS, SPEC)).isEmpty(); // p99 == p50 == 0: not when 0
+  static Stream<Arguments> cases() {
+    return Stream.of(
+        Arguments.of("nothing off its median", Map.of(), List.of()),
+        Arguments.of(
+            "most raised first",
+            Map.of("dbt_new_payee", 1.0, "is_night", 1.0),
+            List.of("NEW_PAYEE", "NIGHT_TIME")),
+        Arguments.of(
+            "one code once, and three features, not three codes",
+            Map.of("dbt_new_payee", 1.0, "is_night", 1.0, "amount_log", 9.0, "pair_count_90d", 0.0),
+            List.of("NEW_PAYEE", "NIGHT_TIME")),
+        Arguments.of(
+            "the side of the median the payment is on",
+            Map.of("cdt_distinct_senders_24h", 1.0, "cdt_in_count_24h", 1.0),
+            List.of("QUIET_PAYEE")),
+        Arguments.of(
+            "a top feature with no code isn't replaced",
+            Map.of("hour_local", 3.0, "is_night", 1.0, "dbt_new_payee", 1.0, "amount_log", 9.0),
+            List.of("NEW_PAYEE", "NIGHT_TIME")),
+        Arguments.of("a value that lowers the score", Map.of("amount_log", 1.0), List.of()),
+        Arguments.of("above the median, not $1,000", Map.of("amount_log", 5.0), List.of()),
+        Arguments.of("past $1,000", Map.of("amount_log", 9.0), List.of("AMOUNT_HIGH")),
+        Arguments.of("paid before, if rarely", Map.of("pair_count_90d", 5.0), List.of()),
+        Arguments.of("under twice the usual", Map.of("dbt_amount_ratio_median", 1.5), List.of()),
+        Arguments.of(
+            "never paid before", Map.of("pair_secs_since_last", -1.0), List.of("NEW_PAYEE")),
+        Arguments.of("never received", Map.of("dbt_secs_since_last_in", -1.0), List.of()),
+        Arguments.of(
+            "received a minute ago",
+            Map.of("dbt_secs_since_last_in", 60.0),
+            List.of("FAST_FORWARDING")),
+        Arguments.of("no median to compare with", Map.of("dbt_out_count_1h", 9.0), List.of()));
   }
 
-  @Test
-  void downFeaturesAtTheirLowerEdgeCountAndASentinelNeverDoes() {
-    assertThat(ReasonCodes.unusual(vector("pair_count_90d", 0), REFS, SPEC))
-        .containsExactly("NEW_PAYEE");
-    assertThat(ReasonCodes.unusual(vector("dbt_secs_since_last_in", 27), REFS, SPEC))
-        .containsExactly("FAST_FORWARDING");
-    assertThat(ReasonCodes.unusual(vector("dbt_secs_since_last_in", -1), REFS, SPEC)).isEmpty();
-  }
-
-  @Test
-  void orderedByImportanceWithoutRepeatsAndNoneHasNoCode() {
-    FeatureVector v =
-        vector(
-            "dbt_new_payee",
-            1,
-            "pair_count_90d",
-            0,
-            "dbt_secs_since_last_in",
-            10,
-            "amount_log",
-            9,
-            "hour_local",
-            3);
-    assertThat(ReasonCodes.unusual(v, REFS, SPEC))
-        .containsExactly("NEW_PAYEE", "FAST_FORWARDING", "AMOUNT_HIGH");
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void namesWhatRaisedTheScore(String what, Map<String, Double> values, List<String> expected) {
+    assertThat(codes(values)).as(what).isEqualTo(expected);
   }
 
   @Test
   void ruleCodesComeFirstAndTheListStopsAtThree() {
-    FeatureVector v = vector("dbt_new_payee", 1, "is_night", 1, "amount_log", 9);
-    assertThat(ReasonCodes.from(List.of("NEW_PAYEE_HIGH_AMOUNT", "YOUNG_ACCOUNT"), v, REFS, SPEC))
-        .containsExactly("NEW_PAYEE_HIGH_AMOUNT", "YOUNG_ACCOUNT", "NEW_PAYEE");
-    assertThat(ReasonCodes.from(List.of(), v, REFS, SPEC))
-        .containsExactly("NEW_PAYEE", "AMOUNT_HIGH", "NIGHT_TIME");
+    assertThat(
+            ReasonCodes.join(
+                List.of("NEW_PAYEE_HIGH_AMOUNT", "YOUNG_ACCOUNT"),
+                List.of("YOUNG_ACCOUNT", "QUIET_PAYEE", "NIGHT_TIME")))
+        .containsExactly("NEW_PAYEE_HIGH_AMOUNT", "YOUNG_ACCOUNT", "QUIET_PAYEE");
   }
 }

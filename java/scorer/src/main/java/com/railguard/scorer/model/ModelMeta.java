@@ -23,7 +23,9 @@ public record ModelMeta(
   /** The isotonic calibration table: raw scores and the calibrated scores at them. */
   public record Table(List<Double> thresholds, List<Double> values) {}
 
-  /** One feature's reason reference (spec 9.5): its percentiles, importance, code and direction. */
+  /**
+   * One feature's reference (spec 9.5). Reason codes read p50 alone; bench draws from p01 to p99.
+   */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record ReasonRef(
       String name,

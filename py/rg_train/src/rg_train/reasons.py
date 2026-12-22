@@ -1,10 +1,10 @@
-"""The reason reference the scorer turns into reason codes (spec 9.5, M3 plan D6).
+"""The reason reference (spec 9.5, M3 plan D6) in model_meta.json.
 
 For each feature: its 1st, 50th and 99th percentiles on legitimate training payments (sentinel
 values left out), its global importance (mean absolute SHAP on 20,000 seeded validation rows),
-and its reason code and direction from features.v1.yaml. At scoring time (M4) a feature is
-unusual when it is at or above p99 and above p50 (direction up), or at or below p01 and below
-p50 (down). A sentinel never is (PROGRESS Open item 8, option B).
+and its reason code and direction from features.v1.yaml. The scorer reads p50 for its reason codes
+(rg_train.codes, ADR-017) and takes the codes from reason-codes.v1.yaml; code, direction and
+importance stay as part of the metadata format (spec 8.8).
 """
 
 from typing import Any

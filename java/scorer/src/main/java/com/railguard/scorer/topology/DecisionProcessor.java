@@ -128,18 +128,15 @@ final class DecisionProcessor implements Processor<String, FeaturedPayment, Stri
       Outcome ruleOutcome) {
     FeatureVector seen = features.forSpec(model.spec()); // the rules saw v1's (ADR-014)
     double score = model.calibrated(model.raw(seen.asFloats()));
-    Outcome outcome =
-        DecisionPolicy.mostSevere(
-            DecisionPolicy.modelOutcome(score, model.meta().tHold(), model.meta().tBlock()),
-            ruleOutcome);
+    Outcome own = DecisionPolicy.modelOutcome(score, model.meta().tHold(), model.meta().tBlock());
+    Outcome outcome = DecisionPolicy.mostSevere(own, ruleOutcome);
+    // A model that would have allowed the payment gives no reason for holding it.
     List<String> reasons =
         outcome == Outcome.ALLOW
             ? List.of()
-            : ReasonCodes.from(
+            : ReasonCodes.join(
                 fired.stream().map(Rule::code).toList(),
-                seen,
-                model.meta().reasonReference(),
-                model.spec());
+                own == Outcome.ALLOW ? List.of() : ReasonCodes.ofModel(seen, model));
     return Decision.model(
         event,
         outcome,
