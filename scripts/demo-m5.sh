@@ -68,11 +68,17 @@ cat "$tmp/refused"
 
 echo
 echo "== 6. As $validator: approve, with conditions"
-uv run rg-wb --as "$validator" approve fraud_gbm "$version" --conditions "$conditions"
+uv run rg-wb --as "$validator" approve fraud_gbm "$version" --conditions "$conditions" \
+  | tee "$tmp/approve"
+grep -q "; revalidate by sim-day $due$" "$tmp/approve" || fail "the stored revalidation day isn't $due"
 
 echo
 echo "== 7. The version and the audit trail"
 uv run rg-wb version show fraud_gbm "$version" | tee "$tmp/show"
 head -1 "$tmp/show" | grep -q " APPROVED$" || fail "v$version is not APPROVED"
-uv run rg-wb audit tail -n 20
+uv run rg-wb audit tail -n 50 | tee "$tmp/audit"
+for step in "$dev  model.register" "$dev  version.submit" "$validator  validation.start" \
+  "$validator  approval.APPROVE"; do
+  grep -qF "  $step  " "$tmp/audit" || fail "the audit trail doesn't have: $step"
+done
 echo "M5 demo passed."
