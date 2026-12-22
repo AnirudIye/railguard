@@ -38,7 +38,7 @@ class IngestServiceGoldenTest {
     for (Map.Entry<String, JsonNode> entry : expected.properties()) {
       found.add(Arguments.of(entry.getKey(), entry.getValue()));
     }
-    assertThat(found).hasSizeGreaterThanOrEqualTo(16);
+    assertThat(found).hasSizeGreaterThanOrEqualTo(17);
     return found.stream();
   }
 

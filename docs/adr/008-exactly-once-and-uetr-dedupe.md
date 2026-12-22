@@ -35,7 +35,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | Amount isn't digits with at most 2 decimals, is zero, or overflows `long` cents | PARSE_ERROR |
 | 11 | A Railguard-required field is missing or out of format | PARSE_ERROR |
 
-  - Rule 11 covers InstrId, TxId, the names, and the fictional account and agent formats, plus a `CreDtTm` with no UTC offset or from before 1970.
+  - Rule 11 covers InstrId, TxId, the names, and the fictional account and agent formats, plus a `CreDtTm` with no UTC offset or outside the years 1970 to 9999 in UTC.
   - The UETR checks run before the XSD, because the XSD's own UETR pattern would otherwise turn every bad UETR into `XSD_INVALID`.
   - A negative amount fails the XSD (minimum 0).
   - A 3-decimal or zero amount passes the XSD, so the scorer rejects it itself (zero amount confirmed by Anirud, 30 Nov 2026).

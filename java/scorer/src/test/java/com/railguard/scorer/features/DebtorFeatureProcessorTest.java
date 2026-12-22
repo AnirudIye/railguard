@@ -74,6 +74,8 @@ class DebtorFeatureProcessorTest {
               .withCreditorFeatures(new double[5]);
       in.pipeInput(d, last, T0 + 12 * H);
     }
+    assertThat(seen.get(1).get("dbt_secs_since_last_out"))
+        .isZero(); // the 5h payment, after the 10h one: a time can't be less than none
     FeatureVector f = seen.get(seen.size() - 1);
     assertThat(f.get("dbt_secs_since_last_out"))
         .isEqualTo(3600.0); // the 11h payment, not the late 5h one

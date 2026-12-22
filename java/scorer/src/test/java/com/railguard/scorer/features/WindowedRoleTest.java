@@ -65,6 +65,18 @@ class WindowedRoleTest {
   }
 
   @Test
+  void theFirstDayOf1970CountsLikeAnyOther() {
+    // A window that opens before 1970 has nothing to leave, and a negative time sorts last.
+    at(600_000);
+    add(600_000, "u1", "B", 100, true);
+    at(1_200_000);
+    add(1_200_000, "u2", "C", 100, true);
+    Summary s = at(1_800_000);
+    assertThat(s.count1h()).isEqualTo(2);
+    assertThat(s.count24h()).isEqualTo(2);
+  }
+
+  @Test
   void anEmptyWindowIsNotScanned() {
     // At hop 1 a creditor's empty OUT window sits just before its IN events, and a RocksDB seek
     // there steps over every IN event the day window has deleted (ADR-010).

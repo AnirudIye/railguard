@@ -20,6 +20,11 @@
       "uetr": "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f"
     }
   },
+  "invalid-after-9999.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
   "invalid-amount-3-decimals.xml": {
     "error_code": "PARSE_ERROR",
     "outcome": "DLQ",

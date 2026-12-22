@@ -189,8 +189,9 @@ public final class DebtorFeatureProcessor
     return new FeatureVector(spec, v);
   }
 
+  /** Seconds since last, or -1 for never. A late payment can precede last: it gets 0. */
   private static double since(long t, long last, double capSeconds) {
-    return last == AccountState.NONE ? -1.0 : Math.min((t - last) / 1000.0, capSeconds);
+    return last == AccountState.NONE ? -1.0 : Math.clamp((t - last) / 1000.0, 0.0, capSeconds);
   }
 
   private AccountState account(String id, long t) {
