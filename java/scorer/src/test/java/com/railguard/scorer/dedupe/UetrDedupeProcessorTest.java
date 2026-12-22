@@ -101,6 +101,16 @@ class UetrDedupeProcessorTest {
     }
   }
 
+  /** A whole block dated 2999 does empty the store, but later scans must still run. */
+  @Test
+  void aBlockDatedFarAheadDoesNotStopTheScans() {
+    UetrDedupeProcessor p = task(new MockProcessorContext<>());
+    block(p, 20 * DAY);
+    block(p, YEAR_2999);
+    block(p, 21 * DAY);
+    assertThat(scans()).isEqualTo(3);
+  }
+
   @Test
   void theGaugeSumsTheTasksAndDropsAClosedTasksShare() {
     UetrDedupeProcessor a = task(new MockProcessorContext<>());

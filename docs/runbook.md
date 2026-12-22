@@ -179,7 +179,7 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 - Symptom: `rg-wb validate` stops with an error, and `rg-wb version show` says `IN_VALIDATION`.
 - Cause: the run couldn't finish, for example because the model's files changed or its world folder is gone. `rg-wb audit tail` shows the reason in a `validation.error` row.
-- Fix: put the files back and run `rg-wb validate` again, or give up on the version with `rg-wb reject <model> <version> --reason "..."`.
+- Fix: put the files back and run `rg-wb --as anirud.validator validate <model> <version>` again, or give up on the version with `rg-wb --as anirud.validator reject <model> <version> --reason "..."`.
 - Reference: spec §10.4.
 
 ### An older scorer stops on the hop topics

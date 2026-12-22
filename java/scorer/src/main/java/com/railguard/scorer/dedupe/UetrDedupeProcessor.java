@@ -46,7 +46,7 @@ public final class UetrDedupeProcessor
   private KeyValueStore<String, Long> seen;
   private final long[] dates = new long[BLOCK];
   private int filled;
-  private long nextScan;
+  private long lastScan;
 
   /**
    * entriesKept is shared by every task's processor, so the gauge sums the stores on this instance:
@@ -71,7 +71,7 @@ public final class UetrDedupeProcessor
     this.context = context;
     this.seen = context.getStateStore(storeName);
     this.filled = 0;
-    this.nextScan = Long.MIN_VALUE;
+    this.lastScan = -DAY_MS; // the first block scans
   }
 
   @Override
@@ -93,9 +93,9 @@ public final class UetrDedupeProcessor
       filled = 0;
       Arrays.sort(dates);
       long now = dates[BLOCK / 2];
-      if (now >= nextScan) {
+      if (Math.abs(now - lastScan) >= DAY_MS) { // back too, after a block dated far ahead
         evictOlderThanRetention(now);
-        nextScan = now + DAY_MS;
+        lastScan = now;
       }
     }
   }
