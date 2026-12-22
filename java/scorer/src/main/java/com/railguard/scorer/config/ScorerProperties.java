@@ -52,8 +52,10 @@ public record ScorerProperties(
   public record Registry(String url, String modelName, Duration timeout) {}
 
   /**
-   * The event-time reorder buffer in front of each hop (ADR-010): how long a record waits for
-   * earlier ones (0 processes it at once) and how often the buffers are checked.
+   * The event-time reorder buffer in front of each hop (ADR-010, ADR-018): how long a record waits
+   * for a task that sends nothing, and how often the buffers are checked. A grace of 0 turns the
+   * buffers off, which only tests and the latency sweep do: features then depend on the order in
+   * which records arrive.
    */
   public record Reorder(long graceMs, long tickMs) {}
 }

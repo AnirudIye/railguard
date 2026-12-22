@@ -2,6 +2,7 @@ package com.railguard.scorer.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.railguard.scorer.features.ReorderBuffer;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.time.Duration;
@@ -36,7 +37,8 @@ class ScorerStreamsTest {
 
   /**
    * No scorer decides anything while tasks move between them (ADR-018). A move that outlasts the
-   * producers' transactions also costs the healthy scorers their tasks.
+   * producers' transactions also costs the healthy scorers their tasks, and payments mustn't give
+   * up on a killed scorer's tasks before another scorer has loaded them.
    */
   @Test
   void tasksMoveQuicklyBetweenScorers() {
@@ -46,7 +48,8 @@ class ScorerStreamsTest {
     assertThat((Integer) consumer.get(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG))
         .isLessThanOrEqualTo(
             (Integer)
-                config.getProducerConfigs("client").get(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG));
+                config.getProducerConfigs("client").get(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG))
+        .isLessThan((int) ReorderBuffer.LIMIT_MS / 4);
   }
 
   @Test

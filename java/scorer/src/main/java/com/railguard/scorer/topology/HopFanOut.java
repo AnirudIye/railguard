@@ -12,12 +12,16 @@ import org.apache.kafka.streams.processor.api.ProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
 
 /**
- * Feeds hop 1 (M4 plan D1): the payment keyed by its creditor, then the debtor's OUTFLOW keyed by
- * the debtor. Payment first, so a payment to oneself never counts its own outflow. Each tick it
- * reports the last payment's time to every hop 1 task (ADR-018): a partition's payments arrive in
- * event-time order, so nothing earlier follows.
+ * Feeds both hops (M4 plan D1). Hop 1 gets the payment keyed by its creditor, then the debtor's
+ * OUTFLOW keyed by the debtor. Payment first, so a payment to oneself never counts its own outflow.
+ * Hop 2 gets the creditor's INFLOW, and word of the payment, which reaches it through hop 1. Each
+ * tick it reports the last payment's time to every task of both hops (ADR-018): a partition's
+ * payments arrive in event-time order, so nothing earlier follows.
  */
 final class HopFanOut implements Processor<String, PaymentEvent, String, HopMessage> {
+
+  static final String TO_HOP1 = "to-hop1";
+  static final String TO_HOP2 = "to-hop2";
 
   private final ScorerProperties.Reorder reorder;
   private final Progress.Partitioner toHop1;
@@ -56,8 +60,12 @@ final class HopFanOut implements Processor<String, PaymentEvent, String, HopMess
   public void process(Record<String, PaymentEvent> record) {
     PaymentEvent e = record.value();
     HopMessage payment = HopMessage.payment(e);
-    context.forward(record.withKey(e.creditorAccount()).withValue(payment));
-    context.forward(record.withKey(e.debtorAccount()).withValue(HopMessage.outflow(e)));
+    String debtor = e.debtorAccount();
+    String creditor = e.creditorAccount();
+    context.forward(record.withKey(creditor).withValue(payment), TO_HOP1);
+    context.forward(record.withKey(debtor).withValue(HopMessage.outflow(e)), TO_HOP1);
+    context.forward(record.withKey(debtor).withValue(HopMessage.expected(e)), TO_HOP2);
+    context.forward(record.withKey(creditor).withValue(HopMessage.inflow(e)), TO_HOP2);
     sent = payment.eventMs();
   }
 }

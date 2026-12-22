@@ -72,7 +72,7 @@ public class ScorerConfig {
         sync::syncNow);
   }
 
-  @Bean(initMethod = "start", destroyMethod = "close")
+  @Bean(destroyMethod = "close")
   @ConditionalOnProperty(
       name = "scorer.streams.enabled",
       havingValue = "true",

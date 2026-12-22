@@ -29,8 +29,8 @@ public final class Backlog implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(Backlog.class);
 
   /**
-   * It takes three looks to answer for a new record. They fit in the 100 ms grace, so a task that
-   * really is quiet costs nothing extra.
+   * It takes three looks to answer for a new record. With a broker on the same machine they fit in
+   * the 100 ms grace, so a task that really is quiet costs nothing extra.
    */
   private static final long LOOK_MS = 20;
 
@@ -41,7 +41,7 @@ public final class Backlog implements AutoCloseable {
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofPlatform().daemon().name("backlog").factory());
 
-  /** Where each partition began, which is what a partition with no commit yet has been read to. */
+  /** Where each partition began: nothing before that is left to read, whatever is committed. */
   private Map<TopicPartition, Long> starts;
 
   /** Each partition's end at markedAt, with what isn't committed yet. */
@@ -57,9 +57,6 @@ public final class Backlog implements AutoCloseable {
     this.admin = Admin.create(Map.of("bootstrap.servers", props.kafka().bootstrapServers()));
     this.group = props.streams().applicationId();
     this.topics = List.of(props.topics().inbound(), props.topics().hop1(), props.topics().hop2());
-  }
-
-  public void start() {
     var unused = looks.scheduleWithFixedDelay(this::look, 0, LOOK_MS, TimeUnit.MILLISECONDS);
   }
 
@@ -93,7 +90,7 @@ public final class Backlog implements AutoCloseable {
       failing = false;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-    } catch (ExecutionException | RuntimeException e) {
+    } catch (Throwable e) { // anything that got out would end the looks without a word
       if (!failing) {
         LOG.warn("can't see what is unread, so hops wait longer for tasks that send nothing", e);
       }
@@ -103,7 +100,7 @@ public final class Backlog implements AutoCloseable {
 
   private long offset(Map<TopicPartition, OffsetAndMetadata> read, TopicPartition partition) {
     OffsetAndMetadata committed = read.get(partition);
-    return committed == null ? starts.get(partition) : committed.offset();
+    return Math.max(starts.get(partition), committed == null ? 0 : committed.offset());
   }
 
   private Collection<TopicPartition> partitions() throws ExecutionException, InterruptedException {

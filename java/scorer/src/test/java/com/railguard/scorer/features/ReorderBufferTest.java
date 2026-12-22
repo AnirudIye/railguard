@@ -114,6 +114,64 @@ class ReorderBufferTest {
   }
 
   @Test
+  void aPaymentThatHop1StillHasIsWaitedFor() { // no report and no grace says that it has come
+    buffer.add(record(HopMessage.Kind.EXPECTED, 100, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.INFLOW, 200, "b"), 1_000);
+    buffer.progress("0/1", 900);
+    assertThat(drain(9_000, 50)).isEmpty();
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 9_001);
+    assertThat(drain(9_001, 50)).containsExactly("a:PAYMENT", "b:INFLOW");
+  }
+
+  @Test
+  void itIsStillWaitedForAfterARestart() {
+    KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
+    ReorderBuffer before = new ReorderBuffer(store);
+    before.add(record(HopMessage.Kind.EXPECTED, 100, "a"), 1_000);
+    before.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    buffer = new ReorderBuffer(store);
+    assertThat(drain(9_000, 50)).isEmpty();
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 9_001);
+    assertThat(drain(9_001, 50)).containsExactly("a:PAYMENT", "b:PAYMENT");
+  }
+
+  @Test
+  void anExpectedPaymentServesItsGraceWhileHop1HasIt() {
+    buffer.add(record(HopMessage.Kind.EXPECTED, 100, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_100);
+    assertThat(drain(1_101, 50, 1_000)).containsExactly("a:PAYMENT");
+  }
+
+  @Test
+  void aPaymentThatNeverComesIsGivenUpOnceHop1HasHadItsOwnLimit() {
+    buffer.add(record(HopMessage.Kind.EXPECTED, 100, "a"), 1_000);
+    buffer.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
+    long limit = 1_000 + 2 * ReorderBuffer.LIMIT_MS;
+    assertThat(drain(1_000, 50)).isEmpty();
+    assertThat(drain(limit - 1, 50)).isEmpty();
+    assertThat(drain(limit, 50)).containsExactly("b:PAYMENT");
+    buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), limit); // it comes after all
+    assertThat(drain(limit + 50, 50)).containsExactly("a:PAYMENT");
+  }
+
+  /** A drain runs inside one transaction, and the broker cancels a transaction after 10 s. */
+  @Test
+  void aLongQueueLeavesInPieces() {
+    for (int i = 0; i < 2_500; i++) {
+      buffer.add(record(HopMessage.Kind.PAYMENT, i, "%04d".formatted(i)), 1_000);
+    }
+    List<String> left = new ArrayList<>();
+    List<Integer> sizes = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      List<String> piece = drain(9_000 + i, 50);
+      sizes.add(piece.size());
+      left.addAll(piece);
+    }
+    assertThat(sizes).containsExactly(1_000, 1_000, 500, 0);
+    assertThat(left).isSorted().hasSize(2_500);
+  }
+
+  @Test
   void aSenderThatStartsAgainFromAnEarlierTimeIsWaitedFor() { // a second replay
     buffer.progress("0/1", 5_000);
     buffer.progress("0/1", 100);

@@ -82,11 +82,18 @@ public final class ScorerTopology {
     Progress.Partitioner toHop2 = new Progress.Partitioner();
     topology.addProcessor("fan-out", () -> new HopFanOut(props.reorder(), toHop1), DEDUPE);
     topology.addSink(
-        "to-hop1",
+        HopFanOut.TO_HOP1,
         props.topics().hop1(),
         new StringSerializer(),
         HopMessage.SERDE.serializer(),
         toHop1,
+        "fan-out");
+    topology.addSink(
+        HopFanOut.TO_HOP2,
+        props.topics().hop2(),
+        new StringSerializer(),
+        HopMessage.SERDE.serializer(),
+        toHop2,
         "fan-out");
     topology.addSource(
         "from-hop1",
@@ -96,7 +103,7 @@ public final class ScorerTopology {
     CreditorFeatureProcessor.addTo(
         topology, spec, meters, props.reorder(), readUntil, toHop2, "from-hop1");
     topology.addSink(
-        "to-hop2",
+        "hop1-to-hop2",
         props.topics().hop2(),
         new StringSerializer(),
         HopMessage.SERDE.serializer(),

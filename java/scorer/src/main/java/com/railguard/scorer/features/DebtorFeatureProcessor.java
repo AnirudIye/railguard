@@ -150,6 +150,7 @@ public final class DebtorFeatureProcessor
           PaymentEvent e = m.payment();
           context.forward(record.withValue(new FeaturedPayment(e, features(e, m, t))));
         }
+        case EXPECTED -> {} // only a buffer needs to know
         case OUTFLOW, PROGRESS ->
             throw new IllegalStateException("hop 2 has no feature work for " + m.kind());
       }

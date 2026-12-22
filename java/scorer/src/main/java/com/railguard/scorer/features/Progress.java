@@ -9,9 +9,9 @@ import org.apache.kafka.streams.processor.api.ProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
 
 /**
- * One task's reports to the next hop of how far it has got (ADR-018). A report follows everything
- * the task sent before it, in every partition, so once all tasks have reported a time, the hop's
- * {@link ReorderBuffer} holds every record from before it and needn't wait for more.
+ * A fan-out task's reports to both hops of how far it has got (ADR-018). A report follows
+ * everything the task sent before it, in every partition, so once all tasks have reported a time, a
+ * hop's {@link ReorderBuffer} has heard of every record from before it.
  */
 public final class Progress {
 

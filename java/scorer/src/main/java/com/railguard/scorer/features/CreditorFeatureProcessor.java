@@ -28,8 +28,8 @@ import org.apache.kafka.streams.state.KeyValueStore;
 /**
  * Hop 1 (spec 9.3, M4 plan D1): keyed by the account receiving money. For a payment it reads the
  * creditor's state, computes features 18 to 22, records the inflow, then forwards the payment with
- * those features keyed by debtor and an INFLOW record keyed by creditor, in that order. OUTFLOW
- * records keep the account's own payments out, for cdt_out_count_1h and its first-seen time.
+ * those features keyed by debtor. OUTFLOW records keep the account's own payments out, for
+ * cdt_out_count_1h and its first-seen time.
  */
 public final class CreditorFeatureProcessor
     implements Processor<String, HopMessage, String, HopMessage> {
@@ -111,8 +111,8 @@ public final class CreditorFeatureProcessor
               Duration.ofMillis(reorder.tickMs()),
               PunctuationType.WALL_CLOCK_TIME,
               now -> {
+                progress.report(Long.MIN_VALUE); // its start only: the fan-out reports to hop 2
                 buffer.drain(now, reorder.graceMs(), readUntil, this::handle);
-                progress.report(buffer.complete());
               });
     }
   }
@@ -162,9 +162,8 @@ public final class CreditorFeatureProcessor
           roles.add(creditor, Role.IN, t, e.uetr(), e.debtorAccount(), e.amountCents(), false);
           context.forward(
               record.withKey(e.debtorAccount()).withValue(m.withCreditorFeatures(features)));
-          context.forward(record.withKey(creditor).withValue(HopMessage.inflow(e)));
         }
-        case INFLOW, PROGRESS ->
+        case INFLOW, EXPECTED, PROGRESS ->
             throw new IllegalStateException("hop 1 has no feature work for " + m.kind());
       }
     } finally {

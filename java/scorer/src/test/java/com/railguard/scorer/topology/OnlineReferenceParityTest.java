@@ -98,7 +98,10 @@ class OnlineReferenceParityTest {
     assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
   }
 
-  /** Pipes cases through the whole topology and returns each decision's 25 features, in order. */
+  /**
+   * Pipes cases through the whole topology, with the reorder buffers on as in the shipped scorer,
+   * and returns each decision's 25 features, in order.
+   */
   static List<double[]> throughTopology(List<ParityFixture.Case> cases, Path stateDir)
       throws IOException {
     Properties config = new Properties();
@@ -108,7 +111,7 @@ class OnlineReferenceParityTest {
     try (TopologyTestDriver driver =
         new TopologyTestDriver(
             ScorerTopology.build(
-                ScorerTopologyTest.properties(),
+                ScorerTopologyTest.properties(100),
                 IngestService.fromClasspath(),
                 ScorerTopologyTest.rules(),
                 () -> 0L,
@@ -125,6 +128,8 @@ class OnlineReferenceParityTest {
       List<double[]> out = new ArrayList<>();
       for (ParityFixture.Case c : cases) {
         inbound.pipeInput(new TestRecord<>(c.key(), c.xmlBytes(), null, c.eventMs()));
+        driver.advanceWallClockTime(Duration.ofMillis(100)); // it leaves hop 1
+        driver.advanceWallClockTime(Duration.ofMillis(100)); // and hop 2
         for (byte[] value : decisions.readValuesToList()) {
           out.add(features(JSON.readTree(value)));
         }

@@ -22,7 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** What the fan-out tells hop 1 about how far it has got (ADR-018). */
+/** What the fan-out sends to each hop, and how it tells them how far it has got (ADR-018). */
 class HopFanOutTest {
 
   /** The report that only says a task has started. */
@@ -68,6 +68,25 @@ class HopFanOutTest {
         .filter(m -> m.kind() == HopMessage.Kind.PROGRESS)
         .map(HopMessage::eventMs)
         .toList();
+  }
+
+  private List<String> sentTo(String hop) {
+    return context.forwarded(hop).stream()
+        .map(f -> f.record().key() + " " + ((HopMessage) f.record().value()).kind())
+        .toList();
+  }
+
+  /** Hop 2 can't tell from outside which payments hop 1 still has, so it's told what to expect. */
+  @Test
+  void hop2HearsOfEachPaymentWhenHop1GetsIt() {
+    start(0, 1);
+    send();
+    String from = payment.debtorAccount();
+    String to = payment.creditorAccount();
+    assertThat(sentTo("to-hop1")).containsExactly(to + " PAYMENT", from + " OUTFLOW");
+    assertThat(sentTo("to-hop2")).containsExactly(from + " EXPECTED", to + " INFLOW");
+    tick();
+    assertThat(sentTo("to-hop1")).hasSize(2).isEqualTo(sentTo("to-hop2")); // the same two reports
   }
 
   @Test

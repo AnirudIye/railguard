@@ -21,15 +21,23 @@ import org.apache.kafka.streams.state.KeyValueStore;
  * Puts each hop's input back into event-time order (ADR-010, option 2). Several upstream tasks
  * write to one hop partition, and each one's records become visible only when it commits, so
  * payments to a busy account arrive out of order. Records wait here, keyed by (event time, UETR,
- * kind) with a payment before its own activity record, and leave in that order once every upstream
+ * kind) with a payment before its own activity record, and leave in that order once every fan-out
  * task has reported a later time (ADR-018), or once the earliest has waited the grace and a task
- * that hasn't reported has nothing left to read. A record that arrives after later ones have left
- * is still processed, out of order, and the window state counts it as late.
+ * that hasn't reported has nothing left to read. At hop 2 an EXPECTED record keeps the place of a
+ * payment that hop 1 still has, and nothing after it leaves before that payment has come. A record
+ * that arrives after later ones have left is still processed, out of order, and the window state
+ * counts it as late.
  */
 public final class ReorderBuffer {
 
   /** No record waits longer than this, whatever is unread: a task can be down for good. */
-  static final long LIMIT_MS = 60_000;
+  public static final long LIMIT_MS = 60_000;
+
+  /**
+   * After a long queue everything can be free to leave at once, but a drain is part of one
+   * transaction, and the broker cancels a transaction that takes 10 s.
+   */
+  private static final int MOST_AT_ONCE = 1_000;
 
   private final KeyValueStore<Bytes, byte[]> store;
 
@@ -47,7 +55,7 @@ public final class ReorderBuffer {
   private long startedMs;
 
   /**
-   * Each upstream task's latest report. Not stored: after a restart, records wait until every task
+   * Each fan-out task's latest report. Not stored: after a restart, records wait until every task
    * has reported again or has nothing left to read.
    */
   private final Map<String, Long> progress = new HashMap<>();
@@ -68,28 +76,35 @@ public final class ReorderBuffer {
   }
 
   /** The time before which every record is here; the minimum until every sender has reported. */
-  public long complete() {
+  long complete() {
     return progress.size() < senders ? Long.MIN_VALUE : Collections.min(progress.values());
   }
 
   public void add(Record<String, HopMessage> record, long arrivedMs) {
     HopMessage m = record.value();
     byte[] uetr = m.uetr().getBytes(StandardCharsets.UTF_8);
-    byte kind = (byte) (m.kind() == HopMessage.Kind.PAYMENT ? 0 : 1);
+    boolean expected = m.kind() == HopMessage.Kind.EXPECTED;
+    byte kind = (byte) (expected || m.kind() == HopMessage.Kind.PAYMENT ? 0 : 1);
     byte[] key =
         ByteBuffer.allocate(9 + uetr.length).putLong(m.eventMs()).put(uetr).put(kind).array();
     Bytes k = Bytes.wrap(key);
-    store.put(k, encode(record, arrivedMs));
+    if (expected) {
+      store.put(k, ByteBuffer.allocate(Long.BYTES).putLong(arrivedMs).array());
+    } else {
+      byte[] place = store.get(k); // an expected payment has waited here since it was announced
+      store.put(k, encode(record, place == null ? arrivedMs : ByteBuffer.wrap(place).getLong()));
+    }
     if (scanned && (floor == null || k.compareTo(floor) < 0)) {
       floor = k;
     }
   }
 
   /**
-   * Hands every record to handler in key order, as long as the earliest left is from before {@link
+   * Hands records to handler in key order, as long as the earliest left is from before {@link
    * #complete()}, or has waited graceMs and arrived by readUntil ({@link Backlog}), or has waited
    * the limit; stops at the first that none of these holds for, so a late arrival holds back the
-   * records after it.
+   * records after it. So does an expected payment, for twice the limit: hop 1 may take all of its
+   * own.
    */
   public void drain(
       long nowMs,
@@ -108,13 +123,18 @@ public final class ReorderBuffer {
     if (nowMs - startedMs >= limitMs) {
       waitedEnough = Math.max(waitedEnough, nowMs - limitMs);
     }
+    long lost = nowMs - startedMs >= 2 * limitMs ? nowMs - 2 * limitMs : Long.MIN_VALUE;
     List<KeyValue<Bytes, byte[]>> ready = new ArrayList<>();
     Bytes stop = null;
     try (KeyValueIterator<Bytes, byte[]> it = scanned ? store.range(floor, null) : store.all()) {
       while (it.hasNext()) {
         KeyValue<Bytes, byte[]> kv = it.next();
-        boolean mayComeLate = ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
-        if (mayComeLate && ByteBuffer.wrap(kv.value).getLong() > waitedEnough) {
+        long arrivedMs = ByteBuffer.wrap(kv.value).getLong();
+        boolean waits =
+            onlyExpected(kv)
+                ? arrivedMs > lost
+                : arrivedMs > waitedEnough && ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
+        if (waits || ready.size() == MOST_AT_ONCE) {
           stop = kv.key;
           break;
         }
@@ -125,8 +145,15 @@ public final class ReorderBuffer {
     floor = stop;
     for (KeyValue<Bytes, byte[]> kv : ready) {
       store.delete(kv.key);
-      handler.accept(decode(kv.value));
+      if (!onlyExpected(kv)) {
+        handler.accept(decode(kv.value));
+      }
     }
+  }
+
+  /** Whether the payment itself has yet to come: all there is of it is when it was announced. */
+  private static boolean onlyExpected(KeyValue<Bytes, byte[]> kv) {
+    return kv.value.length == Long.BYTES;
   }
 
   private static byte[] encode(Record<String, HopMessage> record, long arrivedMs) {

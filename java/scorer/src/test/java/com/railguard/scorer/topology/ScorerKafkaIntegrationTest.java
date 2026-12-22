@@ -7,8 +7,11 @@ import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.config.ScorerStreams;
 import com.railguard.scorer.features.Backlog;
 import com.railguard.scorer.features.FeatureSpec;
+import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.features.ParityFixture;
+import com.railguard.scorer.ingest.IngestResult;
 import com.railguard.scorer.ingest.IngestService;
+import com.railguard.scorer.ingest.PaymentEvent;
 import com.railguard.scorer.model.ModelHolder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
@@ -26,13 +29,16 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.admin.RecordsToDelete;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -61,7 +67,7 @@ class ScorerKafkaIntegrationTest {
       "apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f";
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
-  /** application.yaml's defaults, so progress records flow in every test (ADR-018). */
+  /** application.yml's defaults, as is the commit interval below (ADR-018). */
   private static final ScorerProperties.Reorder SHIPPED = new ScorerProperties.Reorder(100, 5);
 
   @Container
@@ -103,7 +109,8 @@ class ScorerKafkaIntegrationTest {
           .createTopics(
               List.of(
                   new NewTopic(topics.inbound(), partitions, (short) 1),
-                  new NewTopic(topics.decisions(), partitions, (short) 1),
+                  // one partition, so a test reads decisions in the order they were made
+                  new NewTopic(topics.decisions(), 1, (short) 1),
                   new NewTopic(topics.dlq(), 1, (short) 1),
                   new NewTopic(topics.hop1(), partitions, (short) 1),
                   new NewTopic(topics.hop2(), partitions, (short) 1),
@@ -136,7 +143,7 @@ class ScorerKafkaIntegrationTest {
             topics.shadow(),
             "models.lifecycle.v1"),
         Duration.ofDays(7),
-        new ScorerProperties.Streams(true, appId, threads, 100, stateDir.toString(), 500),
+        new ScorerProperties.Streams(true, appId, threads, 5, stateDir.toString(), 500),
         new ScorerProperties.Model(
             Duration.ofSeconds(30), false, Duration.ofSeconds(30), 6, Duration.ofSeconds(1)),
         new ScorerProperties.Registry("http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
@@ -146,7 +153,6 @@ class ScorerKafkaIntegrationTest {
   private static Topology topology(ScorerProperties props) throws IOException {
     Backlog backlog = new Backlog(props);
     BACKLOGS.add(backlog);
-    backlog.start();
     return ScorerTopology.build(
         props,
         IngestService.fromClasspath(),
@@ -435,6 +441,52 @@ class ScorerKafkaIntegrationTest {
   }
 
   /**
+   * A stop can leave a payment at hop 1 and a later one of the same account at hop 2. Both have
+   * waited long enough by the time the tasks start again, but the later one still has to wait.
+   */
+  @Test
+  void hop2WaitsForWhatHop1StillHasAfterARestart() throws Exception {
+    Topics topics = createTopics();
+    String appId = "it-inside-" + UUID.randomUUID();
+    Path state = tmp.resolve("state");
+    String earlier = UUID.randomUUID().toString();
+    byte[] later =
+        new String(payment(UUID.randomUUID().toString()), StandardCharsets.UTF_8)
+            .replace("08:15:02.120Z", "08:16:02.120Z")
+            .getBytes(StandardCharsets.UTF_8);
+    PaymentEvent passedOn = ((IngestResult.Ok) IngestService.fromClasspath().ingest(later)).event();
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions())) {
+      ScorerProperties holding =
+          properties(topics, appId, state, 3, new ScorerProperties.Reorder(600_000, 10));
+      ScorerStreams before = streams(holding);
+      before.start();
+      String debtor = passedOn.debtorAccount();
+      producer.send(record(topics.inbound(), debtor, payment(earlier))).get();
+      HopMessage atHop2 = HopMessage.payment(passedOn).withCreditorFeatures(new double[5]);
+      producer
+          .send(record(topics.hop2(), debtor, HopMessage.SERDE.serializer().serialize("", atHop2)))
+          .get();
+      long sent = System.currentTimeMillis();
+      try (Backlog backlog = new Backlog(holding)) {
+        await().atMost(Duration.ofMinutes(1)).until(() -> backlog.readUntil() >= sent);
+      }
+      before.stop();
+      assertThat(decisions.poll()).isZero();
+      ScorerStreams after = streams(properties(topics, appId, state, 3, SHIPPED));
+      after.start();
+      try {
+        await().atMost(Duration.ofMinutes(1)).until(() -> decisions.poll() >= 2);
+      } finally {
+        after.stop();
+      }
+      assertThat(decisions.records)
+          .extracting(ConsumerRecord::key)
+          .containsExactly(earlier, passedOn.uetr());
+    }
+  }
+
+  /**
    * As in a rolling update: a second scorer joins while payments flow, then the first one leaves.
    */
   @Test
@@ -469,14 +521,9 @@ class ScorerKafkaIntegrationTest {
     }
   }
 
-  /**
-   * A crash leaves records at the end of a partition that no consumer will ever see. They aren't
-   * unread payments, so the next payment must not wait for them.
-   */
   @Test
   void theBrokerIsAskedWhatIsUnreadOnlyWhileAHopWaits() throws Exception {
     try (Backlog backlog = new Backlog(properties(createTopics(), "idle", tmp, 1, SHIPPED))) {
-      backlog.start();
       long before = System.currentTimeMillis();
       await().until(() -> backlog.readUntil() >= before);
       Thread.sleep(1_000); // no hop asks
@@ -486,6 +533,50 @@ class ScorerKafkaIntegrationTest {
     }
   }
 
+  /** An error isn't an answer, and it isn't the end of asking either. */
+  @Test
+  void theBrokerIsAskedAgainAfterAnError() throws Exception {
+    Topics topics = createTopics();
+    ScorerProperties props = properties(topics, "error", tmp, 1, SHIPPED);
+    try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()));
+        Backlog backlog = new Backlog(props)) {
+      admin.deleteTopics(List.of(topics.hop2())).all().get();
+      await()
+          .during(Duration.ofSeconds(1))
+          .atMost(Duration.ofSeconds(10))
+          .until(() -> backlog.readUntil() == Long.MIN_VALUE);
+      admin.createTopics(List.of(new NewTopic(topics.hop2(), 3, (short) 1))).all().get();
+      long now = System.currentTimeMillis();
+      await().until(() -> backlog.readUntil() >= now);
+    }
+  }
+
+  /** Kafka may delete a payment before the scorer has read it. Nothing can wait for it then. */
+  @Test
+  void whatExpiredUnreadHoldsNothingUp() throws Exception {
+    Topics topics = createTopics();
+    ScorerProperties props = properties(topics, "expired-" + UUID.randomUUID(), tmp, 1, SHIPPED);
+    TopicPartition partition = new TopicPartition(topics.inbound(), 0);
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
+      producer.send(new ProducerRecord<>(topics.inbound(), 0, "k", new byte[1])).get();
+      admin
+          .alterConsumerGroupOffsets(
+              props.streams().applicationId(), Map.of(partition, new OffsetAndMetadata(0)))
+          .all()
+          .get();
+      admin.deleteRecords(Map.of(partition, RecordsToDelete.beforeOffset(1))).all().get();
+      long now = System.currentTimeMillis();
+      try (Backlog backlog = new Backlog(props)) {
+        await().until(() -> backlog.readUntil() >= now);
+      }
+    }
+  }
+
+  /**
+   * A crash leaves records at the end of a partition that no consumer will ever see. They aren't
+   * unread payments, so the next payment must not wait for them.
+   */
   @Test
   void whatACrashLeftBehindHoldsNothingUp() throws Exception {
     Topics topics = createTopics(6);
