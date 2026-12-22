@@ -877,8 +877,11 @@ Postgres, migrations with Alembic, owned by `rg_wb`.
 ```text
 SUBMITTED → IN_VALIDATION → VALIDATED_PASS → APPROVED → DEPLOYED (shadow or champion) → RETIRED
                          ↘ VALIDATED_FAIL → (new version needed)
+                         ↘ REJECTED (no run can finish)
              APPROVED → REJECTED is not allowed; use RETIRED
 ```
+
+A run that stops on an error (changed files, a missing dataset, data the loader refuses) leaves the version `IN_VALIDATION` and writes a `validation.error` audit row. The version can be validated again, or a validator can reject it (added 21 Dec 2026; until then it stayed `IN_VALIDATION` for good).
 
 Every transition goes through one function that checks the allowed-transition table, writes the audit row, and raises on anything else. Unit-test every allowed and every forbidden transition.
 

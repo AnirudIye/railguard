@@ -8,7 +8,7 @@ The model's 25 features are computed in three places: a slow, readable reference
 
 ## Decision
 
-- **The spec is the contract.** `features.v1.yaml` defines each feature's name, index, window, definition, missing value, direction and, from M3, `reason_code`: the decision.v1 reason a feature raises when it is unusual (§9.5). It may change until the end of M4; after that a change means `features.v2.yaml`.
+- **The spec is the contract.** `features.v1.yaml` defines each feature's name, index, window, definition, missing value, direction and, from M3, `reason_code`: the decision.v1 reason a feature raised when it was unusual. Since ADR-017, `reason-codes.v1.yaml` decides the reasons, and this field no longer reaches a decision. It may change until the end of M4; after that a change means `features.v2.yaml`.
 - **The reference is the source of truth.** It's checked against a brute-force oracle on random streams. The other two are checked against it.
 - **The offline algorithm.** Each payment is an outgoing event of its debtor, an incoming event of its creditor and an event of its (debtor, creditor) pair. Within an account or pair, events are in payment order, so a window `[t - W, t)` runs from the first event at or after `t - W` (the lower edge counts) to the payment's own position. `searchsorted` finds both ends, counts are the gap, and sums come from cumulative sums in integer cents.
 - **Distinct counts without expansion.** The plan first expanded each payment's 24-hour window into rows. The full world has a creditor with 35,258 payments in one day, which would mean about 38 billion rows. Instead, a distinct count is the window count minus the earlier events whose previous payment on the same pair is also inside the window. Each such event adds 1 to a contiguous range of later payments, so a difference array and one cumulative sum give every count exactly. New payees in a 24-hour window always have different creditors, because a second payment to the same creditor within 90 days isn't new, so `dbt_new_payees_24h` is a plain count.
@@ -27,4 +27,4 @@ The model's 25 features are computed in three places: a slow, readable reference
 
 - The offline features run on the full world up to day 55 (10,500,656 payments) in 27 seconds at 7.9 GB peak memory, inside the 12 GB budget.
 - Any change to a feature definition means changing the YAML, the reference, the offline code and (from M4) the Java topology, with the parity tests run on each.
-- `reason_code` lives next to the definition it explains, so a new feature can't be added without deciding its reason.
+- A new feature needs its reason codes too: in `reason-codes.v1.yaml` since ADR-017, in `reason_code` before.
