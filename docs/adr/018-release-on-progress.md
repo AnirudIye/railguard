@@ -14,11 +14,21 @@ The tasks now say how far they've got. On each reorder tick, a task that writes 
 
 - The fan-out's T is the time of its last payment, because the payments in an inbound partition are in event-time order.
 - Hop 1's T is the lowest T reported to it, once it has released everything earlier.
-- A hop releases a record when all the tasks before it have reported a later time than the record's. When a task has nothing to send, the 100 ms grace decides, as before, so the new rule never holds a record longer than the old one did.
+- A hop releases a record when all the tasks before it have reported a later time than the record's.
+- When a task has nothing to send, the 100 ms grace decides, as before. It counts only once the scorer has read everything that was waiting in its topics when the record arrived.
 
-Exactly-once makes the reports safe. A task sends its records and its reports through one producer, and a `read_committed` consumer reads them in the order they were sent, without the ones from an aborted transaction. A report can't overtake a record it covers. The reports aren't stored: after a restart, the grace decides until every task has reported again.
+Exactly-once makes the reports safe. A task sends its records and its reports through one producer, and a `read_committed` consumer reads them in the order they were sent, without the ones from an aborted transaction. A report can't overtake a record it covers. The reports aren't stored, so after a restart every task has to report again.
 
 The reorder tick and the commit interval both drop from 10 ms to 5 ms. A payment now waits for a few ticks and commits instead of the grace, so those two set the latency.
+
+## A late task isn't a quiet one
+
+A silent task may have nothing to send. It may also be starting, moving to another scorer or working through a queue, and the grace alone can't tell which. It gave up on all of them after 100 ms, so when payments had queued up during a restart, later ones went through first. In a test with 50,000 payments at 1,000 a second (synthetic data, 57e9341), 694 got a wrong feature after a clean restart, and 16,606 did after a kill. ADR-010's rule had the same fault.
+
+So the scorer now asks the broker how far its own consumer group has read the inbound and hop topics, and asks again 20 ms after each answer (`Backlog`). The answer has to come from the broker, because the late task may belong to another scorer. With this check, the same test gave no wrong feature after either (094dc99).
+
+- A record waits 60 seconds at most, because a task can be down for good. The broker needs 45 seconds to notice that a killed scorer is gone, so a shorter limit would run out first.
+- Each task sends one record to every partition of the next hop when it starts. A crash can leave a partition ending in records from an aborted transaction, and a task commits past those only after it reads something newer. Until then the partition looks unread, and a payment on a quiet system would wait out the 60 seconds.
 
 ## Result
 
@@ -40,13 +50,16 @@ The reports cost little CPU. A minute at 1,000 a second took 70 CPU-seconds in t
 ## Alternatives
 
 - A shorter grace trades exact features for latency, and ADR-010 measured the price.
+- A longer grace also covers a restart: at 60 seconds, the kill left no wrong feature. But every payment behind a quiet partition would then wait that long.
 - Kafka Streams' own `max.task.idle.ms` waits for every input partition and takes the earliest record. It would need a topic for each task that writes to a hop, 12 instead of 2, and it would still have to wait out a task with nothing to send.
 - A hop could release records as soon as a report arrives, not on the next tick. That saves about half a tick a hop and adds a second place that releases records.
-- A task could treat a partition with nothing to read as up to date. It can't tell an idle partition from one whose fetch is late, so it would release payments too early when the broker is slow.
+- A task could treat a partition with nothing to read as up to date. It can't tell an idle partition from one whose fetch is late, so it would release payments too early when the broker is slow. The broker can tell, which is why `Backlog` asks there.
 
 ## Limits
 
 - Inbound partitions have to be in event-time order, as the replayer writes them. With several producers, a payment can arrive after a later one, and the grace would no longer give it 100 ms to catch up. The fan-out would have to hold its reports back by how late a payment can be.
 - At low rates some partition is usually quiet, and the grace decides more often.
+- With two scorers, as the Helm chart runs, killing one also holds up the other's payments until the broker moves the dead one's tasks, which takes 45 seconds. Before, the other carried on and its features missed the payments that were stuck. A late decision is easy to see, and a wrong feature isn't.
+- A payment producer that uses transactions could leave an aborted one at the end of an inbound partition. After a restart that partition looks unread until its next payment, and other payments wait up to 60 seconds a hop. The replayer and the load test don't use transactions.
 - The hop topics need as many partitions as `payments.inbound.v1`, which `create-topics.sh` gives them. With fewer, the scorer stops with an error, because a hop would count too few tasks. With more, every payment waits for the grace.
 - A scorer from before this change can't read PROGRESS records. Moving to this version in the middle of a replay lost and repeated nothing (38,504 payments, 22 Dec 2026). Moving back, the old scorer stopped at the first PROGRESS record. The new one then picked up where it had left off and decided all 31,091 payments once. Going back for good means emptying the topics, and undoing the inventory's migration 0004 as well.
