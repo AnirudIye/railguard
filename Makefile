@@ -5,8 +5,9 @@
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
 # COMPOSE_PROJECT_NAME=other make up runs a second stack with volumes of its own, one at a time:
-# both use the same ports.
-PROJECT = $(shell $(COMPOSE) config | sed -n 's/^name: //p')
+# both use the same ports. The recipe's shell works out the name, because $(shell) in make 3.81
+# misses one given after make.
+PROJECT = $$($(COMPOSE) config | sed -n 's/^name: //p' | tr -d '"')
 
 # WeasyPrint (PDF validation reports) loads pango from Homebrew (`brew install pango`). macOS drops
 # DYLD_* variables when /bin/sh or caffeinate starts, so uv sets the path for Python itself.
