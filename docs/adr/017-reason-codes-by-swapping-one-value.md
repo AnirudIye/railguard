@@ -20,13 +20,13 @@ The feature files stay frozen. Their `reason_code` fields no longer reach a deci
 
 ## Result
 
-`fraud_gbm` v9, synthetic data. The held test payments were looked at while the rule was chosen, so these aren't blind results. On 5,000 held validation payments the new rule gave 98.1% agreement and 87.2% overlap, close to the test figures. A later version's validation is the first independent check. Timings are from one Apple M5 Pro laptop, on battery.
+`fraud_gbm` v9, synthetic data. The held test payments were looked at while the rule was chosen, so these aren't blind results. On 5,000 held validation payments the new rule gave 98.1% agreement and 87.2% overlap, close to the test figures. The workbench validated a second model, v8's, on 22 Dec 2026 (0ee7649), and it gave 99.1% and 89.3%. The test week was the same, so that isn't a fresh sample either. Timings are from one Apple M5 Pro laptop, on battery.
 
 | Held test payments | Agreement (EXPL-002) | Overlap | No reason given |
 | --- | --- | --- | --- |
 | Old rule | 21.0% | not measured | 51.6% |
 | New rule | 98.3% | 86.8% | 0% |
-| `QUIET_PAYEE` for every payment | 100% | 43.7% | 0% |
+| `QUIET_PAYEE` for every payment | 99.95% | 43.7% | 0% |
 
 Read the last row before quoting 98.3%. SHAP gives almost every held payment `QUIET_PAYEE`, so the agreement is easy to reach, and the overlap is the number that shows the scorer does better than a constant answer. The first row used the old code names, the other two the new table, so the rows show the change in what a decision says, not only in how features are picked.
 
