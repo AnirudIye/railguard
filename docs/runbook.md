@@ -168,6 +168,13 @@ Each failure below happened at least once on this laptop, except the inotify one
 - Fix: plug in and run long targets under `caffeinate -i` (`caffeinate -is` for the full demo). Check the power source with `pmset -g batt`. `rg-load run` refuses to start on battery.
 - Reference: PROGRESS M5 entry, PROGRESS M8 entry, [ADR-013](adr/013-load-measurement.md).
 
+### Features are wrong after an upgrade
+
+- Symptom: after you move from a commit before 38e62e2 in the middle of a replay, features that look at a payee's money in, such as `dbt_in_sum_log_1h`, are wrong, most of them for the next simulated day.
+- Cause: the newer scorer expects records that the older one didn't send for the payments it was still working on. No decision is lost or repeated.
+- Fix: stop the replay and wait until every payment has a decision before you start the newer scorer. If it already happened, run `make kafka-reset`, then `make up`, and replay from the start.
+- Reference: [ADR-018](adr/018-release-on-progress.md).
+
 ### No PDF validation report
 
 - Symptom: `rg-wb validate` writes `report.html` but no `report.pdf`, or importing WeasyPrint raises `OSError`.
@@ -184,15 +191,15 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 ### Decisions pause after a scorer is killed
 
-- Symptom: a scorer is killed instead of stopped, and decisions stop for about 45 seconds.
-- Cause: Kafka waits 45 seconds before it gives a missing scorer's partitions to another one. Payments that need those partitions wait too, so that their features stay exact.
-- Fix: wait. The scorer catches up and loses nothing. To avoid the pause, stop a scorer with `docker stop` or `make down`, which hands its partitions over at once. If decisions stay slow and the scorer logs `can't see what is unread`, it can't reach Kafka, so check the broker.
+- Symptom: a scorer is killed instead of stopped, and decisions stop for 10 to 20 seconds.
+- Cause: Kafka waits 10 seconds before it gives a missing scorer's partitions to another one, which then has to load their state. No scorer in the group can commit until then, so a second scorer stops deciding too.
+- Fix: wait. The scorer catches up and loses nothing. To shorten the pause, stop a scorer with `docker stop` or `make down`, which hands its partitions over at once. If decisions stay slow and the scorer logs `can't see what is unread`, it can't reach Kafka, so check the broker.
 - Reference: [ADR-008](adr/008-exactly-once-and-uetr-dedupe.md), [ADR-018](adr/018-release-on-progress.md).
 
 ### An older scorer stops on the hop topics
 
-- Symptom: after you go back to a commit before 1a13ccd, the scorer turns unhealthy and logs a deserialization error.
-- Cause: newer scorers send progress records between the two hops, and older ones can't read them.
+- Symptom: after you go back to a commit before 38e62e2, the scorer turns unhealthy and logs a deserialization error or a `BufferUnderflowException`.
+- Cause: newer scorers send kinds of records to the hop topics that older ones can't read.
 - Fix: start the newer scorer again, and it carries on without losing a payment. An older checkout can't open the inventory either, as the next entry says.
 - Reference: [ADR-018](adr/018-release-on-progress.md).
 

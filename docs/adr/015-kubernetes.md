@@ -119,6 +119,10 @@ After the final review's chart changes (startup probe 240 s, no service account 
 
 Each `make k8s-demo` took 224 to 227 s, its `make k8s-up` rerun included. In every pass the scorer pods' restart counts were 0, and the `k8s-up` rerun at the start kept the pods the previous run left.
 
-Decisions pause for about 3 s during a rollout under load (the longest gap between consecutive decisions; 159 to 223 ms without a rollout). Two behaviours that shape this pause and the rollout time are not verified separately: whether `LEAVE_GROUP` takes effect for the scorer's dynamic members in Kafka 4.4, and whether the task assignor keeps active tasks on the old pods while warm-up replicas on the new ones catch up. This is the scorer's first run as two instances.
+Decisions paused for about 3 s during these rollouts (the longest gap between consecutive decisions; 159 to 223 ms without a rollout). That figure hid longer waits: the partitions whose tasks were moving stood still, and the others carried on with wrong features (ADR-018).
+
+Update, 22 Dec 2026: every payment now waits for a moving task, and the scorer's heartbeat and session timeout are shorter so that tasks move faster (ADR-018). `make k8s-demo` at 723b221 passed with 145,844 payments, a rollout of 32.3 s and a longest pause of 1.5 s; with the default timeouts the pause was 27.6 s (d2344db). Killing one of the two scorers during 50,000 payments at 1,000 a second paused decisions for 10.0 s, against 46.9 s, and left no wrong feature either time.
+
+Logs from a rolling update in plain containers on the same day answer two questions that this ADR had left open. `LEAVE_GROUP` does work for the scorer's dynamic members: the group reassigned a stopping scorer's tasks 0.3 s after its last thread left. And the assignor gives a new scorer only the tasks with little state at first, which are the duplicate check's. It keeps the others on the old scorers and warms up one or two of them on the new one. When an old scorer stops, most of its tasks go to the other old one, so many of them move twice. This was the scorer's first work as two instances.
 
 Not covered: a rollout that changes code, a champion model in the cluster, and Prometheus or Grafana (D3). The trainer worker was never enabled. No CI job runs the chart check or the demo.
