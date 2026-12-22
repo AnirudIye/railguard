@@ -20,7 +20,7 @@ The feature files stay frozen. Their `reason_code` fields no longer reach a deci
 
 ## Result
 
-`fraud_gbm` v9, synthetic data. The rule and the table were settled on 5,000 held validation payments and then measured on 2,000 held test payments. One Apple M5 Pro laptop, on battery.
+`fraud_gbm` v9, synthetic data. The held test payments were looked at while the rule was chosen, so these aren't blind results. On 5,000 held validation payments the new rule gave 98.1% agreement and 86.7% overlap, close to the test figures. A later version's validation is the first independent check. Timings are from one Apple M5 Pro laptop, on battery.
 
 | Held test payments | Agreement (EXPL-002) | Overlap | No reason given |
 | --- | --- | --- | --- |
