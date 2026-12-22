@@ -380,6 +380,21 @@ def run(fraud_run_dir: Path) -> replay_module.Run:
     return loaded
 
 
+def test_the_sender_connects_before_its_first_payment(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class FakeProducer:
+        def __init__(self, config: dict[str, object]) -> None:
+            pass
+
+        def __getattr__(self, name: str) -> object:
+            return lambda *args, **kwargs: calls.append(name)
+
+    monkeypatch.setattr(replay_module, "Producer", FakeProducer)
+    replay_module.Sender("x", "run").send("t", "k", b"v", 0)
+    assert calls == ["list_topics", "produce", "poll"]
+
+
 def test_duration_stops_sending(fake_sender: type[FakeSender], run: replay_module.Run) -> None:
     result = replay(run, "x", speed=None, rate=1000, duration_s=0.05)
     assert result["produced"] == 50 and result["stopped_by"] == "duration"

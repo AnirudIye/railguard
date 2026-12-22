@@ -36,6 +36,8 @@ D7 gives in-service latency its own stage. §9.7's in-service span runs from the
 
 D10 records the conditions of every run. `rg-load run` refuses to start on battery unless `--allow-battery` is passed, and then records the flag. It checks the power source again before each run, records it and `pmset -g therm` before and after every run, and checks the scorer's health before each run and after it, so a dead scorer stops the sequence. A results file holds the commit and whether the tree was dirty, the hardware, the scorer's settings and the runs. It holds no hostname, user name or serial number.
 
+The load generator connects to Kafka before it sends (added 21 Dec 2026). A cold producer took about 510 ms to get its first payment acknowledged, so the first half second of a run showed latencies of 400 to 700 ms that the scorer didn't cause. In a 10-minute run at 1,000 payments a second, that's under 0.1% of the payments: it raised p99.9 and the maximum, not p99.
+
 ## Alternatives considered
 
 - Subtract `decided_at_wall`, as §12.4 words it. It mixes two clocks, so any VM drift ends up in the result. M2's negative p50 shows it happening.
