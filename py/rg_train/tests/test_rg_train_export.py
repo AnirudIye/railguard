@@ -134,6 +134,27 @@ def test_the_reason_table_names_known_features_and_codes() -> None:
         assert rule.at_most is None or rule.below, name
 
 
+@pytest.mark.parametrize(
+    ("feature", "code", "last", "past"),
+    [
+        ("dbt_amount_ratio_median", "AMOUNT_VS_HISTORY", 2, 1.99),  # twice the usual amount
+        ("dbt_new_payees_24h", "MANY_NEW_PAYEES", 2, 1),
+        ("dbt_secs_since_last_out", "BURST_OUTGOING", 3_600, 3_601),  # the last hour
+        ("dbt_age_days", "YOUNG_ACCOUNT", 14, 14.01),
+        ("cdt_age_days", "YOUNG_PAYEE", 14, 14.01),
+        ("dbt_secs_since_last_in", "FAST_FORWARDING", 86_400, 86_401),  # the last 24 hours
+        ("dbt_in_out_ratio_24h", "FAST_FORWARDING", 0.5, 0.49),
+        ("pair_count_90d", "NEW_PAYEE", 0, 1),
+    ],
+)
+def test_a_code_goes_no_further_than_its_claim(
+    feature: str, code: str, last: float, past: float
+) -> None:  # the claims are spec 9.5's; AMOUNT_HIGH's $1,000 is among the cases below
+    rule, median = load_reason_codes()[feature], 0 if past < last else 1e9
+    assert rule.code(last, median, None) == code
+    assert rule.code(past, median, None) is None
+
+
 SPEC = load_feature_spec()
 MEDIANS = {"dbt_new_payee": 0, "is_night": 0, "pair_count_90d": 9, "amount_log": 4,
            "dbt_secs_since_last_in": 5_000, "hour_local": 12, "cdt_in_count_24h": 74,
