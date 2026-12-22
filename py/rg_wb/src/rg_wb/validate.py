@@ -1,10 +1,10 @@
 """rg-wb validate (spec 10.5 to 10.7; M5 plan D3, D4, D7, D10, D11): gather the evidence, run the
 suite, then record the results, the findings, the report and the verdict.
 
-Three transactions. The move to IN_VALIDATION commits, then the run row commits, so a crash after
-either leaves a version that validate takes up again (D3), or that a validator rejects if no run can
-finish. Everything the run decides commits together at the end, or none of it does: then only the
-audit row validation.error does."""
+The move to IN_VALIDATION commits, then the run row commits, so a crash after either leaves a
+version that validate takes up again (D3), or that a validator rejects if no run can finish.
+Everything the run decides commits together at the end, or none of it does: then only the audit row
+validation.error does."""
 
 import json
 import time
@@ -62,12 +62,6 @@ def validate(
             f"{name} v{version} is {mv.status.value}; only a SUBMITTED version, or one a crashed "
             "run left IN_VALIDATION, can be validated"
         )
-    run_dir = settings.rg_runs_dir / mv.meta["run_id"]
-    if not run_dir.is_dir():  # refused before the version moves or a run row exists
-        raise ActionError(
-            f"{name} v{version} was trained on the run {mv.meta['run_id']!r}, but "
-            f"{run_dir} doesn't exist; set RG_RUNS_DIR to the folder that holds it"
-        )
     if mv.status is Status.SUBMITTED:
         transition(session, mv, Status.IN_VALIDATION, actor=actor)
         session.commit()
@@ -82,6 +76,12 @@ def validate(
 
     clock = time.perf_counter()
     try:
+        run_dir = settings.rg_runs_dir / mv.meta["run_id"]
+        if not run_dir.is_dir():
+            raise ActionError(
+                f"{name} v{version} was trained on the run {mv.meta['run_id']!r}, but "
+                f"{run_dir} doesn't exist; set RG_RUNS_DIR to the folder that holds it"
+            )
         thresholds = load_thresholds() if thresholds is None else thresholds
         evidence = gather(
             mv, client, settings, submitted=submitted_sha256(session, mv),
@@ -90,7 +90,8 @@ def validate(
         seconds = {"gather": time.perf_counter() - clock}
         outcomes = run_suite(evidence, model.risk_tier, thresholds)
         seconds["suite"] = time.perf_counter() - clock - seconds["gather"]
-        find_version(session, name, version, lock=True)  # reads mv again, minutes later
+        session.commit()  # Postgres stamps a row with its transaction's start, minutes ago by now
+        find_version(session, name, version, lock=True)  # reads mv again
         if mv.status is not Status.IN_VALIDATION:
             raise ActionError(
                 f"{name} v{version} became {mv.status.value} while run {run.id} was working, so "

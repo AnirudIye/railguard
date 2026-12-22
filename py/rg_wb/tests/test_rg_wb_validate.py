@@ -2,6 +2,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -118,6 +119,26 @@ def test_validate_passes_the_small_model(
         validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
 
 
+def test_the_audit_trail_says_when_the_verdict_came_not_when_the_run_began(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite("CAL-001")  # a FAIL, so a finding is opened too
+    suite = vars(validate_module)["run_suite"]
+    done: list[datetime] = []
+
+    def timed(*args: Any) -> Any:
+        outcomes = suite(*args)
+        done.append(session.scalars(select(func.clock_timestamp())).one())
+        return outcomes
+
+    monkeypatch.setattr(validate_module, "run_suite", timed)
+    strict = load_thresholds() | {"CAL-001": {"slope": [5.0, 6.0], "intercept_abs_max": 0.5}}
+    validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR, thresholds=strict)
+    assert audits(session)[-1].action == "version.transition" and audits(session)[-1].at > done[0]
+    assert open_findings(session)[0].opened_at > done[0]
+
+
 def test_a_fail_opens_a_high_finding_and_fails_the_version(
     settings: Settings, session: Session, s3: Any, submitted: ModelVersion, stub_suite: StubSuite
 ) -> None:
@@ -197,7 +218,7 @@ def test_validate_after_a_crash_resumes(  # Review Focus 1
     ]
 
 
-def test_validate_refuses_a_version_whose_world_folder_is_missing(  # Review Focus 1
+def test_a_version_whose_world_folder_is_missing_can_be_rejected(  # Review Focus 1
     cli: Cli, session: Session, s3: Any, submitted: ModelVersion, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
@@ -206,7 +227,13 @@ def test_validate_refuses_a_version_whose_world_folder_is_missing(  # Review Foc
     r = cli("--as", VALIDATOR, "validate", "fraud_gbm", "1")
     assert r.exit_code == 1 and f"{tmp_path / 'no-world'}" in r.stderr, r.output
     session.expire_all()
-    assert status_of(submitted) is Status.SUBMITTED and count(session, ValidationRun) == 0
+    assert status_of(submitted) is Status.IN_VALIDATION
+    error = audits(session)[-1]
+    assert error.action == "validation.error" and "set RG_RUNS_DIR" in error.payload["error"]
+    r = cli("--as", VALIDATOR, "reject", "fraud_gbm", "1", "--reason", "Its world is gone")
+    assert r.exit_code == 0, r.output
+    session.expire_all()
+    assert status_of(submitted) is Status.REJECTED
 
 
 def test_a_missing_scorer_exits_1_and_leaves_the_run_to_resume(  # Review Focus 1
