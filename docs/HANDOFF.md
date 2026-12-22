@@ -8,7 +8,7 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 
 - `RAILGUARD_SPEC.md`: the binding spec. Section numbers (§) below refer to it.
 - `PROGRESS.md`: the log. Each milestone's entry, the answers Anirud gave (including the M9 decisions), and the numbered "Open" list.
-- `docs/adr/`: decisions 001 to 016. `docs/demo-script.md`: the drift demo and its measured runs.
+- `docs/adr/`: decisions 001 to 018. `docs/demo-script.md`: the drift demo and its measured runs.
 - `docs/superpowers/plans/`: one plan per milestone. M0 to M8 and the features.v2 follow-up are done and merged. M9's plan: `docs/superpowers/plans/2026-12-20-railguard-m9.md`. M10's: `docs/superpowers/plans/2026-12-21-railguard-m10.md`.
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_credit`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
@@ -17,18 +17,17 @@ Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `
 
 - M9 is done and merged: Tasks 1 to 10 and the final review's fixes. `make demo-smoke` passes on the doubled smoke world (Open 25 closed), and `make k8s-demo` passed after the chart changes.
 - M10 is built, independently reviewed and merged into `main` (5d977c4). The workbench part works; both final credit models failed validation and were rejected (PROGRESS, "M10 Credit default model"; Open 26).
-- Open items to know about on `main`: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
-- Branch `open-items` fixes most of the open items. It isn't merged or pushed, both need Anirud's yes, and PROGRESS doesn't record it yet.
+- Branch `open-items` fixes most of the open items, among them the p99 latency (9), the reason codes (13) and the dataset hash (24). It isn't merged or pushed, and both need Anirud's yes. PROGRESS's Open list says what each item's state is.
 
 What's left on `open-items`, in order:
 
-1. Small findings from the independent review: `report.html.j2` line 139 still quotes a feature mismatch from before ADR-018, and `scripts/k8s-up.sh` line 21 looks only for the compose project `railguard`. The reviewer was stopped before it finished, and nobody has reviewed cabd493 or later. Its notes are in `data/open-items/review-report.md`.
-2. Rerun `make check`, `make py-test`, `make parity`, `make e2e` and `make e2e-kill`. The end-to-end and kill tests last passed at 8a5aad4, before the latest scorer fixes. Use a second stack (runbook, "Use a separate stack") so that the main inventory stays.
-3. On AC power, log the latency: `scripts/latency-sweep.py --settings A,K,L` twice, then `make load`. The new defaults (100 ms grace, 5 ms commit, 5 ms tick) rest on unlogged trials on battery. If the logged runs don't support them, use setting K and say so. Then update ADR-003, 010, 013 and 018, `bench/README.md` and `docs/experience-points.md`.
-4. Validate model v8 with the final code in the second stack, then finish the README from `data/open-items/README.draft.md`. Its `@@` placeholders, the fraud-detection table and the `demo-m3` world size still need filling or fixing.
-5. Record everything in PROGRESS, then ask Anirud about the merge. Name what changes the spec or behavior: reason codes (§9.5), rejecting a version that can't be validated (§10.4), a refused shadow model emptying its slot, the progress records between hops with the new timings, and payments dated before 1970 going to the DLQ.
+1. The second independent review is finishing its last runs. Everything it found up to 98eee75 is fixed or written down. Get the commits after 98eee75 reviewed too.
+2. At the last commit that changes code, rerun `make check`, `make py-test`, `make java-test`, `make parity`, `make e2e`, `make e2e-kill` and `make k8s-demo`. Give the compose ones a second stack (runbook, "Use a separate stack") so that the main inventory stays.
+3. On AC power, log the latency: `scripts/latency-sweep.py --settings A,K,L` twice, then `make load`. The new defaults (100 ms grace, 5 ms commit, 5 ms tick) rest on unlogged trials on battery. If the logged runs don't support them, use setting K and say so. The stack `railguard-lab` already has the main model deployed for this. Then update ADR-010, 013 and 018, `bench/README.md` and `docs/experience-points.md`.
+4. Finish the README from `data/open-items/README.draft.md`: fill its `@@` placeholders, copy it over `README.md`, and commit it with `docs/images/validation-report.png`.
+5. Write the PROGRESS entry and its Final summary, then ask Anirud about the merge. Name what changes the spec or behavior: reason codes (§9.5); rejecting a version that can't be validated (§10.4); a refused shadow model empties its slot; progress records between the hops, with the new timings; and payments dated outside the years 1970 to 9999 go to the DLQ.
 
-Anirud decides: whether EXPL-002 also needs a bound on the overlap, because one constant code scores 100% on v9; and what to do about a payment dated far ahead, which holds that account's one-hour counts at 1 afterwards (also on `main`).
+Anirud decides whether EXPL-002 also needs a bound on the overlap, because answering one code every time scores 99.5% on the main model. What happens to a payment with a wild date or amount is Open 27.
 
 ## Rules that bind every agent
 
