@@ -41,7 +41,7 @@ def test_hwinfo_reads_each_probe(monkeypatch: pytest.MonkeyPatch) -> None:
         "hw.logicalcpu": ("12\n", ""),
         "hw.memsize": ("17179869184\n", ""),
         "info": ("8 10404610048 29.5.2\n", ""),
-        "ps": ("c0ffee\n", ""),
+        "compose": ("c0ffee\n", ""),
         "inspect": ('["SCORER_REORDER_GRACEMS=50","PATH=/bin"]\n', ""),
         # The JVM names JAVA_TOOL_OPTIONS before its version.
         "exec": ("", 'Picked up JAVA_TOOL_OPTIONS: -Xmx1g\nopenjdk version "21.0.13"\nOpenJDK\n'),

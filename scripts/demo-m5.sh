@@ -34,7 +34,7 @@ print(json.load(open('artifacts/v$version/model_meta.json'))['label_as_of_day'] 
 echo
 echo "== 2. Empty the inventory: stop Postgres and the object store, delete their volumes, migrate"
 $compose rm --stop --force -v postgres objectstore objectstore-init
-project=${COMPOSE_PROJECT_NAME:-railguard}
+project=$($compose config | sed -n 's/^name: //p')
 docker volume rm --force "${project}_postgres-data" "${project}_objectstore-data"
 $compose up -d --wait postgres objectstore
 $compose run --rm -T objectstore-init  # one-shot: with --wait, its clean exit counts as a failure

@@ -6,12 +6,15 @@ nor the battery's id gets in.
 """
 
 import json
-import os
 import platform
 import re
 import subprocess
 from collections.abc import Callable
 from typing import Any
+
+from rg_common.contracts import CONTRACTS_DIR
+
+REPO = CONTRACTS_DIR.parent
 
 # shortcut: macOS probes (sysctl, pmset) only, as the bench runs on one Mac; on another OS these
 # fields are None. Add /proc and /sys probes if the bench moves to Linux.
@@ -38,15 +41,15 @@ def _docker() -> dict[str, Any]:
     return {"ncpu": int(ncpu), "mem_bytes": int(mem), "server_version": version}
 
 
-def _scorer_container() -> str:
-    project = os.environ.get("COMPOSE_PROJECT_NAME", "railguard")
-    labels = (f"com.docker.compose.project={project}", "com.docker.compose.service=scorer")
-    filters = [arg for label in labels for arg in ("--filter", f"label={label}")]
-    return _run("docker", "ps", "-q", *filters).stdout.split()[0]
+def scorer_container() -> str:
+    """The running scorer's container id, in the compose project that make up would use."""
+    env, file = REPO / ".env", REPO / "deploy/compose/docker-compose.yml"
+    compose = ("docker", "compose", "--env-file", str(env), "-f", str(file))
+    return _run(*compose, "ps", "-q", "scorer").stdout.split()[0]
 
 
 def _scorer_java() -> str:
-    lines = _run("docker", "exec", _scorer_container(), "java", "-version").stderr.splitlines()
+    lines = _run("docker", "exec", scorer_container(), "java", "-version").stderr.splitlines()
     # The JVM names JAVA_TOOL_OPTIONS on stderr before its version.
     return next(line for line in lines if not line.startswith("Picked up"))
 
@@ -69,7 +72,7 @@ def thermal() -> str | None:
 
 
 def _env() -> dict[str, str]:
-    raw = _run("docker", "inspect", "--format", "{{json .Config.Env}}", _scorer_container()).stdout
+    raw = _run("docker", "inspect", "--format", "{{json .Config.Env}}", scorer_container()).stdout
     return {key: value for key, _, value in (item.partition("=") for item in json.loads(raw))}
 
 

@@ -16,7 +16,6 @@ too, writing only under bench/tmp/. Its numbers are never logged.
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -27,11 +26,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from rg_sim import bench
-from rg_sim.hwinfo import hwinfo, power_source
+from rg_sim.hwinfo import hwinfo, power_source, scorer_container
 
 REPO = bench.REPO
 BOOTSTRAP = "127.0.0.1:9094"
-SCORER = f"{os.environ.get('COMPOSE_PROJECT_NAME', 'railguard')}-scorer-1"
 SLICE = Path("java/scorer/build/fixtures/slice-50k")  # make parity exports it
 SLICE_RATE = 1000  # spec 9.7's rate; the mismatch limit has to hold at it
 SEED = 20270105  # the sweep world; the parity fixture's world is dev.yaml's 20270104
@@ -123,7 +121,9 @@ def check_scorer(knobs: Knobs) -> dict[str, Any]:
     got = {key: settings[key] for key in want}
     if got != want:
         raise RuntimeError(f"the scorer's environment has {got}, not {want}")
-    logs = subprocess.run(["docker", "logs", SCORER], capture_output=True, text=True, check=True)
+    logs = subprocess.run(
+        ["docker", "logs", scorer_container()], capture_output=True, text=True, check=True
+    )
     commits, fetches = kafka_client_settings(logs.stdout + logs.stderr)
     if commits != {commit} or fetches != {fetch}:
         raise RuntimeError(
