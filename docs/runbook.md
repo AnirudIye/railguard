@@ -40,7 +40,9 @@ Several targets reset on their own. `make e2e`, `make e2e-kill`, `make demo-m2`,
 
 ### Use a separate stack
 
-Set `COMPOSE_PROJECT_NAME` to give a command its own containers and volumes, so that a demo or test that empties the inventory leaves yours alone. Both stacks use the same ports, so stop yours first:
+Set `COMPOSE_PROJECT_NAME` to give a command its own containers and volumes, so that a demo or test that empties the inventory leaves yours alone. Both stacks use the same ports, so stop yours first.
+
+Don't do this in a checkout from before commit 7889149. Its resets delete the `railguard` volumes whatever name you give, so they would empty your own inventory.
 
 ```bash
 make down
@@ -184,14 +186,14 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 - Symptom: after you go back to a commit before 1a13ccd, the scorer turns unhealthy and logs a deserialization error.
 - Cause: newer scorers send progress records between the two hops, and older ones can't read them.
-- Fix: start the newer scorer again, and it carries on without losing a payment. To stay on the older one, run `make kafka-reset`, which deletes every topic, then `make up`.
+- Fix: start the newer scorer again, and it carries on without losing a payment. An older checkout can't open the inventory either, as the next entry says.
 - Reference: [ADR-018](adr/018-release-on-progress.md).
 
 ### An older checkout can't open the inventory
 
 - Symptom: `make up` stops with `Can't locate revision identified by '0004'`.
 - Cause: a newer checkout migrated the inventory. Every clone on the laptop shares its volumes, and an older one doesn't know the new migration.
-- Fix: go back to the newer checkout. To stay on the older one, run it on [a separate stack](#use-a-separate-stack).
+- Fix: go back to the newer checkout. Don't run the older one under another project name, because [its resets would still delete your inventory](#use-a-separate-stack).
 
 ### registry-api answers 503 and the scorer starts rules-only
 
@@ -202,7 +204,7 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 ### Port 9094 is taken
 
-- Symptom: `make k8s-up` exits with "run make down first: the compose stack and the cluster don't both fit in the VM, and both use port 9094".
+- Symptom: `make k8s-up` exits with "run make down first (with the stack's COMPOSE_PROJECT_NAME, if it has one): the compose stack and the cluster don't both fit in the VM, and both use port 9094".
 - Cause: compose's Kafka and the cluster's NodePort mapping both publish `127.0.0.1:9094`, and the VM can't hold both stacks.
 - Fix: `make down` before `make k8s-up`, or `make k8s-down` before `make up`.
 - Reference: [ADR-015](adr/015-kubernetes.md), "Cluster".
