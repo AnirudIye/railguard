@@ -76,6 +76,8 @@ class LatencyBook:
     def end(self, wall_ms: int) -> None:
         """The replay was stopped early: a step that ends after wall_ms is partial, never judged."""
         self._end_ms = wall_ms
+        # This can arrive after such a step was judged.
+        self._verdicts = {k: v for k, v in self._verdicts.items() if self._bounds(k)[1] <= wall_ms}
 
     def add(self, uetr: str, sent_ms: int, receipt_ms: int, label: str) -> None:
         self._latency.append(receipt_ms - sent_ms)

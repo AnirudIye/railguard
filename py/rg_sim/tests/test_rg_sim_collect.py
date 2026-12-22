@@ -318,6 +318,17 @@ def test_a_cut_inside_a_step_makes_it_partial_and_keeps_it_out_of_the_knee() -> 
     assert summary["knee_rate"] is None
 
 
+def test_a_cut_heard_of_late_takes_back_the_verdict_of_the_step_it_cut() -> None:
+    # The collector can judge a step before the news arrives that the replay stopped inside it.
+    book = LatencyBook(step_s=1.0, step_rates=[1, 1])
+    book.start(0)
+    for sent in (500, 1_500):
+        book.add(f"u{sent}", sent, sent + 5, "ALLOW")
+    assert [book.judge(k, 5_000, 100) for k in (0, 1)] == [False, False]
+    book.end(1_600)
+    assert [book._verdict(k) for k in (0, 1)] == ["passed", "partial"]
+
+
 def test_after_the_fact_summary_has_no_latency() -> None:
     assert "latency_ms" not in summarise([], [], None)
 
