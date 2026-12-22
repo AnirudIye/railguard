@@ -6,17 +6,18 @@ Status: accepted on the `open-items` branch, 21 Dec 2026. It changes spec §9.5,
 
 EXPL-002 measured how often the scorer's reason codes matched SHAP's top 3 features on held test payments: 12.8% on v6, 13.35% on v7, against the 60% the spec asks for. On `fraud_gbm` v9 (2,000 held test payments, synthetic data) the old rule scored 21.0%, for two reasons:
 
-- **Most held payments had no reason.** A feature gave its code only past its 1st or 99th percentile on legitimate payments. A few very busy payees push the 99th percentile of the payee counts to 1,798 payments an hour and 17,412 senders a day, far beyond where the model reacts. 51.6% of the held payments got no code at all.
-- **The model mostly reacts to the other side.** The commonest top SHAP feature is `cdt_distinct_senders_24h` at 0 to 5 senders, where the legitimate median is 51. The only code for it was `PAYEE_FAN_IN`, "many senders", which would be false. For 57.6% of the coded features in SHAP's top 3, the code would have said something untrue about the payment.
+- Most held payments had no reason. A feature gave its code only past its 1st or 99th percentile on legitimate payments. A few very busy payees push the 99th percentile of the payee counts to 1,798 payments an hour and 17,412 senders a day, far beyond where the model reacts. 51.6% of the held payments got no code at all.
+- The model mostly reacts to the other side. The commonest top SHAP feature is `cdt_distinct_senders_24h` at 0 to 5 senders, where the legitimate median is 51. The only code for it was `PAYEE_FAN_IN`, "many senders", which would be false. For 57.6% of the coded features in SHAP's top 3, the code would have said something untrue about the payment.
 
 ## Decision
 
-- **Contributions.** Score a held payment again once per feature, with that one value at its median on legitimate training payments. The drop in the raw score is the feature's contribution. The 3 largest positive ones give the codes.
-- **True codes.** `contracts/features/reason-codes.v1.yaml` names a code for each side of the median, with a further bound where the name claims more ("new", "young", "many"). It adds `QUIET_PAYEE` and `AMOUNT_LOW`. Java and Python read the same file, and the Java tests compare the scorer's codes with Python's on 3,394 payments.
-- **Rules alone.** When only rules held the payment, the model gives no codes.
-- **EXPL-002.** The formula and the 60% threshold are unchanged. Both lists now name values with the new table. The result also carries the overlap of the two lists (shared codes over all codes) and what one constant code would score.
+The scorer scores a held payment again once per feature, with that one value at its median on legitimate training payments. The drop in the raw score is the feature's contribution, and the 3 largest positive ones give the codes. When only rules held the payment, the model gives none.
 
-The feature files stay frozen. Their `reason_code` fields no longer reach a decision.
+`contracts/features/reason-codes.v1.yaml` names a code for each side of the median, with a further bound where the name claims more ("new", "young", "many"). It adds `QUIET_PAYEE` and `AMOUNT_LOW`. Java and Python read the same file, and the Java tests compare the scorer's codes with Python's on 3,394 payments.
+
+EXPL-002 keeps its formula and its 60% threshold, but both lists now name values with the new table. Its result also carries the overlap of the two lists (shared codes over all codes) and what one constant code would score.
+
+The feature files stay frozen, though their `reason_code` fields no longer reach a decision.
 
 ## Result
 
@@ -34,10 +35,10 @@ Cost: 26 scores instead of 1, a median of 0.041 ms and a p99 of 0.054 ms against
 
 ## Alternatives
 
-- **Swap in 20 or 50 legitimate payments' values and average.** It picked SHAP's features slightly more often (78% against 76%) for 20 or 50 times the scoring.
-- **Fill up to 3 codes from lower features.** Agreement fell to 78%, and the extra codes name features that didn't matter much.
-- **Exact SHAP in the service.** ONNX has no operator for it, and a second model format in Java would have to be kept in step with the first.
-- **Lower the 60% threshold.** The thresholds stay as they are (spec §2.6).
+- Swapping in 20 or 50 legitimate payments' values and averaging picked SHAP's features slightly more often (78% against 76%) for 20 or 50 times the scoring.
+- Filling up to 3 codes from lower features cut the agreement to 78%, and the extra codes named features that didn't matter much.
+- Computing exact SHAP values in the service isn't possible through ONNX, which has no operator for them, and a second model format in Java would have to be kept in step with the first.
+- Lowering the 60% threshold was never an option: the thresholds stay as they are (spec §2.6).
 
 ## Limits
 
