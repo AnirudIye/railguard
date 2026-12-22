@@ -18,8 +18,11 @@ fail() { echo "k8s-up: $*" >&2; exit 1; }
 [ -f .env ] || fail "no .env: run make bootstrap first"
 
 # 1. The compose stack and the cluster don't both fit in the VM, and both use port 9094.
-if [ -n "$(docker ps -q --filter label=com.docker.compose.project=railguard)" ]; then
-  fail "run make down first: the compose stack and the cluster don't both fit in the VM, and both use port 9094"
+# Found by its compose file, because a second stack has another project name. Not grep -q: it would
+# close the pipe early, and pipefail would then hide the match.
+if docker ps --format '{{.Label "com.docker.compose.project.config_files"}}' \
+  | grep '/deploy/compose/docker-compose\.yml' > /dev/null; then
+  fail "run make down first (with the stack's COMPOSE_PROJECT_NAME, if it has one): the compose stack and the cluster don't both fit in the VM, and both use port 9094"
 fi
 
 # 2. The cluster.

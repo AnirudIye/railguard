@@ -100,8 +100,8 @@ def test_report_says_what_it_does_not_hold(minimal_context: Context) -> None:
     assert "validation_runs" in html and NOTE in html
     assert BANNER in html and "E-23 compliant" not in html
     assert "modelled on OSFI E-23's expectations" in html
-    # Limitations: the measured reason-code agreement and ADR-010's partition mismatch rate.
-    assert "13.9%" in html and "10 of 50,000 payments (0.02%)" in html
+    # Limitations: the measured reason-code agreement and the limit on ADR-018's partition mismatch.
+    assert "13.9%" in html and "under 0.1% had an online feature" in html
 
 
 def test_the_reason_code_limitation_gives_the_overlap_and_the_easy_answer(

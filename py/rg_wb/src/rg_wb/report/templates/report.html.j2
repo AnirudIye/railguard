@@ -136,7 +136,7 @@
 {% if c.expl_002 is none %}  <li>The reason-code approximation. The scorer's reason codes approximate SHAP. This run didn't measure how closely (EXPL-002).</li>
 {% elif c.expl_002_details is defined and c.expl_002_details.overlap is defined %}  <li>The reason-code approximation. To find a payment's reasons, the scorer scores it again with one value at a time set to its usual level, which approximates SHAP. On held test payments, {{ pct(c.expl_002, "{:.1%}") }} of a payment's reason codes are also codes of SHAP's top 3 features, on average (EXPL-002). That number is easy to reach: giving every payment {{ c.expl_002_details.commonest_code }} alone would score {{ pct(c.expl_002_details.commonest_code_agreement, "{:.1%}") }}. Counting the codes the scorer leaves out as well, the two lists overlap by {{ pct(c.expl_002_details.overlap, "{:.1%}") }}.</li>
 {% else %}  <li>The reason-code approximation. The scorer's reason codes approximate SHAP. On held test payments, {{ pct(c.expl_002, "{:.1%}") }} of a payment's reason codes are among SHAP's top 3 features, on average (EXPL-002).</li>
-{% endif %}  <li>The partition-ordering mismatch. With the scorer's two-hop topology on 6 partitions, the online features of 10 of 50,000 payments (0.02%) differed from the offline reference (ADR-010).</li>
+{% endif %}  <li>The partition-ordering mismatch. The live scorer reads 6 partitions in two hops, so it can meet payments out of order. In replays of 50,000 synthetic payments with the shipped settings, under 0.1% had an online feature that differed from the offline reference (ADR-018).</li>
 {% endif %}</ul>
 
 <h2>Conditions of approval</h2>
