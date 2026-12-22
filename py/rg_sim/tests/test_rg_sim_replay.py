@@ -105,7 +105,7 @@ def test_malformed_messages_cycle_every_dlq_sample_with_expected_codes() -> None
         "MISSING_UETR",
         "BAD_UETR_FORMAT",
     }
-    assert len({name for name, _, _ in messages}) == 15  # every DLQ golden sample is used
+    assert len({name for name, _, _ in messages}) == 16  # every DLQ golden sample is used
 
 
 def _decision(uetr: str, decided_at: int, decision: str = "ALLOW") -> dict[str, object]:

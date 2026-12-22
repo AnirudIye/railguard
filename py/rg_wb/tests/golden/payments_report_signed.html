@@ -191,7 +191,7 @@ Every recomputed number agrees with the developer's to within 1e-06.</p>
   <li>Label noise and unreported fraud. A payment counts as fraud only if its label arrived by the as-of day. Of the test split's true fraud, 47.36% was never reported and 56.41% was not reported by then (appendix, ground truth).</li>
   <li>The account-age proxy. Without an account-open date in pacs.008, an account's age is the time since it first appeared in the stream after the simulation started.</li>
   <li>The reason-code approximation. The scorer's reason codes approximate SHAP. On held test payments, 13.9% of a payment's reason codes are among SHAP's top 3 features, on average (EXPL-002).</li>
-  <li>The partition-ordering mismatch. With the scorer's two-hop topology on 6 partitions, the online features of 10 of 50,000 payments (0.02%) differed from the offline reference (ADR-010).</li>
+  <li>The partition-ordering mismatch. The live scorer reads 6 partitions in two hops, so it can meet payments out of order. In replays of 50,000 synthetic payments with the shipped settings, under 0.1% had an online feature that differed from the offline reference (ADR-018).</li>
 </ul>
 
 <h2>Conditions of approval</h2>
