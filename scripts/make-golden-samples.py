@@ -167,6 +167,11 @@ INVALID: dict[str, tuple[bytes, str, bool]] = {
         "PARSE_ERROR",
         True,
     ),
+    "invalid-before-1970.xml": (  # .NET's default date; Kafka refuses a negative timestamp
+        swap(b"2027-01-04T08:15:02.120Z", b"0001-01-01T00:00:00Z"),
+        "PARSE_ERROR",
+        True,
+    ),
     "invalid-missing-uetr.xml": (
         swap(f"<UETR>{UETR}</UETR>".encode(), b""),
         "MISSING_UETR",

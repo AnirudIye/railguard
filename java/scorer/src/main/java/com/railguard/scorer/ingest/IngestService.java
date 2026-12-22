@@ -141,7 +141,11 @@ public final class IngestService {
     return text;
   }
 
-  /** CreDtTm in the contract's form: UTC, milliseconds, Z. A UTC offset is required. */
+  /**
+   * CreDtTm in the contract's form: UTC, milliseconds, Z. A UTC offset is required, and a time from
+   * before 1970 is refused: no Kafka record can carry it, and the reorder buffer would sort it
+   * last.
+   */
   private static String utcMillis(String text) {
     try {
       TemporalAccessor parsed = DateTimeFormatter.ISO_DATE_TIME.parse(text.strip());
@@ -149,7 +153,11 @@ public final class IngestService {
         throw new IngestException(
             ErrorCode.PARSE_ERROR, "CreDtTm '" + text + "' has no UTC offset");
       }
-      return UTC_MILLIS.format(Instant.from(parsed).truncatedTo(ChronoUnit.MILLIS));
+      Instant at = Instant.from(parsed);
+      if (at.isBefore(Instant.EPOCH)) {
+        throw new IngestException(ErrorCode.PARSE_ERROR, "CreDtTm '" + text + "' is before 1970");
+      }
+      return UTC_MILLIS.format(at.truncatedTo(ChronoUnit.MILLIS));
     } catch (DateTimeParseException e) {
       throw new IngestException(ErrorCode.PARSE_ERROR, "CreDtTm '" + text + "' is not a timestamp");
     }

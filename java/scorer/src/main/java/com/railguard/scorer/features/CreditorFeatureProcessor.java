@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.processor.Cancellable;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -48,6 +49,7 @@ public final class CreditorFeatureProcessor
   private final ScorerProperties.Reorder reorder;
   private final Progress.Partitioner toHop2;
   private ReorderBuffer buffer;
+  private Cancellable tick;
   private final Counter late;
   private ProcessorContext<String, HopMessage> context;
   private WindowedRole roles;
@@ -99,13 +101,22 @@ public final class CreditorFeatureProcessor
     this.buffer = new ReorderBuffer(context.getStateStore(REORDER));
     if (reorder.graceMs() > 0) {
       Progress progress = new Progress(context, toHop2);
-      context.schedule(
-          Duration.ofMillis(reorder.tickMs()),
-          PunctuationType.WALL_CLOCK_TIME,
-          now -> {
-            buffer.drain(now, reorder.graceMs(), this::handle);
-            progress.report(buffer.complete());
-          });
+      tick =
+          context.schedule(
+              Duration.ofMillis(reorder.tickMs()),
+              PunctuationType.WALL_CLOCK_TIME,
+              now -> {
+                buffer.drain(now, reorder.graceMs(), this::handle);
+                progress.report(buffer.complete());
+              });
+    }
+  }
+
+  /** Kafka Streams may call init on this processor again, and never drops the old tick itself. */
+  @Override
+  public void close() {
+    if (tick != null) {
+      tick.cancel();
     }
   }
 

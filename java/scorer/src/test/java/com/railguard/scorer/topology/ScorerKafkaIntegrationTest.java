@@ -22,18 +22,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.processor.internals.DefaultKafkaClientSupplier;
+import org.awaitility.core.ConditionFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,6 +58,9 @@ class ScorerKafkaIntegrationTest {
   private static final String KAFKA_IMAGE =
       "apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f";
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
+
+  /** application.yaml's defaults, so progress records flow in every test (ADR-018). */
+  private static final ScorerProperties.Reorder SHIPPED = new ScorerProperties.Reorder(100, 5);
 
   @Container
   static final KafkaContainer KAFKA =
@@ -96,40 +106,59 @@ class ScorerKafkaIntegrationTest {
 
   private static ScorerStreams streams(Topics topics, String appId, Path stateDir)
       throws IOException {
-    return streams(topics, appId, stateDir, 1, new ScorerProperties.Reorder(0, 10));
+    return streams(properties(topics, appId, stateDir, 1, SHIPPED));
   }
 
-  private static ScorerStreams streams(
-      Topics topics, String appId, Path stateDir, int threads, ScorerProperties.Reorder reorder)
-      throws IOException {
-    ScorerProperties props =
-        new ScorerProperties(
-            new ScorerProperties.Kafka(KAFKA.getBootstrapServers()),
-            new ScorerProperties.Topics(
-                topics.inbound(),
-                topics.decisions(),
-                topics.dlq(),
-                topics.hop1(),
-                topics.hop2(),
-                topics.shadow(),
-                "models.lifecycle.v1"),
-            Duration.ofDays(7),
-            new ScorerProperties.Streams(true, appId, threads, 100, stateDir.toString(), 500),
-            new ScorerProperties.Model(
-                Duration.ofSeconds(30), false, Duration.ofSeconds(30), 6, Duration.ofSeconds(1)),
-            new ScorerProperties.Registry(
-                "http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
-            reorder);
-    return new ScorerStreams(
+  private static ScorerStreams streams(ScorerProperties props) throws IOException {
+    return new ScorerStreams(props, new SimpleMeterRegistry(), topology(props));
+  }
+
+  private static ScorerProperties properties(
+      Topics topics, String appId, Path stateDir, int threads, ScorerProperties.Reorder reorder) {
+    return new ScorerProperties(
+        new ScorerProperties.Kafka(KAFKA.getBootstrapServers()),
+        new ScorerProperties.Topics(
+            topics.inbound(),
+            topics.decisions(),
+            topics.dlq(),
+            topics.hop1(),
+            topics.hop2(),
+            topics.shadow(),
+            "models.lifecycle.v1"),
+        Duration.ofDays(7),
+        new ScorerProperties.Streams(true, appId, threads, 100, stateDir.toString(), 500),
+        new ScorerProperties.Model(
+            Duration.ofSeconds(30), false, Duration.ofSeconds(30), 6, Duration.ofSeconds(1)),
+        new ScorerProperties.Registry("http://unused:8081", "fraud_gbm", Duration.ofSeconds(10)),
+        reorder);
+  }
+
+  private static Topology topology(ScorerProperties props) throws IOException {
+    return ScorerTopology.build(
         props,
+        IngestService.fromClasspath(),
+        ScorerTopologyTest.rules(),
+        System::currentTimeMillis,
         new SimpleMeterRegistry(),
-        ScorerTopology.build(
-            props,
-            IngestService.fromClasspath(),
-            ScorerTopologyTest.rules(),
-            System::currentTimeMillis,
-            new SimpleMeterRegistry(),
-            new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))));
+        new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)));
+  }
+
+  /** Kafka clients whose next commit times out when told to, as after a minute with no broker. */
+  private static final class CommitTimesOut extends DefaultKafkaClientSupplier {
+    final AtomicBoolean next = new AtomicBoolean();
+
+    @Override
+    public Producer<byte[], byte[]> getProducer(Map<String, Object> config) {
+      return new KafkaProducer<>(config, new ByteArraySerializer(), new ByteArraySerializer()) {
+        @Override
+        public void commitTransaction() {
+          if (next.compareAndSet(true, false)) {
+            throw new TimeoutException("the commit timed out");
+          }
+          super.commitTransaction();
+        }
+      };
+    }
   }
 
   private static KafkaProducer<String, byte[]> producer() {
@@ -284,17 +313,43 @@ class ScorerKafkaIntegrationTest {
       } finally {
         after.stop();
       }
-      Map<String, double[]> byUetr = new HashMap<>();
-      for (ConsumerRecord<String, byte[]> r : decisions.records) {
-        byUetr.put(r.key(), OnlineReferenceParityTest.features(MAPPER.readTree(r.value())));
-      }
       List<ParityFixture.Case> rest = cases.subList(split, cases.size());
-      List<double[]> actual = rest.stream().map(c -> byUetr.get(c.uetr())).toList();
-      ParityFixture.Report report =
-          ParityFixture.compare(FeatureSpec.load(), rest, actual, OnlineReferenceParityTest.ALL);
       assertThat(split).isGreaterThan(1_000);
       assertThat(rest).hasSizeGreaterThan(500);
-      assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
+      assertExact(rest, features(decisions));
+    }
+  }
+
+  /**
+   * When a commit times out, Kafka Streams closes the thread's tasks and starts the same processors
+   * again. No payment may be lost or decided twice, and the features must stay exact.
+   */
+  @Test
+  void aCommitThatTimesOutChangesNothing() throws Exception {
+    Topics topics = createTopics(1);
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
+    int half = cases.size() / 2;
+    ScorerProperties props =
+        properties(topics, "it-timeout-" + UUID.randomUUID(), tmp.resolve("state"), 1, SHIPPED);
+    CommitTimesOut clients = new CommitTimesOut();
+    try (KafkaProducer<String, byte[]> producer = producer();
+        Reader decisions = new Reader(topics.decisions());
+        KafkaStreams scorer =
+            new KafkaStreams(topology(props), ScorerStreams.config(props), clients)) {
+      ConditionFactory soon =
+          await()
+              .atMost(Duration.ofMinutes(2))
+              .failFast("the scorer died", () -> scorer.state() == KafkaStreams.State.ERROR);
+      scorer.start();
+      send(producer, topics.inbound(), cases.subList(0, half));
+      soon.until(() -> decisions.poll() >= half);
+      clients.next.set(true);
+      send(producer, topics.inbound(), cases.subList(half, cases.size()));
+      soon.until(() -> decisions.poll() >= cases.size());
+      assertThat(clients.next).isFalse();
+      Thread.sleep(2_000); // a second decision for a payment would arrive by now
+      assertThat(decisions.poll()).isEqualTo(cases.size());
+      assertExact(cases, features(decisions));
     }
   }
 
@@ -309,29 +364,38 @@ class ScorerKafkaIntegrationTest {
     List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
     ScorerStreams scorer =
         streams(
-            topics,
-            "it-progress-" + UUID.randomUUID(),
-            tmp.resolve("state"),
-            3,
-            new ScorerProperties.Reorder(600_000, 10));
-    Map<String, double[]> byUetr = new HashMap<>();
+            properties(
+                topics,
+                "it-progress-" + UUID.randomUUID(),
+                tmp.resolve("state"),
+                3,
+                new ScorerProperties.Reorder(600_000, 10)));
+    Map<String, double[]> byUetr;
     try (KafkaProducer<String, byte[]> producer = producer();
         Reader decisions = new Reader(topics.decisions())) {
       scorer.start();
       send(producer, topics.inbound(), cases);
       int most = cases.size() * 95 / 100;
       await().atMost(Duration.ofMinutes(2)).until(() -> decisions.poll() >= most);
-      for (ConsumerRecord<String, byte[]> r : decisions.records) {
-        byUetr.put(r.key(), OnlineReferenceParityTest.features(MAPPER.readTree(r.value())));
-      }
+      byUetr = features(decisions);
     } finally {
       scorer.stop();
     }
-    List<ParityFixture.Case> decided =
-        cases.stream().filter(c -> byUetr.containsKey(c.uetr())).toList();
-    List<double[]> actual = decided.stream().map(c -> byUetr.get(c.uetr())).toList();
+    assertExact(cases.stream().filter(c -> byUetr.containsKey(c.uetr())).toList(), byUetr);
+  }
+
+  private static Map<String, double[]> features(Reader decisions) {
+    Map<String, double[]> byUetr = new HashMap<>();
+    for (ConsumerRecord<String, byte[]> r : decisions.records) {
+      byUetr.put(r.key(), OnlineReferenceParityTest.features(MAPPER.readTree(r.value())));
+    }
+    return byUetr;
+  }
+
+  private static void assertExact(List<ParityFixture.Case> cases, Map<String, double[]> byUetr) {
+    List<double[]> actual = cases.stream().map(c -> byUetr.get(c.uetr())).toList();
     ParityFixture.Report report =
-        ParityFixture.compare(FeatureSpec.load(), decided, actual, OnlineReferenceParityTest.ALL);
+        ParityFixture.compare(FeatureSpec.load(), cases, actual, OnlineReferenceParityTest.ALL);
     assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
   }
 

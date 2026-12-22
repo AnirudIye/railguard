@@ -27,7 +27,7 @@ public final class ScorerStreams implements SmartLifecycle {
     clientMetrics.bindTo(meters);
   }
 
-  static Properties config(ScorerProperties props) {
+  public static Properties config(ScorerProperties props) {
     Properties config = new Properties();
     config.put(StreamsConfig.APPLICATION_ID_CONFIG, props.streams().applicationId());
     config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, props.kafka().bootstrapServers());

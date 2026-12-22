@@ -35,6 +35,11 @@
     "outcome": "DLQ",
     "xsd_valid": true
   },
+  "invalid-before-1970.xml": {
+    "error_code": "PARSE_ERROR",
+    "outcome": "DLQ",
+    "xsd_valid": true
+  },
   "invalid-billion-laughs.xml": {
     "error_code": "PARSE_ERROR",
     "outcome": "DLQ",

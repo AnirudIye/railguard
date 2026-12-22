@@ -5,6 +5,7 @@ import com.railguard.scorer.features.HopMessage;
 import com.railguard.scorer.features.Progress;
 import com.railguard.scorer.ingest.PaymentEvent;
 import java.time.Duration;
+import org.apache.kafka.streams.processor.Cancellable;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -22,6 +23,7 @@ final class HopFanOut implements Processor<String, PaymentEvent, String, HopMess
   private final Progress.Partitioner toHop1;
   private ProcessorContext<String, HopMessage> context;
   private long sent;
+  private Cancellable tick;
 
   HopFanOut(ScorerProperties.Reorder reorder, Progress.Partitioner toHop1) {
     this.reorder = reorder;
@@ -34,10 +36,19 @@ final class HopFanOut implements Processor<String, PaymentEvent, String, HopMess
     this.sent = Long.MIN_VALUE; // init runs again after a failed commit, whose sends are undone
     if (reorder.graceMs() > 0) {
       Progress progress = new Progress(context, toHop1);
-      context.schedule(
-          Duration.ofMillis(reorder.tickMs()),
-          PunctuationType.WALL_CLOCK_TIME,
-          now -> progress.report(sent));
+      tick =
+          context.schedule(
+              Duration.ofMillis(reorder.tickMs()),
+              PunctuationType.WALL_CLOCK_TIME,
+              now -> progress.report(sent));
+    }
+  }
+
+  /** Kafka Streams may call init on this processor again, and never drops the old tick itself. */
+  @Override
+  public void close() {
+    if (tick != null) {
+      tick.cancel();
     }
   }
 

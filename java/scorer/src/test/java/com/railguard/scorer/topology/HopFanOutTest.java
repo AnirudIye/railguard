@@ -12,10 +12,12 @@ import com.railguard.scorer.ingest.PaymentEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.Set;
 import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.processor.TaskId;
 import org.apache.kafka.streams.processor.api.MockProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,6 +27,7 @@ class HopFanOutTest {
   private final Progress.Partitioner toHop1 = new Progress.Partitioner();
   private final HopFanOut fanOut = new HopFanOut(new ScorerProperties.Reorder(100, 10), toHop1);
   private MockProcessorContext<String, HopMessage> context;
+  private PaymentEvent payment;
   @TempDir Path stateDir;
 
   /** Starts the task of one inbound partition, with hop 1's topic at hopPartitions. */
@@ -37,29 +40,31 @@ class HopFanOutTest {
     fanOut.init(context);
   }
 
-  private void send() throws IOException {
-    PaymentEvent payment =
+  @BeforeEach
+  void readAPayment() throws IOException {
+    payment =
         ((IngestResult.Ok)
                 IngestService.fromClasspath().ingest(ScorerTopologyTest.sample("valid-01.xml")))
             .event();
+  }
+
+  private void send() {
     fanOut.process(new Record<>("k", payment, 0));
   }
 
-  /** Runs the newest tick and returns how many reports it sent. */
+  /** Runs every tick that is still scheduled and returns how many reports they sent. */
   private long tick() {
     context.resetForwards();
-    context
-        .scheduledPunctuators()
-        .get(context.scheduledPunctuators().size() - 1)
-        .getPunctuator()
-        .punctuate(0);
+    context.scheduledPunctuators().stream()
+        .filter(p -> !p.cancelled())
+        .forEach(p -> p.getPunctuator().punctuate(0));
     return context.forwarded().stream()
         .filter(f -> ((HopMessage) f.record().value()).kind() == HopMessage.Kind.PROGRESS)
         .count();
   }
 
   @Test
-  void itReportsOnlyNews() throws IOException {
+  void itReportsOnlyNews() {
     start(0, 1);
     assertThat(tick()).isZero(); // nothing sent yet
     send();
@@ -68,22 +73,34 @@ class HopFanOutTest {
   }
 
   /**
-   * After a failed commit Kafka Streams calls init again on the same processor and goes back to the
-   * last offset, so what was sent since then is sent again: the old report no longer holds.
+   * After a failed commit Kafka Streams closes the processor and calls init on it again, and goes
+   * back to the last offset, so what was sent since then is sent again: the old report no longer
+   * holds. It never drops the ticks from before.
    */
   @Test
-  void aRevivedTaskReportsNothingUntilItHasSentAgain() throws IOException {
+  void aRevivedTaskReportsNothingUntilItHasSentAgain() {
     start(0, 1);
     send();
+    assertThat(tick()).isEqualTo(1);
+    fanOut.close();
     fanOut.init(context);
     assertThat(tick()).isZero();
     send();
     assertThat(tick()).isEqualTo(1);
   }
 
+  /** A hop task that never heard from this one would wait out the grace for every payment. */
+  @Test
+  void aReportGoesToEveryPartitionAndOtherRecordsByTheirKey() {
+    HopMessage outflow = HopMessage.outflow(payment);
+    assertThat(toHop1.partitions("scorer.hop1.v1", "0/3", HopMessage.progress(5), 3))
+        .contains(Set.of(0, 1, 2));
+    assertThat(toHop1.partitions("scorer.hop1.v1", "k", outflow, 3)).isEmpty();
+  }
+
   /** Hop 1 would count too few senders, and release payments that others are still sending. */
   @Test
-  void aHopTopicWithFewerPartitionsStopsTheScorer() throws IOException {
+  void aHopTopicWithFewerPartitionsStopsTheScorer() {
     start(6, 6);
     send();
     assertThatThrownBy(this::tick).isInstanceOf(IllegalStateException.class);
