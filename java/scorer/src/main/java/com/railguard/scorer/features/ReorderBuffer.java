@@ -30,8 +30,20 @@ import org.apache.kafka.streams.state.KeyValueStore;
  */
 public final class ReorderBuffer {
 
-  /** No record waits longer than this, whatever is unread: a task can be down for good. */
+  /**
+   * Once it has come, the next record in the order waits no longer: a task can be down for good.
+   */
   public static final long LIMIT_MS = 60_000;
+
+  /**
+   * An expected payment is given up after this long. With a million payments queued, hop 1 can hold
+   * one for over two minutes. Every other record leaves by then too, next in the order or not: a
+   * payment dated far ahead is never the next one while others flow.
+   */
+  static final long GIVE_UP_MS = 10 * LIMIT_MS;
+
+  /** How often a drain looks past the first record that has to wait. */
+  static final long LOOK_PAST_MS = 60_000;
 
   /**
    * After a long queue everything can be free to leave at once, but a drain is part of one
@@ -53,6 +65,8 @@ public final class ReorderBuffer {
 
   /** The first drain. The limit counts from here for records that waited through a stop. */
   private long startedMs;
+
+  private long lookedPastMs;
 
   /**
    * Each fan-out task's latest report. Not stored: after a restart, records wait until every task
@@ -103,8 +117,7 @@ public final class ReorderBuffer {
    * Hands records to handler in key order, as long as the earliest left is from before {@link
    * #complete()}, or has waited graceMs and arrived by readUntil ({@link Backlog}), or has waited
    * the limit; stops at the first that none of these holds for, so a late arrival holds back the
-   * records after it. So does an expected payment, for twice the limit: hop 1 may take all of its
-   * own.
+   * records after it. So does an expected payment, until it comes or is given up.
    */
   public void drain(
       long nowMs,
@@ -119,26 +132,36 @@ public final class ReorderBuffer {
     }
     long complete = complete();
     long waitedEnough = Math.min(nowMs - graceMs, readUntil.getAsLong());
-    long limitMs = Math.max(graceMs, LIMIT_MS);
-    if (nowMs - startedMs >= limitMs) {
-      waitedEnough = Math.max(waitedEnough, nowMs - limitMs);
+    waitedEnough = Math.max(waitedEnough, arrivedBy(nowMs, Math.max(graceMs, LIMIT_MS)));
+    long givenUp = arrivedBy(nowMs, Math.max(2 * graceMs, GIVE_UP_MS));
+    boolean lookPast = givenUp > Long.MIN_VALUE && nowMs - lookedPastMs >= LOOK_PAST_MS;
+    if (lookPast) {
+      lookedPastMs = nowMs;
     }
-    long lost = nowMs - startedMs >= 2 * limitMs ? nowMs - 2 * limitMs : Long.MIN_VALUE;
     List<KeyValue<Bytes, byte[]>> ready = new ArrayList<>();
     Bytes stop = null;
     try (KeyValueIterator<Bytes, byte[]> it = scanned ? store.range(floor, null) : store.all()) {
       while (it.hasNext()) {
         KeyValue<Bytes, byte[]> kv = it.next();
         long arrivedMs = ByteBuffer.wrap(kv.value).getLong();
-        boolean waits =
-            onlyExpected(kv)
-                ? arrivedMs > lost
-                : arrivedMs > waitedEnough && ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
-        if (waits || ready.size() == MOST_AT_ONCE) {
+        boolean waits;
+        if (onlyExpected(kv)) {
+          waits = stop != null || arrivedMs > givenUp; // only the next one holds others back
+        } else if (stop == null) {
+          waits = arrivedMs > waitedEnough && ByteBuffer.wrap(kv.key.get()).getLong() >= complete;
+        } else {
+          waits = arrivedMs > givenUp;
+        }
+        if (!waits && ready.size() < MOST_AT_ONCE) {
+          ready.add(kv);
+          continue;
+        }
+        if (stop == null) {
           stop = kv.key;
+        }
+        if (!lookPast || ready.size() == MOST_AT_ONCE) {
           break;
         }
-        ready.add(kv);
       }
     }
     scanned = true;
@@ -149,6 +172,11 @@ public final class ReorderBuffer {
         handler.accept(decode(kv.value));
       }
     }
+  }
+
+  /** What arrived by this time has waited for limitMs, which counts from the start after a stop. */
+  private long arrivedBy(long nowMs, long limitMs) {
+    return nowMs - startedMs >= limitMs ? nowMs - limitMs : Long.MIN_VALUE;
   }
 
   /** Whether the payment itself has yet to come: all there is of it is when it was announced. */

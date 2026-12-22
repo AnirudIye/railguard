@@ -3,6 +3,7 @@ package com.railguard.scorer.topology;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.railguard.scorer.config.ScorerConfig;
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.config.ScorerStreams;
 import com.railguard.scorer.features.Backlog;
@@ -153,14 +154,13 @@ class ScorerKafkaIntegrationTest {
   private static Topology topology(ScorerProperties props) throws IOException {
     Backlog backlog = new Backlog(props);
     BACKLOGS.add(backlog);
-    return ScorerTopology.build(
+    return ScorerConfig.topology(
         props,
         IngestService.fromClasspath(),
         ScorerTopologyTest.rules(),
-        System::currentTimeMillis,
         new SimpleMeterRegistry(),
         new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
-        backlog::readUntil);
+        backlog);
   }
 
   /** Kafka clients whose next commit times out when told to, as after a minute with no broker. */

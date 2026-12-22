@@ -142,14 +142,46 @@ class ReorderBufferTest {
     assertThat(drain(1_101, 50, 1_000)).containsExactly("a:PAYMENT");
   }
 
+  /** When a payment dated far ahead leaves, if it comes at comesAt and others come all the time. */
+  private long leavesAmongOthers(long comesAt) {
+    for (long now = 1_000; now < 2 * ReorderBuffer.GIVE_UP_MS; now += 50) {
+      if (now == comesAt) {
+        buffer.add(record(HopMessage.Kind.PAYMENT, Long.MAX_VALUE, "ahead"), now);
+      }
+      buffer.add(record(HopMessage.Kind.PAYMENT, now, "other"), now);
+      if (drain(now, 50).contains("ahead:PAYMENT")) {
+        return now;
+      }
+    }
+    return Long.MAX_VALUE;
+  }
+
   @Test
-  void aPaymentThatNeverComesIsGivenUpOnceHop1HasHadItsOwnLimit() {
+  void aPaymentDatedFarAheadDoesNotWaitForTheOthersToStop() {
+    long limit = 1_000 + ReorderBuffer.GIVE_UP_MS;
+    assertThat(leavesAmongOthers(1_000)).isBetween(limit, limit + ReorderBuffer.LOOK_PAST_MS);
+  }
+
+  @Test
+  void itDoesNotWaitAllOverAgainAtHop2() {
+    buffer.add(record(HopMessage.Kind.EXPECTED, Long.MAX_VALUE, "ahead"), 1_000);
+    long fromHop1 = 1_000 + ReorderBuffer.GIVE_UP_MS + ReorderBuffer.LOOK_PAST_MS;
+    assertThat(leavesAmongOthers(fromHop1))
+        .isBetween(fromHop1, fromHop1 + ReorderBuffer.LOOK_PAST_MS);
+  }
+
+  @Test
+  void aPaymentThatNeverComesIsGivenUp() {
+    KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
+    buffer = new ReorderBuffer(store);
+    drain(-2 * ReorderBuffer.GIVE_UP_MS, 50); // the task has been running for a while
     buffer.add(record(HopMessage.Kind.EXPECTED, 100, "a"), 1_000);
     buffer.add(record(HopMessage.Kind.PAYMENT, 200, "b"), 1_000);
-    long limit = 1_000 + 2 * ReorderBuffer.LIMIT_MS;
+    long limit = 1_000 + ReorderBuffer.GIVE_UP_MS;
     assertThat(drain(1_000, 50)).isEmpty();
     assertThat(drain(limit - 1, 50)).isEmpty();
     assertThat(drain(limit, 50)).containsExactly("b:PAYMENT");
+    assertThat(WindowedRoleTest.size(store)).isZero();
     buffer.add(record(HopMessage.Kind.PAYMENT, 100, "a"), limit); // it comes after all
     assertThat(drain(limit + 50, 50)).containsExactly("a:PAYMENT");
   }
@@ -255,11 +287,16 @@ class ReorderBufferTest {
   @Test
   void theLimitCountsFromTheStartForWhatWaitedThroughAStop() { // however long the scorer was down
     KeyValueStore<Bytes, byte[]> store = WindowedRoleTest.store("reorder");
-    new ReorderBuffer(store).add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    ReorderBuffer before = new ReorderBuffer(store);
+    before.add(record(HopMessage.Kind.PAYMENT, 100, "a"), 1_000);
+    before.add(record(HopMessage.Kind.EXPECTED, 200, "b"), 1_000);
+    before.add(record(HopMessage.Kind.PAYMENT, 300, "c"), 1_000);
     buffer = new ReorderBuffer(store);
     long start = 9_000_000;
     assertThat(drain(start, 50, 0)).isEmpty();
     assertThat(drain(start + ReorderBuffer.LIMIT_MS - 1, 50, 0)).isEmpty();
     assertThat(drain(start + ReorderBuffer.LIMIT_MS, 50, 0)).containsExactly("a:PAYMENT");
+    assertThat(drain(start + ReorderBuffer.GIVE_UP_MS - 1, 50, 0)).isEmpty();
+    assertThat(drain(start + ReorderBuffer.GIVE_UP_MS, 50, 0)).containsExactly("c:PAYMENT");
   }
 }

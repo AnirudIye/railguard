@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import org.apache.kafka.streams.Topology;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -94,9 +95,18 @@ public class ScorerConfig {
       ModelHolder holder,
       Backlog backlog) {
     return new ScorerStreams(
-        props,
-        meters,
-        ScorerTopology.build(
-            props, ingest, rules, System::currentTimeMillis, meters, holder, backlog::readUntil));
+        props, meters, topology(props, ingest, rules, meters, holder, backlog));
+  }
+
+  /** The topology as the scorer runs it, for the Kafka tests too. */
+  public static Topology topology(
+      ScorerProperties props,
+      IngestService ingest,
+      RuleSet rules,
+      MeterRegistry meters,
+      ModelHolder holder,
+      Backlog backlog) {
+    return ScorerTopology.build(
+        props, ingest, rules, System::currentTimeMillis, meters, holder, backlog::readUntil);
   }
 }
