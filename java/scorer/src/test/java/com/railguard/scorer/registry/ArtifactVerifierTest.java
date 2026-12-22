@@ -1,5 +1,6 @@
 package com.railguard.scorer.registry;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,6 +13,8 @@ import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.model.GoldenSmokeTest;
 import com.railguard.scorer.model.LoadedModel;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -54,7 +57,11 @@ class ArtifactVerifierTest {
     metaJson = Files.readAllBytes(TEST_MODEL.resolve("model_meta.json"));
     logs.start();
     logger.addAppender(logs);
-    sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(onnx));
+    sha = sha256(onnx);
+  }
+
+  private static String sha256(byte[] bytes) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
   }
 
   private Deployment deployment() {
@@ -210,6 +217,22 @@ class ArtifactVerifierTest {
     assertThatThrownBy(() -> verifier.verify(deployment(), meta("DEPLOYED", bad), onnx))
         .isInstanceOfSatisfying(
             ModelRefusedException.class, e -> assertThat(e.reason()).isEqualTo("smoke_test"));
+  }
+
+  /** The file itself scores NaN: its trees' base score is NaN, and the metadata is right. */
+  @Test
+  void aModelThatScoresNanIsRefusedBySmokeTest() throws Exception {
+    String field = "base_values=";
+    int at = new String(onnx, ISO_8859_1).indexOf(field) + field.length();
+    ByteBuffer.wrap(onnx).order(ByteOrder.LITTLE_ENDIAN).putFloat(at, Float.NaN);
+    sha = sha256(onnx);
+    ObjectNode edited = (ObjectNode) JSON.readTree(metaJson);
+    edited.put("onnx_sha256", sha);
+    byte[] json = JSON.writeValueAsBytes(edited);
+    assertThatThrownBy(() -> verifier.verify(deployment(), meta("DEPLOYED", json), onnx))
+        .isInstanceOfSatisfying(
+            ModelRefusedException.class, e -> assertThat(e.reason()).isEqualTo("smoke_test"))
+        .hasMessageContaining("raw NaN");
   }
 
   @ParameterizedTest

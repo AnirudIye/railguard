@@ -83,6 +83,22 @@ def test_a_model_level_finding_is_not_closed_by_the_models_owner(
         close_finding(session, actor=registered.owner, finding_id=f.id, resolution="fixed")
 
 
+def test_two_closings_of_one_finding_take_turns(
+    session: Session, registered: Model, race: Callable[[Callable[[Session], Any]], Any]
+) -> None:
+    """The second one waits, then sees that the finding is closed: one resolution stands."""
+    fid = open_finding(session, actor="anirud.validator", model=registered, version=None,
+                       severity=Severity.LOW, title="t", detail="d").id  # fmt: skip
+    session.commit()
+    close_finding(session, actor="anirud.validator", finding_id=fid, resolution="fixed")
+    with pytest.raises(ActionError, match="already closed"):
+        race(lambda other: close_finding(
+            other, actor="anirud.validator", finding_id=fid, resolution="fixed twice"))  # fmt: skip
+    assert session.scalars(
+        select(AuditLog.payload).where(AuditLog.action == "finding.close")
+    ).all() == [{"resolution": "fixed"}]
+
+
 def test_opening_and_closing_a_finding_are_audited(
     cli: Cli, submitted: ModelVersion, session: Session
 ) -> None:
