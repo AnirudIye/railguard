@@ -465,6 +465,17 @@
       },
       "fieldConfig": {
         "defaults": {
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "nan",
+                "result": {
+                  "text": "unknown"
+                }
+              }
+            }
+          ],
           "unit": "short"
         },
         "overrides": []
@@ -482,6 +493,9 @@
       ],
       "options": {
         "colorMode": "none",
+        "reduceOptions": {
+          "calcs": ["last"]
+        },
         "textMode": "value_and_name"
       }
     },
