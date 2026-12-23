@@ -1,5 +1,5 @@
 # Railguard local stack. Run through the Makefile (`make up`), which passes --env-file .env.
-# Images are pinned by multi-arch digest; versions are recorded in docs/adr/001-monorepo.md.
+# Images are pinned by multi-arch digest.
 name: railguard
 
 x-kafka-image: &kafka-image apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f

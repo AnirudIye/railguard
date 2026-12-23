@@ -15,7 +15,7 @@ secret:
   s3AccessKey: ""
   s3SecretKey: ""
 
-# Upstream images use compose's digests (docs/adr/001-monorepo.md). The railguard/* images are
+# Upstream images use compose's digests. The railguard/* images are
 # built locally and loaded with kind load docker-image, so they carry a tag instead.
 images:
   kafka:
@@ -76,7 +76,7 @@ monitor:
   autoClose: "1"
 
 # Rendered but off (Q10): full-world training doesn't fit the VM (ADR-011, R3). The host paths are
-# inside the kind node, so enabling it needs extraMounts in deploy/kind/cluster.yaml (runbook).
+# inside the kind node, so enabling it needs extraMounts in deploy/kind/cluster.yaml.
 trainerWorker:
   enabled: false
   run: full

@@ -4,7 +4,7 @@
 # both as credit_default at Tier 2, validates each, and approves or rejects it on its result. Deletes
 # nothing: every run adds two versions. A model that fails validation is a result, not an error; the
 # script exits non-zero only when a step breaks. DEMO_NO_OPEN=1 skips opening the report.
-# You download the data yourself: docs/adr/016-credit-default-model.md says how.
+# You download the data yourself: README.md says how.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +20,7 @@ echo "Freddie Mac loan data, for non-commercial research. Batch only: these mode
 echo
 echo "== 1. The data"
 ls "$raw"/sample_*.zip > /dev/null 2>&1 \
-  || fail "$raw has no sample files. Download them from Freddie Mac: docs/adr/016-credit-default-model.md"
+  || fail "$raw has no sample files. README.md says where to download them."
 [ -f "$loans/manifest.json" ] || uv run rg-credit build --raw "$raw" --out "$loans"
 echo "using $loans"
 dev=$(setting rg_developer_identity)

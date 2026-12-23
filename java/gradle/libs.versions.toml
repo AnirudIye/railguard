@@ -1,4 +1,4 @@
-# Versions recorded in docs/adr/001-monorepo.md. Spring Boot's BOM manages the unversioned libraries.
+# Spring Boot's BOM manages the unversioned libraries.
 [versions]
 spring-boot = "4.2.0"
 spotless = "8.12.0"
