@@ -65,7 +65,7 @@ The two stacks still share the folders `artifacts/`, `data/runs/` and `reports/`
 | `make e2e-kill` | the same | Kills the scorer mid-replay and checks for lost or duplicate decisions |
 | `caffeinate -i make load` | about 2.5 hours at 57d83b2 | The logged load profiles; refuses to start on battery, and needs 55 GB of Docker's disk free ([bench/README.md](../bench/README.md)) |
 | `make demo-m10` | about 5 minutes (Apple M5 Pro) | The batch credit model at Tier 2; needs the Freddie Mac files in `data/freddie/raw/` and deletes nothing |
-| `make demo-smoke` | 35 to 45 minutes (2,090 s at 1239d35, 2,538 s at 0ee7649) | The drift story on a small world |
+| `make demo-smoke` | about 35 minutes (2,042 s at 2a795fd) | The drift story on a small world |
 | `caffeinate -is make demo` | 2 hours 53 minutes at a5e0e99 | The full drift story; needs 70 GB of Docker's disk free, or 55 GB with half of Kafka's default limit ("The disk fills with changelogs", below) ([demo-script.md](demo-script.md)) |
 
 ## Kind

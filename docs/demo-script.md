@@ -176,10 +176,10 @@ already there, and `.env` had `SIM_TOPIC_RETENTION_BYTES=536870912`, half the de
 - Share of payments held or blocked, rules included, from the decision log: 0.753% on days 85
   to 99, 1.135% on days 100 to 119 (v1, drift) and 0.900% on days 120 to 130 (v2). The
   champion's score PSI never passed its limit. The highest was 0.007, on sim-day 125.
-- The check on the features (CSI) passed its limit on all 35 of v1's live days, 15 of them before the
-  drift. Both account ages and `pair_count_90d` grow with the world's age, and four or five more
-  features differ at weekends. v2 passed the limit on days 120, 121, 125 and 126. These findings are
-  MEDIUM, and they don't start a retraining.
+- The check on the features (CSI) was over its limit on all 35 of v1's live days, 15 of them before
+  the drift. Both account ages and `pair_count_90d` grow with the world's age, and four or five more
+  features differ at weekends. As champion, v2 was over it on days 120, 121, 125 and 126. These
+  findings are MEDIUM, and they don't start a retraining.
 - On the three shadow days both models held about the same number of legitimate payments (v1 5,445 and
   v2 5,426). v2 held 1,467 structuring payments and v1 held 118. The live share fell after the swap
   because R002 holds salaries on the big paydays, and days 100 to 119 had five of those against one
@@ -281,8 +281,10 @@ power, 21 Dec 2026:
   1,170 labels). Ground-truth structuring recall rose from 0.049 (901 of 18,512, days 81 to 98)
   to 0.929 (11,627 of 12,517, days 99 to 111).
 
-The same run at 0ee7649 (22 Dec 2026), whose scorer still had the fault described above, took
-2,538 s and gave the same days. Ground-truth structuring recall rose from 0.049 (911 of 18,512) to 0.932 (11,668 of 12,517).
+The same run at 2a795fd (23 Dec 2026), with the final scorer, gave the same days. The script took
+1,979 s and `make demo-smoke` 2,042 s. Ground-truth structuring recall rose from 0.049 (904 of
+18,512) to 0.940 (11,767 of 12,517), and early recall from 0.005 to 0.944. At 0ee7649 (22 Dec 2026),
+whose scorer still had the fault described above, structuring recall had risen to 0.932.
 
 ### Smoke run, dev-sized world (superseded)
 
