@@ -2,11 +2,11 @@
 its Python fake."""
 
 import json
-import runpy
 import shlex
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -22,7 +22,7 @@ from rg_wb import scorer_jar
 from rg_wb.evidence import Artifacts, Evidence
 from rg_wb.suite import CATALOGUE_ORDER, TESTS, load_thresholds, rob, run_suite
 from rg_wb.suite.doc import doc_001
-from rg_wb.suite.expl import agreement, shap_codes
+from rg_wb.suite.expl import agreement, overlap
 from rg_wb.suite.rob import rob_001, rob_002
 
 FAKE = Path(__file__).with_name("fake_scorer.py")
@@ -85,11 +85,19 @@ def test_rob_001_leaves_sentinels_alone() -> None:
     assert out.status is TestStatus.PASS and out.value == 0
 
 
-def test_rob_001_flips_binary_features_instead_of_scaling_them() -> None:
-    # is_night 1 is held. Scaling 1 by 0.9 or 1.1 keeps it above 0.5; flipping changes every row.
-    ev = toy_evidence(3, [0.0, 0.0, 0.0, 1.0], threshold=0.5)
-    out = rob_001(ev, load_thresholds())
-    assert out.details["flip_share"]["is_night"] == pytest.approx(4 / 1)
+def test_rob_001_flips_the_five_0_1_features_and_scales_the_rest() -> None:
+    # A 1 is held. Scaling it by 0.9 or 1.1 keeps it above 0.5; flipping changes all 4 rows.
+    shares = {
+        name: rob_001(
+            toy_evidence(i, [0.0, 0.0, 0.0, 1.0], threshold=0.5), load_thresholds()
+        ).details["flip_share"][name]
+        for i, name in enumerate(NAMES)
+    }
+    flipped = {name for name, share in shares.items() if share == 4}
+    assert flipped == {
+        "is_round_amount", "is_night", "cross_institution", "remit_keyword", "dbt_new_payee",
+    }  # fmt: skip
+    assert all(shares[name] == 0 for name in set(NAMES) - flipped)
 
 
 def test_rob_001_is_na_when_nothing_is_held() -> None:
@@ -125,6 +133,19 @@ def test_rob_002_never_passes_a_nan_curve(monkeypatch: pytest.MonkeyPatch) -> No
     assert out.status is TestStatus.WARN and "amount_log" in out.details["mismatches"]
 
 
+def test_expl_001_fails_when_no_feature_matters(small_evidence: Evidence) -> None:
+    flat = SimpleNamespace(shap_values=lambda x: np.zeros_like(x))
+    ev = replace(small_evidence, artifacts=replace(small_evidence.artifacts, model=flat))
+    out = TESTS["EXPL-001"].run(ev, load_thresholds())
+    assert out.status is TestStatus.FAIL and out.details["reason"] == "no SHAP importance"
+
+
+def test_ops_001_warns_above_its_limit(small_evidence: Evidence) -> None:
+    strict = load_thresholds() | {"OPS-001": {"vectors": 200, "warn_p99_ms": 0.0}}
+    out = TESTS["OPS-001"].run(small_evidence, strict)
+    assert out.status is TestStatus.WARN and out.value is not None and out.value > 0
+
+
 def test_expl_002_agreement_formula() -> None:
     assert (
         agreement(
@@ -135,15 +156,24 @@ def test_expl_002_agreement_formula() -> None:
     assert agreement([["AMOUNT_HIGH"]], [["AMOUNT_HIGH", "NEW_PAYEE", "NIGHT_TIME"]]) == 1.0
 
 
-def test_expl_002_s_ranks_every_feature_then_drops_uncoded_ones() -> None:  # Ruling R12
-    codes = [f.reason_code for f in load_feature_spec().features]
-    row = np.zeros(25)
-    row[NAMES.index("hour_local")] = 3.0  # no code, but in the top 3
-    row[NAMES.index("amount_log")] = 2.0
-    row[NAMES.index("dbt_new_payee")] = 1.0
-    row[NAMES.index("is_night")] = 0.5  # 4th: never borrowed to refill the uncoded slot
-    row[NAMES.index("remit_keyword")] = -9.0  # negative: never in S
-    assert shap_codes(row, codes) == ["AMOUNT_HIGH", "NEW_PAYEE"]
+def test_expl_002_overlap_counts_the_codes_left_out() -> None:
+    assert overlap(
+        [["AMOUNT_HIGH"], [], []], [["AMOUNT_HIGH", "NEW_PAYEE"], ["NEW_PAYEE"], []]
+    ) == (pytest.approx(0.5 / 3))
+
+
+def test_expl_002_refuses_scores_for_other_payments(
+    small_evidence: Evidence, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = scorer_jar.parity
+
+    def swapped(*args: Any, **kwargs: Any) -> Any:
+        lines, summary = real(*args, **kwargs)
+        return [lines[1], lines[0], *lines[2:]], summary
+
+    monkeypatch.setattr(scorer_jar, "parity", swapped)
+    with pytest.raises(scorer_jar.ScorerJarError, match="other payments"):
+        TESTS["EXPL-002"].run(small_evidence, load_thresholds())
 
 
 def test_catalogue_is_complete() -> None:
@@ -172,6 +202,8 @@ def test_model_tests_on_the_small_model(small_evidence: Evidence) -> None:
     assert expl_002.value is not None and 0.0 <= expl_002.value <= 1.0
     assert expl_002.details["payments"] == min(2000, int(small_evidence.held.sum()))
     assert expl_002.status is (TestStatus.WARN if expl_002.value < 0.6 else TestStatus.PASS)
+    assert 0.0 < expl_002.details["overlap"] <= expl_002.value
+    assert 0.0 < expl_002.details["commonest_code_agreement"] <= 1.0
     assert set(out["ROB-001"].details["flip_share"]) == set(NAMES)
     assert out["ROB-002"].status in (TestStatus.PASS, TestStatus.WARN)
     assert out["OPS-001"].value is not None and out["OPS-001"].value > 0
@@ -217,6 +249,38 @@ def test_scorer_jar_error_is_raised_on_a_crash(tmp_path: Path) -> None:
         scorer_jar.parity(FAKE_CMD, model, meta, golden=True)
 
 
+def prints(stdout: str, stderr: str = "") -> str:
+    code = f"import sys; print({stdout!r}); print({stderr!r}, file=sys.stderr)"
+    return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+
+
+SUMMARY = '{"rows": 1, "failures": 0, "max_raw_diff": 0.0}'
+
+
+@pytest.mark.parametrize(
+    ("line", "summary"),
+    [("not json", SUMMARY), ("[1]", SUMMARY), ('{"uetr": "a"}', SUMMARY),
+     ('{"uetr": "a", "reasons": []}', '{"rows": 1}')],
+)  # fmt: skip
+def test_scorer_output_that_makes_no_sense_is_a_scorer_jar_error(
+    tmp_path: Path, line: str, summary: str
+) -> None:
+    with pytest.raises(scorer_jar.ScorerJarError, match="printed something unexpected"):
+        scorer_jar.parity(prints(line, summary), tmp_path / "m", tmp_path / "j", golden=True)
+
+
+def test_a_bench_without_a_p99_is_a_scorer_jar_error(tmp_path: Path) -> None:
+    with pytest.raises(scorer_jar.ScorerJarError, match="printed something unexpected"):
+        scorer_jar.bench(prints('{"p50_ms": 1.0}'), tmp_path / "m", tmp_path / "j", 10)
+
+
+def test_a_scorer_that_hangs_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scorer_jar, "TIMEOUT_S", 0.5)
+    hangs = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(60)'"
+    with pytest.raises(scorer_jar.ScorerJarError, match="still running after 0.5 s"):
+        scorer_jar.bench(hangs, tmp_path / "m", tmp_path / "j", 10)
+
+
 def test_scorer_jar_returns_the_data_of_a_parity_failure(
     small_artifacts: Path, tmp_path: Path
 ) -> None:
@@ -260,50 +324,3 @@ def test_scorer_jar_bench_reads_the_latency_summary(small_artifacts: Path) -> No
         FAKE_CMD, small_artifacts / "model.onnx", small_artifacts / "model_meta.json", 200
     )
     assert out["vectors"] == 200 and 0 < out["p50_ms"] <= out["p99_ms"] <= out["max_ms"]
-
-
-# ReasonCodesTest's cases (Java), run through the fake's Python copy of spec 9.5.
-REFS = [
-    {"name": n, "p01": p01, "p50": p50, "p99": p99, "importance": imp, "reason_code": c,
-     "direction": d}
-    for n, p01, p50, p99, imp, c, d in [
-        ("dbt_new_payee", 0, 0, 1, 0.9, "NEW_PAYEE", "up"),
-        ("is_night", 0, 0, 1, 0.5, "NIGHT_TIME", "up"),
-        ("remit_keyword", 0, 0, 0, 0.1, "REMITTANCE_KEYWORD", "up"),
-        ("pair_count_90d", 0, 9, 137, 0.7, "NEW_PAYEE", "down"),
-        ("dbt_secs_since_last_in", 27, 5_000, 1e6, 0.8, "FAST_FORWARDING", "down"),
-        ("amount_log", 1, 4, 8, 0.6, "AMOUNT_HIGH", "up"),
-        ("hour_local", 0, 12, 23, 0.95, None, "none"),
-    ]
-]  # fmt: skip
-
-
-@pytest.mark.parametrize(
-    ("values", "codes"),
-    [
-        ({"dbt_new_payee": 1, "is_night": 1}, ["NEW_PAYEE", "NIGHT_TIME"]),
-        ({"remit_keyword": 1}, ["REMITTANCE_KEYWORD"]),
-        ({}, []),
-        ({"pair_count_90d": 0}, ["NEW_PAYEE"]),
-        ({"dbt_secs_since_last_in": 27}, ["FAST_FORWARDING"]),
-        ({"dbt_secs_since_last_in": -1}, []),  # the sentinel
-        (
-            {"dbt_new_payee": 1, "pair_count_90d": 0, "dbt_secs_since_last_in": 10,
-             "amount_log": 9, "hour_local": 3},
-            ["NEW_PAYEE", "FAST_FORWARDING", "AMOUNT_HIGH"],
-        ),
-        (
-            {"dbt_new_payee": 1, "is_night": 1, "amount_log": 9},
-            ["NEW_PAYEE", "AMOUNT_HIGH", "NIGHT_TIME"],
-        ),
-    ],
-)  # fmt: skip
-def test_fake_reasons_follow_reason_codes(values: dict[str, float], codes: list[str]) -> None:
-    reasons = runpy.run_path(str(FAKE))["reasons"]
-    v = dict.fromkeys(NAMES, 0.0) | {
-        "pair_count_90d": 5, "dbt_secs_since_last_in": 9_000, "amount_log": 4
-    } | values  # fmt: skip
-    sentinels = {
-        f.name: f.missing_value for f in load_feature_spec().features if f.missing_value is not None
-    }
-    assert reasons(v, REFS, sentinels) == codes

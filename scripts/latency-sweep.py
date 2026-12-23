@@ -1,7 +1,7 @@
 """The M7 latency sweep (plan Task 8, D9). Synthetic data, measured on one laptop.
 
-For each setting of the reorder grace, the commit interval and the main consumer's
-fetch.max.wait.ms, this empties Kafka and the scorer's state and starts the stack with a compose
+For each setting of the reorder grace, the commit interval, the main consumer's fetch.max.wait.ms
+and the reorder tick, this empties Kafka and the scorer's state and starts the stack with a compose
 override under bench/tmp/ (make kafka-reset up), checks that the scorer runs with that setting,
 measures the 6-partition feature mismatch on the 50,000-payment slice (measure-m4.py partitions,
 which needs empty state), and runs rg-load's sweep profile on one dev world. It writes
@@ -10,8 +10,8 @@ even after a failure.
 
 Run it plugged in and idle: caffeinate -i uv run python scripts/latency-sweep.py
 --settings A,G,H,I,J runs only the named settings; F runs only when named (or by default).
---smoke runs one non-default setting with a 20 s load run, on battery too, writing only under
-bench/tmp/. Its numbers are never logged.
+--smoke runs one non-default setting, or those --settings names, with a 20 s load run, on battery
+too, writing only under bench/tmp/. Its numbers are never logged.
 """
 
 import argparse
@@ -23,14 +23,13 @@ import time
 from dataclasses import asdict, replace
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from rg_sim import bench
-from rg_sim.hwinfo import hwinfo, power_source
+from rg_sim.hwinfo import hwinfo, power_source, scorer_container
 
 REPO = bench.REPO
 BOOTSTRAP = "127.0.0.1:9094"
-SCORER = "railguard-scorer-1"
 SLICE = Path("java/scorer/build/fixtures/slice-50k")  # make parity exports it
 SLICE_RATE = 1000  # spec 9.7's rate; the mismatch limit has to hold at it
 SEED = 20270105  # the sweep world; the parity fixture's world is dev.yaml's 20270104
@@ -39,21 +38,36 @@ WORLD = Path(f"data/runs/sweep-{SEED}")
 # forward (plan D4) instead of sending every account's state 14 days back.
 FROM_DAY = 18
 LIMIT = 0.001  # ADR-010: the 6-partition mismatch stays under 0.1%
-# Setting: (grace ms, commit ms, fetch.max.wait.ms). F, the best of B to D at a 50 ms fetch wait,
-# is derived once the others are measured.
+
+
+class Knobs(NamedTuple):
+    """One setting, in milliseconds. fetch is the main consumer's fetch.max.wait.ms."""
+
+    grace: int
+    commit: int
+    fetch: int = 500
+    tick: int = 10
+
+
+# F, the best of B to D at a 50 ms fetch wait, is derived once the others are measured.
 SETTINGS = {
-    "A": (100, 10, 500),
-    "B": (50, 10, 500),
-    "C": (30, 10, 500),
-    "D": (20, 10, 500),
-    "E": (0, 10, 500),  # grace 0 bypasses the reorder buffer: no wait at all
+    "A": Knobs(100, 10),
+    "B": Knobs(50, 10),
+    "C": Knobs(30, 10),
+    "D": Knobs(20, 10),
+    "E": Knobs(0, 10),  # grace 0 bypasses the reorder buffer: no wait at all
     # The commit interval below 10 ms, and a grace between 50 and 100 ms (D9).
-    "G": (50, 5, 500),
-    "H": (30, 5, 500),
-    "I": (50, 2, 500),
-    "J": (75, 10, 500),
+    "G": Knobs(50, 5),
+    "H": Knobs(30, 5),
+    "I": Knobs(50, 2),
+    "J": Knobs(75, 10),
+    # Since the hops report their progress (ADR-018), the tick and the commit set the wait.
+    "K": Knobs(100, 10, tick=5),
+    "L": Knobs(100, 5, tick=5),
+    "M": Knobs(100, 5, tick=2),
 }
-SMOKE = {"smoke": (30, 20, 50)}  # every knob off its default, so the check proves each override
+# Every knob off its default, so the check proves each override.
+SMOKE = {"smoke": Knobs(30, 20, 50, 20)}
 
 
 def make(*targets: str, override: Path | None = None) -> None:
@@ -66,11 +80,12 @@ def make(*targets: str, override: Path | None = None) -> None:
     subprocess.run([*args, *targets], cwd=REPO, check=True)
 
 
-def override_file(path: Path, grace: int, commit: int, fetch: int) -> Path:
+def override_file(path: Path, knobs: Knobs) -> Path:
     env = {
-        "SCORER_REORDER_GRACEMS": str(grace),
-        "SCORER_STREAMS_COMMITINTERVALMS": str(commit),
-        "SCORER_STREAMS_FETCHMAXWAITMS": str(fetch),
+        "SCORER_REORDER_GRACEMS": str(knobs.grace),
+        "SCORER_REORDER_TICKMS": str(knobs.tick),
+        "SCORER_STREAMS_COMMITINTERVALMS": str(knobs.commit),
+        "SCORER_STREAMS_FETCHMAXWAITMS": str(knobs.fetch),
     }
     path.write_text(json.dumps({"services": {"scorer": {"environment": env}}}, indent=2) + "\n")
     return path
@@ -96,15 +111,19 @@ def kafka_client_settings(logs: str) -> tuple[set[int], set[int]]:
     return commits, fetches
 
 
-def check_scorer(grace: int, commit: int, fetch: int) -> dict[str, Any]:
+def check_scorer(knobs: Knobs) -> dict[str, Any]:
     """Refuses to measure a scorer that isn't running the setting: the container's environment
-    must hold all three values, and the Kafka clients' logged configs the commit and fetch ones."""
+    must hold all four values, and the Kafka clients' logged configs the commit and fetch ones."""
+    grace, commit, fetch, tick = knobs
     settings = bench.scorer_settings(BOOTSTRAP)
     want = {"reorder_grace_ms": grace, "commit_interval_ms": commit, "fetch_max_wait_ms": fetch}
+    want["reorder_tick_ms"] = tick
     got = {key: settings[key] for key in want}
     if got != want:
         raise RuntimeError(f"the scorer's environment has {got}, not {want}")
-    logs = subprocess.run(["docker", "logs", SCORER], capture_output=True, text=True, check=True)
+    logs = subprocess.run(
+        ["docker", "logs", scorer_container()], capture_output=True, text=True, check=True
+    )
     commits, fetches = kafka_client_settings(logs.stdout + logs.stderr)
     if commits != {commit} or fetches != {fetch}:
         raise RuntimeError(
@@ -127,14 +146,16 @@ def mismatch() -> dict[str, Any]:
 
 
 def measure(
-    name: str, knobs: tuple[int, int, int], out: Path, profile: bench.Profile, smoke: bool
+    name: str, knobs: Knobs, out: Path, profile: bench.Profile, smoke: bool
 ) -> dict[str, Any]:
-    grace, commit, fetch = knobs
+    grace, commit, fetch, tick = knobs
     print(
-        f"setting {name}: grace {grace} ms, commit {commit} ms, fetch wait {fetch} ms", flush=True
+        f"setting {name}: grace {grace} ms, commit {commit} ms, fetch wait {fetch} ms,"
+        f" tick {tick} ms",
+        flush=True,
     )
-    make("kafka-reset", "up", override=override_file(out / f"{name}.yml", *knobs))
-    settings = check_scorer(*knobs)
+    make("kafka-reset", "up", override=override_file(out / f"{name}.yml", knobs))
+    settings = check_scorer(knobs)
     parity = mismatch()
     print(f"  mismatch {parity['mismatch_rate']} on {parity['decisions']:,} decisions", flush=True)
     result = bench.run_bench(
@@ -154,6 +175,7 @@ def measure(
         "reorder_grace_ms": grace,
         "commit_interval_ms": commit,
         "fetch_max_wait_ms": fetch,
+        "reorder_tick_ms": tick,
         "scorer_settings": settings,
         "mismatch_rate": parity["mismatch_rate"],
         "mismatched_payments": parity["mismatched_payments"],
@@ -250,7 +272,7 @@ def main() -> None:
         profile = replace(profile, duration_s=20)
     results: dict[str, Any] = {
         "synthetic_data": bench.SYNTHETIC_DATA,
-        "what": "M7 latency sweep (plan Task 8, D9): reorder grace, commit interval and"
+        "what": "M7 latency sweep (plan Task 8, D9): reorder grace and tick, commit interval and"
         " fetch.max.wait.ms against the 6-partition feature mismatch and end-to-end latency",
         "commit": commit,
         "dirty": dirty,
@@ -259,7 +281,7 @@ def main() -> None:
         "profile": asdict(profile),
         "world": {"path": str(WORLD), "seed": SEED, "from_day": FROM_DAY},
         "slice": {"path": str(SLICE), "rate": SLICE_RATE, "mismatch_limit": LIMIT},
-        "settings": list(SMOKE) if smoke else names,
+        "settings": names if args.settings or not smoke else list(SMOKE),
     }
     rows: list[dict[str, Any]] = []
 
@@ -275,7 +297,9 @@ def main() -> None:
         print(f"wrote {path.relative_to(REPO)}", flush=True)
 
     try:
-        todo = SMOKE if smoke else {name: SETTINGS[name] for name in names if name != "F"}
+        todo = {name: SETTINGS[name] for name in names if name != "F"}
+        if smoke and not args.settings:
+            todo = SMOKE
         for name, knobs in todo.items():
             save(measure(name, knobs, out, profile, smoke))
         if not smoke and "F" in names:
@@ -283,8 +307,8 @@ def main() -> None:
             # ran or is eligible.
             pick = best([row for row in rows if row["setting"] in ("B", "C", "D")])
             results["f_from"] = pick["setting"] if pick else "A"
-            grace, commit_ms, _ = SETTINGS[results["f_from"]]
-            save(measure("F", (grace, commit_ms, 50), out, profile, smoke))
+            knobs = SETTINGS[results["f_from"]]._replace(fetch=50)
+            save(measure("F", knobs, out, profile, smoke))
     finally:
         print("Putting the stack back on its default settings.", flush=True)
         make("kafka-reset", "up")

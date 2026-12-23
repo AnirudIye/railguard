@@ -2,6 +2,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -24,6 +25,7 @@ from rg_common.inventory import (
     TestResult,
     TestStatus,
     ValidationRun,
+    transition,
 )
 from rg_common.objectstore import IntegrityError, get_verified, parse_s3_uri
 from rg_common.settings import Settings
@@ -117,6 +119,26 @@ def test_validate_passes_the_small_model(
         validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
 
 
+def test_the_audit_trail_says_when_the_verdict_came_not_when_the_run_began(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite("CAL-001")  # a FAIL, so a finding is opened too
+    suite = vars(validate_module)["run_suite"]
+    done: list[datetime] = []
+
+    def timed(*args: Any) -> Any:
+        outcomes = suite(*args)
+        done.append(session.scalars(select(func.clock_timestamp())).one())
+        return outcomes
+
+    monkeypatch.setattr(validate_module, "run_suite", timed)
+    strict = load_thresholds() | {"CAL-001": {"slope": [5.0, 6.0], "intercept_abs_max": 0.5}}
+    validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR, thresholds=strict)
+    assert audits(session)[-1].action == "version.transition" and audits(session)[-1].at > done[0]
+    assert open_findings(session)[0].opened_at > done[0]
+
+
 def test_a_fail_opens_a_high_finding_and_fails_the_version(
     settings: Settings, session: Session, s3: Any, submitted: ModelVersion, stub_suite: StubSuite
 ) -> None:
@@ -179,6 +201,12 @@ def test_validate_after_a_crash_resumes(  # Review Focus 1
     [crashed] = runs(session)
     assert crashed.result is None and crashed.finished_at is None
     assert count(session, TestResult) == 0
+    error = audits(session)[-1]
+    assert (error.action, error.actor) == ("validation.error", VALIDATOR)
+    assert (error.entity, error.entity_id) == ("validation_run", crashed.id)
+    assert error.payload == {
+        "model": "fraud_gbm", "version": 1, "error": "RuntimeError: crashed partway",
+    }  # fmt: skip
     run = validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
     assert run.result is RunResult.PASS and status_of(submitted) is Status.VALIDATED_PASS
     assert count(session, TestResult) == 22 and count(session, TestResult, run_id=run.id) == 22
@@ -190,7 +218,7 @@ def test_validate_after_a_crash_resumes(  # Review Focus 1
     ]
 
 
-def test_validate_refuses_a_version_whose_world_folder_is_missing(  # Review Focus 1
+def test_a_version_whose_world_folder_is_missing_can_be_rejected(  # Review Focus 1
     cli: Cli, session: Session, s3: Any, submitted: ModelVersion, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
@@ -199,7 +227,13 @@ def test_validate_refuses_a_version_whose_world_folder_is_missing(  # Review Foc
     r = cli("--as", VALIDATOR, "validate", "fraud_gbm", "1")
     assert r.exit_code == 1 and f"{tmp_path / 'no-world'}" in r.stderr, r.output
     session.expire_all()
-    assert status_of(submitted) is Status.SUBMITTED and count(session, ValidationRun) == 0
+    assert status_of(submitted) is Status.IN_VALIDATION
+    error = audits(session)[-1]
+    assert error.action == "validation.error" and "set RG_RUNS_DIR" in error.payload["error"]
+    r = cli("--as", VALIDATOR, "reject", "fraud_gbm", "1", "--reason", "Its world is gone")
+    assert r.exit_code == 0, r.output
+    session.expire_all()
+    assert status_of(submitted) is Status.REJECTED
 
 
 def test_a_missing_scorer_exits_1_and_leaves_the_run_to_resume(  # Review Focus 1
@@ -252,6 +286,50 @@ def test_a_crash_while_writing_the_results_leaves_none_of_them(
         "version.submit",
         "version.transition",
         "validation.start",
+        "validation.error",
+    ]
+
+
+def test_a_crash_after_the_verdict_leaves_the_version_in_validation(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite()
+
+    def move_then_crash(*args: Any, **kwargs: Any) -> None:
+        transition(*args, **kwargs)
+        if args[2] is Status.VALIDATED_PASS:
+            boom()
+
+    monkeypatch.setattr(validate_module, "transition", move_then_crash)
+    with pytest.raises(RuntimeError, match="crashed partway"):
+        validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    assert status_of(submitted) is Status.IN_VALIDATION
+    assert transitions(session) == [("SUBMITTED", "IN_VALIDATION")]
+    assert count(session, TestResult) == 0
+
+
+def test_of_two_runs_at_once_only_the_first_to_finish_counts(
+    settings: Settings, session: Session, s3: Any, submitted: ModelVersion,
+    stub_suite: StubSuite, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    stub_suite()
+    suite = vars(validate_module)["run_suite"]
+
+    def overtaken(*args: Any) -> Any:
+        monkeypatch.setattr(validate_module, "run_suite", suite)
+        with Session(session.get_bind()) as other:
+            validate(other, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+        return suite(*args)
+
+    monkeypatch.setattr(validate_module, "run_suite", overtaken)
+    with pytest.raises(ActionError, match="VALIDATED_PASS.*records nothing"):
+        validate(session, s3, settings, name="fraud_gbm", version=1, actor=VALIDATOR)
+    assert [r.result for r in runs(session)] == [None, RunResult.PASS]
+    assert count(session, TestResult) == 22
+    assert transitions(session) == [
+        ("SUBMITTED", "IN_VALIDATION"),
+        ("IN_VALIDATION", "VALIDATED_PASS"),
     ]
 
 

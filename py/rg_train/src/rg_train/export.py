@@ -15,6 +15,7 @@ from skl2onnx.common.data_types import FloatTensorType
 
 from rg_common.features import load_feature_spec
 from rg_train.calibration import CalibrationTable, calibrate
+from rg_train.codes import swap_contributions, top_codes
 
 TARGET_OPSET = 22  # highest opset skl2onnx 1.20.0 supports; ADR-001
 PARITY_TOLERANCE = 1e-5
@@ -96,9 +97,9 @@ def missing_meta_fields(meta: dict[str, Any]) -> list[str]:
 
 
 def score_fixture(fixture_dir: Path, model_dir: Path, out: Path) -> int:
-    """Score a parity fixture's expected features with a model folder: one {uetr, raw,
-    calibrated} line per row, raw from onnxruntime on the float32 vector of the model's own feature
-    spec. Returns the row count."""
+    """Score a parity fixture's expected features with a model folder: one {uetr, raw, calibrated,
+    reasons} line per row, raw from onnxruntime on the float32 vector of the model's own feature
+    spec and reasons the model's codes for it (spec 9.5). Returns the row count."""
     path = fixture_dir / "expected.jsonl"
     text = (
         gzip.decompress(path.with_name(path.name + ".gz").read_bytes()).decode()
@@ -113,13 +114,19 @@ def score_fixture(fixture_dir: Path, model_dir: Path, out: Path) -> int:
     for name, cap in spec.caps.items():  # fixture rows are v1 vectors (ADR-014)
         i = spec.names.index(name)
         x[:, i] = np.minimum(x[:, i], cap)
-    raw = onnx_probability((model_dir / "model.onnx").read_bytes(), x.astype(np.float32))
+    x32 = x.astype(np.float32)
+    onnx_bytes = (model_dir / "model.onnx").read_bytes()
+    raw = onnx_probability(onnx_bytes, x32)
     calibrated = calibrate(raw, table)
+    reference = meta["reason_reference"]
+    raised = swap_contributions(lambda batch: onnx_probability(onnx_bytes, batch), x32, reference)
+    reasons = [top_codes(a, b, reference, spec) for a, b in zip(raised, x32, strict=True)]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         "".join(
-            json.dumps({"uetr": r["uetr"], "raw": float(a), "calibrated": float(c)}) + "\n"
-            for r, a, c in zip(rows, raw, calibrated, strict=True)
+            json.dumps({"uetr": r["uetr"], "raw": float(a), "calibrated": float(c), "reasons": q})
+            + "\n"
+            for r, a, c, q in zip(rows, raw, calibrated, reasons, strict=True)
         )
     )
     return len(rows)

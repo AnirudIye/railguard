@@ -134,12 +134,63 @@ full world as of sim-day 116, the v2 challenger held 98.2% of structuring on day
 Synthetic data, measured on one laptop.
 
 The demo trains v1 on v1 features (`rg-train run --feature-spec v1`) and the worker trains v2 on
-features.v2, so the champion and the challenger run side by side, each on its own spec. The full
-run below shows the change live: structuring recall rose from 0.152 to 0.972 across the swap.
-The smoke run and the M8 full run predate it; their v2 trained on v1 features with the recent
+features.v2, so the champion and the challenger run side by side, each on its own spec. The latest
+full run below shows the change live: structuring recall rose from 0.200 to 0.982 across the swap.
+The dev-sized smoke run and the M8 full run predate it; their v2 trained on v1 features with the recent
 negatives.
 
 ## Measured so far
+
+The demos replay payments faster than the scorer can take them. At commits before 723b221 the scorer
+could compute wrong features while payments queued up (ADR-018), so read the recall and hold rates of
+those runs with that in mind.
+
+### Full run, with the queue fix
+
+One full run (`caffeinate -is make demo` in a separate clone, `~/railguard-check`, at commit
+a5e0e99), synthetic data, measured on one laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB
+(Docker sees 9.7 GiB)), on AC power, 23 Dec 2026. The images, the packages and the world were
+already there, and `.env` had `SIM_TOPIC_RETENTION_BYTES=536870912`, half the default, to save disk:
+
+- `make` exited 0 after 10,354 s, the script after 10,290 s.
+- v1 (v1 features, as of sim-day 85) passed validation with 18 PASS, 3 WARN, 0 FAIL and 1 NA: WARN on
+  STAB-002, ROB-001, ROB-002.
+- Training and validating v1 and the paced warm-up took 4,902 s. Each live day then took 62 to
+  109 s, except sim-day 116, which took 1,789 s, because the worker trained v2 and the
+  validator ran.
+- Drift starts on sim-day 100. The first HIGH breach (early recall) and its finding came on 110. The
+  worker released the request by the label rule and submitted v2 on 116. v2 passed validation with
+  19 PASS, 2 WARN, 0 FAIL and 1 NA: WARN on ROB-001, ROB-002, CAL-001 0.997,
+  STAB-001 0.011 and STAB-002 0.228.
+- After 3 shadow days the comparison covered 526,356 payments: agreement 0.9939, score PSI
+  0.004, and a hold rate of 1.06% for v1 and 1.32% for v2. v2 became champion on
+  sim-day 119, 19 days after the drift started.
+- Days 119 and 120 had 402,055 decisions, one for each payment, and no rules-only decision between
+  the models. The longest pause between two decisions was 52 s, between the two days' replays, while
+  the monitor, the comparison and the promotion ran.
+- Early recall rose from 0.172 (v1, sim-day 119, 723 labels) to 0.985 (v2, sim-day 130, 337
+  labels). The ground-truth structuring recall, information a real bank would not have, rose from
+  0.200 (2,143 of 10,724, days 100 to 119) to 0.982 (5,292 of 5,391, days 120 to 130). v2 learned
+  from 1,380 reported payments of the same two rings, and the same 10 accounts received the money
+  before and after the switch, so this isn't a test on new rings.
+- Share of payments held or blocked, rules included, from the decision log: 0.753% on days 85
+  to 99, 1.135% on days 100 to 119 (v1, drift) and 0.900% on days 120 to 130 (v2). The
+  champion's score PSI never passed its limit. The highest was 0.007, on sim-day 125.
+- The check on the features (CSI) was over its limit on all 35 of v1's live days, 15 of them before
+  the drift. Both account ages and `pair_count_90d` grow with the world's age, and four or five more
+  features differ at weekends. As champion, v2 was over it on days 120, 121, 125 and 126. These
+  findings are MEDIUM, and they don't start a retraining.
+- On the three shadow days both models held about the same number of legitimate payments (v1 5,445 and
+  v2 5,426). v2 held 1,467 structuring payments and v1 held 118. The live share fell after the swap
+  because R002 holds salaries on the big paydays, and days 100 to 119 had five of those against one
+  on days 120 to 130.
+- v2 blocked 3,631 payments on days 120 to 130: 3,615 structuring, 16 other fraud and none
+  legitimate. v1 has no blocking threshold.
+- Peak memory: 8.95 GB for the largest host process (`/usr/bin/time -l`). The demo used 47 GiB of
+  Docker's disk, sampled every minute.
+
+A first try at the same commit was stopped after sim-day 60's payments, because it started with 50
+GiB of Docker's disk free and Kafka's default size limit.
 
 ### Full run, features.v2 challenger
 
@@ -229,6 +280,11 @@ power, 21 Dec 2026:
 - Early recall rose from 0.005 (v1, sim-day 98, 1,535 labels) to 0.925 (v2, sim-day 111,
   1,170 labels). Ground-truth structuring recall rose from 0.049 (901 of 18,512, days 81 to 98)
   to 0.929 (11,627 of 12,517, days 99 to 111).
+
+The same run at 2a795fd (23 Dec 2026), with the final scorer, gave the same days. The script took
+1,979 s and `make demo-smoke` 2,042 s. Ground-truth structuring recall rose from 0.049 (904 of
+18,512) to 0.940 (11,767 of 12,517), and early recall from 0.005 to 0.944. At 0ee7649 (22 Dec 2026),
+whose scorer still had the fault described above, structuring recall had risen to 0.932.
 
 ### Smoke run, dev-sized world (superseded)
 

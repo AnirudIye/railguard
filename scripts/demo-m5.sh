@@ -33,8 +33,9 @@ print(json.load(open('artifacts/v$version/model_meta.json'))['label_as_of_day'] 
 
 echo
 echo "== 2. Empty the inventory: stop Postgres and the object store, delete their volumes, migrate"
-$compose rm --stop --force postgres objectstore objectstore-init
-docker volume rm --force railguard_postgres-data railguard_objectstore-data
+$compose rm --stop --force -v postgres objectstore objectstore-init
+project=$($compose config | sed -n 's/^name: //p' | tr -d '"')
+docker volume rm --force "${project}_postgres-data" "${project}_objectstore-data"
 $compose up -d --wait postgres objectstore
 $compose run --rm -T objectstore-init  # one-shot: with --wait, its clean exit counts as a failure
 uv run rg-wb db upgrade
@@ -68,11 +69,17 @@ cat "$tmp/refused"
 
 echo
 echo "== 6. As $validator: approve, with conditions"
-uv run rg-wb --as "$validator" approve fraud_gbm "$version" --conditions "$conditions"
+uv run rg-wb --as "$validator" approve fraud_gbm "$version" --conditions "$conditions" \
+  | tee "$tmp/approve"
+grep -q "; revalidate by sim-day $due$" "$tmp/approve" || fail "the stored revalidation day isn't $due"
 
 echo
 echo "== 7. The version and the audit trail"
 uv run rg-wb version show fraud_gbm "$version" | tee "$tmp/show"
 head -1 "$tmp/show" | grep -q " APPROVED$" || fail "v$version is not APPROVED"
-uv run rg-wb audit tail -n 20
+uv run rg-wb audit tail -n 50 | tee "$tmp/audit"
+for step in "$dev  model.register" "$dev  version.submit" "$validator  validation.start" \
+  "$validator  approval.APPROVE"; do
+  grep -qF "  $step  " "$tmp/audit" || fail "the audit trail doesn't have: $step"
+done
 echo "M5 demo passed."

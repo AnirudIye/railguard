@@ -8,10 +8,11 @@ and calls the close hook (close_day by default) for closed live days that have n
 """
 
 import logging
+import math
 import time
 from collections.abc import Callable
 
-from confluent_kafka import Consumer
+from confluent_kafka import Consumer, KafkaException
 from prometheus_client import Counter, Gauge, start_http_server
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -46,7 +47,10 @@ DECISIONS = Counter(
     ["outcome", "mode", "model_version"],
 )
 LABELS = Counter("railguard_monitor_labels", "Fraud labels logged.")
-LAG = Gauge("railguard_monitor_lag_records", "Records on the monitor's topics not yet consumed.")
+LAG = Gauge(
+    "railguard_monitor_lag_records",
+    "Offsets on the monitor's topics it hasn't read yet; NaN when unknown.",
+)
 LATEST_CLOSED = Gauge(
     "railguard_monitor_latest_closed_day", "Latest sim day with a monitoring run."
 )
@@ -149,12 +153,18 @@ def refresh_gauges(engine: Engine) -> set[int]:
     return days
 
 
-def _lag(consumer: Consumer) -> int:
+def _lag(consumer: Consumer) -> float:
     assigned = consumer.assignment()
+    if not assigned:
+        return math.nan  # not joined yet, or Kafka gone for longer than the session timeout
     total = 0
-    for tp in consumer.position(assigned) if assigned else []:
+    # position() is unknown after a restart until the next record comes. The committed offset stays
+    # behind at a topic's end that has no record to commit, such as an aborted transaction.
+    committed = consumer.committed(assigned, timeout=5)
+    for tp, read in zip(committed, consumer.position(assigned), strict=True):
         low, high = consumer.get_watermark_offsets(tp, timeout=5)
-        total += high - (tp.offset if tp.offset >= 0 else low)
+        # low: retention passed the other two; 0: Kafka was emptied, and they're from before
+        total += max(0, high - max(tp.offset, read.offset, low))
     return total
 
 
@@ -179,6 +189,7 @@ def close_days(days: list[int], close_hook: CloseHook, closed: set[int]) -> None
 
 
 def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> None:
+    LAG.set(math.nan)  # unknown until the first refresh; a new gauge says 0
     start_http_server(settings.rg_monitor_port)  # answers every path, /healthz included
     engine = make_engine(settings.database_url)
     wait_for_schema(engine)
@@ -190,6 +201,9 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
             "auto.offset.reset": "earliest",
             "isolation.level": "read_committed",
             "enable.auto.commit": False,
+            # The lag's 16 requests each wait for the open fetch, and the loop waits for them: 8 s
+            # in all on quiet topics with the default of 500 ms.
+            "fetch.wait.max.ms": 50,
         }
     )
     consumer.subscribe(list(TOPICS))
@@ -218,7 +232,11 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
                 if time.monotonic() < next_refresh:
                     continue
                 next_refresh = time.monotonic() + REFRESH_S
-                LAG.set(_lag(consumer))
+                try:
+                    LAG.set(_lag(consumer))
+                except KafkaException:
+                    LAG.set(math.nan)  # so the panel says unknown, not the last number
+                    log.exception("lag unknown; retrying in %.0f s", REFRESH_S)
                 try:
                     done = refresh_gauges(engine)
                 except SQLAlchemyError:

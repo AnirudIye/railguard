@@ -88,6 +88,7 @@ def build_context(
         ],
         "counts": {s.value: sum(o.status is s for o in outcomes.values()) for s in TestStatus},
         "expl_002": outcomes["EXPL-002"].value,
+        "expl_002_details": outcomes["EXPL-002"].details,
         "findings": findings_json(findings),
         "charts": charts(ev, outcomes),
         "libraries": {"python": platform.python_version()}

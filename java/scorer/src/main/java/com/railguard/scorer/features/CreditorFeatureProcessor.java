@@ -14,9 +14,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.processor.Cancellable;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -26,8 +28,8 @@ import org.apache.kafka.streams.state.KeyValueStore;
 /**
  * Hop 1 (spec 9.3, M4 plan D1): keyed by the account receiving money. For a payment it reads the
  * creditor's state, computes features 18 to 22, records the inflow, then forwards the payment with
- * those features keyed by debtor and an INFLOW record keyed by creditor, in that order. OUTFLOW
- * records keep the account's own payments out, for cdt_out_count_1h and its first-seen time.
+ * those features keyed by debtor. OUTFLOW records keep the account's own payments out, for
+ * cdt_out_count_1h and its first-seen time.
  */
 public final class CreditorFeatureProcessor
     implements Processor<String, HopMessage, String, HopMessage> {
@@ -46,28 +48,43 @@ public final class CreditorFeatureProcessor
 
   private final FeatureSpec spec;
   private final ScorerProperties.Reorder reorder;
+  private final LongSupplier readUntil;
+  private final Progress.Partitioner toHop2;
   private ReorderBuffer buffer;
+  private Cancellable tick;
   private final Counter late;
   private ProcessorContext<String, HopMessage> context;
   private WindowedRole roles;
   private KeyValueStore<Bytes, byte[]> accounts;
 
   CreditorFeatureProcessor(
-      FeatureSpec spec, MeterRegistry meters, ScorerProperties.Reorder reorder) {
+      FeatureSpec spec,
+      MeterRegistry meters,
+      ScorerProperties.Reorder reorder,
+      LongSupplier readUntil,
+      Progress.Partitioner toHop2) {
     this.reorder = reorder;
+    this.readUntil = readUntil;
+    this.toHop2 = toHop2;
     this.stageTimer = StageTimers.timer(meters, "hop1");
     this.spec = spec;
     this.late = meters.counter("railguard_feature_late_events", "hop", "1");
   }
 
-  /** Adds the processor and its stores (persistent, with changelogs) under parent. */
+  /**
+   * Adds the processor and its stores (persistent, with changelogs) under parent. toHop2 is the
+   * partitioner of the sink it writes to.
+   */
   public static void addTo(
       Topology topology,
       FeatureSpec spec,
       MeterRegistry meters,
       ScorerProperties.Reorder reorder,
+      LongSupplier readUntil,
+      Progress.Partitioner toHop2,
       String parent) {
-    topology.addProcessor(NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder), parent);
+    topology.addProcessor(
+        NAME, () -> new CreditorFeatureProcessor(spec, meters, reorder, readUntil, toHop2), parent);
     for (String store : STORES) {
       topology.addStateStore(
           ScorerTopology.persistentStore(store, Serdes.Bytes(), Serdes.ByteArray()), NAME);
@@ -88,16 +105,31 @@ public final class CreditorFeatureProcessor
     this.accounts = context.getStateStore(ACCOUNTS);
     this.buffer = new ReorderBuffer(context.getStateStore(REORDER));
     if (reorder.graceMs() > 0) {
-      context.schedule(
-          Duration.ofMillis(reorder.tickMs()),
-          PunctuationType.WALL_CLOCK_TIME,
-          now -> buffer.drain(now, reorder.graceMs(), this::handle));
+      Progress progress = new Progress(context, toHop2);
+      tick =
+          context.schedule(
+              Duration.ofMillis(reorder.tickMs()),
+              PunctuationType.WALL_CLOCK_TIME,
+              now -> {
+                progress.report(Long.MIN_VALUE); // only its start, in case just this task moved
+                buffer.drain(now, reorder.graceMs(), readUntil, this::handle);
+              });
+    }
+  }
+
+  /** Kafka Streams may call init on this processor again, and never drops the old tick itself. */
+  @Override
+  public void close() {
+    if (tick != null) {
+      tick.cancel();
     }
   }
 
   @Override
   public void process(Record<String, HopMessage> record) {
-    if (reorder.graceMs() > 0) {
+    if (record.value().kind() == HopMessage.Kind.PROGRESS) {
+      buffer.progress(record.key(), record.value().eventMs());
+    } else if (reorder.graceMs() > 0) {
       buffer.add(record, context.currentSystemTimeMs());
     } else {
       handle(record);
@@ -130,9 +162,9 @@ public final class CreditorFeatureProcessor
           roles.add(creditor, Role.IN, t, e.uetr(), e.debtorAccount(), e.amountCents(), false);
           context.forward(
               record.withKey(e.debtorAccount()).withValue(m.withCreditorFeatures(features)));
-          context.forward(record.withKey(creditor).withValue(HopMessage.inflow(e)));
         }
-        case INFLOW -> throw new IllegalStateException("hop 1 never receives INFLOW records");
+        case INFLOW, EXPECTED, PROGRESS ->
+            throw new IllegalStateException("hop 1 has no feature work for " + m.kind());
       }
     } finally {
       stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);

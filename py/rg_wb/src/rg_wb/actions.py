@@ -25,6 +25,7 @@ from rg_common.inventory import (
     ShadowComparison,
     Status,
     ValidationRun,
+    add_unique,
     audit,
     lifecycle_event,
     transition,
@@ -48,6 +49,26 @@ def is_batch_only(version: ModelVersion) -> bool:
     return bool(version.meta.get("domain", "payments") != "payments")
 
 
+def find_version(
+    session: Session, name: str, number: int, *, lock: bool = False
+) -> tuple[Model, ModelVersion]:
+    """A model and one of its versions. With lock, decisions about one model take turns: the
+    model's row stays locked until the caller's transaction ends."""
+    if lock:
+        # In a statement of its own. A joined SELECT ... FOR UPDATE would wait too, but then return
+        # the version as it was before the wait.
+        session.execute(select(Model.id).where(Model.name == name).with_for_update(key_share=True))
+    found = session.execute(
+        select(Model, ModelVersion)
+        .join(ModelVersion, ModelVersion.model_id == Model.id)
+        .where(Model.name == name, ModelVersion.version == number)
+        .execution_options(populate_existing=lock)
+    ).one_or_none()
+    if found is None:
+        raise ActionError(f"{name} has no version {number}")
+    return found[0], found[1]
+
+
 def register_model(
     session: Session, *, actor: str, name: str, purpose: str, materiality: Level, complexity: Level
 ) -> Model:
@@ -56,8 +77,6 @@ def register_model(
             f"model name {name!r} must be a lowercase letter, then up to 62 lowercase letters, "
             "digits or underscores"
         )
-    if session.scalar(select(Model).where(Model.name == name)):
-        raise ActionError(f"model {name!r} is already registered")
     model = Model(
         name=name,
         purpose=purpose,
@@ -66,8 +85,8 @@ def register_model(
         complexity=complexity,
         risk_tier=tier_for(materiality, complexity),
     )
-    session.add(model)
-    session.flush()
+    if not add_unique(session, model):
+        raise ActionError(f"model {name!r} is already registered")
     audit(
         session,
         actor=actor,
@@ -90,19 +109,9 @@ def open_finding(
     detail: str,
     source: FindingSource = FindingSource.VALIDATION,
 ) -> Finding:
-    version_id = None
-    if version is not None:
-        mv = session.scalar(
-            select(ModelVersion).where(
-                ModelVersion.model_id == model.id, ModelVersion.version == version
-            )
-        )
-        if mv is None:
-            raise ActionError(f"{model.name} has no version {version}")
-        version_id = mv.id
     finding = Finding(
         model_id=model.id,
-        version_id=version_id,
+        version_id=None if version is None else find_version(session, model.name, version)[1].id,
         source=source,
         severity=severity,
         title=title,
@@ -122,7 +131,7 @@ def open_finding(
 
 
 def close_finding(session: Session, *, actor: str, finding_id: int, resolution: str) -> Finding:
-    finding = session.get(Finding, finding_id)
+    finding = session.get(Finding, finding_id, with_for_update=True)
     if finding is None:
         raise ActionError(f"no finding {finding_id}")
     if not resolution.strip():
@@ -211,25 +220,18 @@ def _decide(
     session: Session, client: Any, settings: Settings, decision: ApprovalDecision, name: str,
     number: int, actor: str, conditions: str,
 ) -> Approval:  # fmt: skip
-    """The second-line decision (spec 4.3), in one transaction the caller commits. The approval
-    row and the transition come first; the signed report is uploaded before the caller commits,
-    so a failure after the upload leaves only an unreferenced file. The signed report shows the
-    version's findings as they are at the decision, not as validate saw them."""
-    found = session.execute(
-        select(Model, ModelVersion)
-        .join(ModelVersion, ModelVersion.model_id == Model.id)
-        .where(Model.name == name, ModelVersion.version == number)
-    ).one_or_none()
-    if found is None:
-        raise ActionError(f"{name} has no version {number}")
-    model, mv = found
+    """The second-line decision (spec 4.3), in one transaction the caller commits. The signed
+    report is uploaded before that commit, so a failure after the upload leaves only an unreferenced
+    file. It shows the version's findings as they are at the decision, not as validate saw them. A
+    version rejected while IN_VALIDATION has no finished run, so there is no report to sign."""
+    model, mv = find_version(session, name, number, lock=True)
     verb = decision.value.lower()
     refuse_developer(actor, mv.developer, verb, what="approval")
     allowed = (Status.VALIDATED_PASS,) if decision is ApprovalDecision.APPROVE else (
-        Status.VALIDATED_PASS, Status.VALIDATED_FAIL)  # fmt: skip
+        Status.VALIDATED_PASS, Status.VALIDATED_FAIL, Status.IN_VALIDATION)  # fmt: skip
     if mv.status not in allowed:
-        retire = mv.status is Status.APPROVED and decision is ApprovalDecision.REJECT
-        hint = " (an approved version is retired, not rejected: M6)" if retire else ""
+        live = mv.status in (Status.APPROVED, Status.DEPLOYED)
+        hint = " (retire it instead)" if live and decision is ApprovalDecision.REJECT else ""
         raise ActionError(
             f"cannot {verb} {name} v{number}: status is {mv.status.value}, not "
             f"{' or '.join(s.value for s in allowed)}{hint}"
@@ -248,9 +250,14 @@ def _decide(
                 + ", ".join(f"#{i}" for i in high)
                 + "; close them first"
             )
-    run = latest_run(session, mv.id)
-    if run is None or not run.summary or not run.report_uri or not run.report_sha256:
-        raise ActionError(f"{name} v{number} has no finished validation run with a report")
+    run, context = None, {}
+    if mv.status is not Status.IN_VALIDATION:
+        run = latest_run(session, mv.id)
+        if run is None or not run.summary or not run.report_uri or not run.report_sha256:
+            raise ActionError(f"{name} v{number} has no finished validation run with a report")
+        bucket, key = parse_s3_uri(run.report_uri)
+        context = json.loads(get_verified(client, bucket, f"{key.rsplit('/', 1)[0]}/context.json",
+                                          run.summary["context_sha256"]))  # fmt: skip
     decided_at = datetime.now(UTC)
     days = TIER_RULES[model.risk_tier].revalidate_days
     approval = Approval(
@@ -266,60 +273,45 @@ def _decide(
     session.add(approval)
     transition(
         session, mv, Status.APPROVED if decision is ApprovalDecision.APPROVE else Status.REJECTED,
-        actor=actor, payload={"run_id": run.id},
+        actor=actor, payload={"run_id": run and run.id},
     )  # fmt: skip
-    bucket, key = parse_s3_uri(run.report_uri)
-    context = json.loads(get_verified(client, bucket, f"{key.rsplit('/', 1)[0]}/context.json",
-                                      run.summary["context_sha256"]))  # fmt: skip
-    context["findings"] = findings_json(session.scalars(
-        select(Finding).where(Finding.version_id == mv.id).order_by(Finding.id)))  # fmt: skip
-    html = render_html(context, {"decision": decision.value, "approver": actor,
-                                 "decided_at": f"{decided_at:%F %T} UTC",
-                                 "conditions": conditions}).encode()  # fmt: skip
-    folder = f"{model.name}/{mv.version}/run-{run.id}"
-    new_sha = put_bytes(client, bucket, f"reports/{folder}/report-signed.html", html)
-    local = settings.rg_reports_dir / folder / "report-signed.html"
-    local.parent.mkdir(parents=True, exist_ok=True)
-    local.write_bytes(html)
-    old_sha = run.report_sha256
-    run.report_uri = s3_uri(bucket, f"reports/{folder}/report-signed.html")
-    run.report_sha256 = new_sha
+    hashes = {}
+    if run is not None:
+        context["findings"] = findings_json(session.scalars(
+            select(Finding).where(Finding.version_id == mv.id).order_by(Finding.id)))  # fmt: skip
+        html = render_html(context, {"decision": decision.value, "approver": actor,
+                                     "decided_at": f"{decided_at:%F %T} UTC",
+                                     "conditions": conditions}).encode()  # fmt: skip
+        folder = f"{model.name}/{mv.version}/run-{run.id}"
+        signed = put_bytes(client, bucket, f"reports/{folder}/report-signed.html", html)
+        local = settings.rg_reports_dir / folder / "report-signed.html"
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(html)
+        hashes = {"old_report_sha256": run.report_sha256, "new_report_sha256": signed}
+        run.report_uri = s3_uri(bucket, f"reports/{folder}/report-signed.html")
+        run.report_sha256 = signed
     session.flush()
     audit(
         session, actor=actor, action=f"approval.{decision.value}", entity="model_version",
         entity_id=mv.id,
-        payload={"approval_id": approval.id, "conditions": conditions, "run_id": run.id,
-                 "old_report_sha256": old_sha, "new_report_sha256": new_sha,
-                 "revalidate_by_sim_day": approval.revalidate_by_sim_day},
+        payload={"approval_id": approval.id, "conditions": conditions, "run_id": run and run.id,
+                 "revalidate_by_sim_day": approval.revalidate_by_sim_day, **hashes},
     )  # fmt: skip
     return approval
 
 
 def current_deployment(session: Session, model: Model, mode: DeploymentMode) -> Deployment | None:
     return session.scalar(
-        select(Deployment)
-        .join(ModelVersion, ModelVersion.id == Deployment.version_id)
-        .where(
-            ModelVersion.model_id == model.id,
+        select(Deployment).where(
+            Deployment.model_id == model.id,
             Deployment.mode == mode,
             Deployment.ended_at.is_(None),
         )
     )
 
 
-def _find(session: Session, name: str, number: int) -> tuple[Model, ModelVersion]:
-    found = session.execute(
-        select(Model, ModelVersion)
-        .join(ModelVersion, ModelVersion.model_id == Model.id)
-        .where(Model.name == name, ModelVersion.version == number)
-    ).one_or_none()
-    if found is None:
-        raise ActionError(f"{name} has no version {number}")
-    return found[0], found[1]
-
-
 def _start(session: Session, mv: ModelVersion, mode: DeploymentMode, actor: str) -> Deployment:
-    dep = Deployment(version_id=mv.id, mode=mode, promoted_by=actor)
+    dep = Deployment(model_id=mv.model_id, version_id=mv.id, mode=mode, promoted_by=actor)
     session.add(dep)
     session.flush()
     audit(session, actor=actor, action="deployment.start", entity="deployment", entity_id=dep.id,
@@ -338,7 +330,7 @@ def promote(
     session: Session, *, name: str, version: int, actor: str, mode: DeploymentMode
 ) -> Deployment:
     """Promotion under spec 4.3 step 4 and plan D5-D7; one transaction the caller commits."""
-    model, mv = _find(session, name, version)
+    model, mv = find_version(session, name, version, lock=True)
     refuse_developer(actor, mv.developer, "promote", what="promotion")
     label = f"{name} v{version}"
     if is_batch_only(mv):
@@ -378,8 +370,7 @@ def promote(
             )
         had_champion = session.scalar(
             select(Deployment.id)
-            .join(ModelVersion, ModelVersion.id == Deployment.version_id)
-            .where(ModelVersion.model_id == model.id, Deployment.mode == DeploymentMode.CHAMPION)
+            .where(Deployment.model_id == model.id, Deployment.mode == DeploymentMode.CHAMPION)
             .limit(1)
         )
         if had_champion and need > 0:
@@ -443,11 +434,12 @@ def promote(
         assert shadow is not None
         _end(session, shadow, actor)
         event(mv, LifecycleAction.SHADOW_ENDED)
+    if old is not None:  # first: a model never has two open champions (uq_deployments_one_open)
+        _end(session, old, actor)
     dep = _start(session, mv, mode, actor)
     event(mv, LifecycleAction.PROMOTED_CHAMPION)
     if old is not None:
         old_mv = session.get_one(ModelVersion, old.version_id)
-        _end(session, old, actor)
         transition(session, old_mv, Status.RETIRED, actor=actor, payload={"replaced_by": version})
         event(old_mv, LifecycleAction.RETIRED)
         # spec 11.4 step 4 (PROGRESS Open 16): the replaced champion's monitoring findings close
@@ -470,7 +462,7 @@ def promote(
 def retire(session: Session, *, name: str, version: int, actor: str) -> ModelVersion:
     """Retire an approved or deployed version, ending its open deployments. Retiring the champion
     with no successor leaves the scorer rules-only (ADR-012)."""
-    _, mv = _find(session, name, version)
+    _, mv = find_version(session, name, version, lock=True)
     refuse_developer(actor, mv.developer, "retire", what="retirement")
     if mv.status not in (Status.APPROVED, Status.DEPLOYED):
         raise ActionError(

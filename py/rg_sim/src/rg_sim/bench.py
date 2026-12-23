@@ -38,6 +38,7 @@ SETTINGS = {
     "stream_threads": ("streams", "threads"),
     "commit_interval_ms": ("streams", "commit-interval-ms"),
     "reorder_grace_ms": ("reorder", "grace-ms"),
+    "reorder_tick_ms": ("reorder", "tick-ms"),
     "fetch_max_wait_ms": ("streams", "fetch-max-wait-ms"),
 }
 

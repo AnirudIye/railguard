@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -44,6 +45,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** The scorer topology on one partition, driven by the golden pacs.008 samples (spec 9.3). */
 class ScorerTopologyTest {
+
+  /** No broker to ask: nothing is ever left to read. */
+  static final LongSupplier ALL_READ = () -> Long.MAX_VALUE;
 
   static final JsonMapper MAPPER = JsonMapper.builder().build();
   static final long WALL_CLOCK = 1_798_963_000_777L;
@@ -120,7 +124,8 @@ class ScorerTopologyTest {
                 rules(),
                 () -> WALL_CLOCK,
                 meters,
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ALL_READ),
             config);
     inbound =
         driver.createInputTopic(
@@ -237,26 +242,6 @@ class ScorerTopologyTest {
         .isLessThanOrEqualTo(1_000.0);
   }
 
-  private static String withUetr(int n) throws IOException {
-    return new String(sample("valid-01.xml"), StandardCharsets.UTF_8)
-        .replace("8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f", "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5f0" + n);
-  }
-
-  @Test
-  void timesEachEvictionScanAndReportsTheEntriesKept() throws IOException {
-    long t0 = eventMs("2027-01-04T08:15:02.120Z");
-    for (int n = 0; n < 5; n++) {
-      send(
-          "CA-905-000000012345",
-          withUetr(n).getBytes(StandardCharsets.UTF_8),
-          n < 2 ? t0 : t0 + DAY_MS);
-    }
-    // A duplicate eight days on moves stream time past the retention of the first two.
-    send("CA-905-000000012345", withUetr(4).getBytes(StandardCharsets.UTF_8), t0 + 8 * DAY_MS);
-    assertThat(meters.get("railguard_dedupe_eviction").timer().count()).isGreaterThanOrEqualTo(1);
-    assertThat(meters.get("railguard_dedupe_entries").gauge().value()).isEqualTo(3);
-  }
-
   @Test
   void rulesOnlyModeHoldsFromThreeThousandDollars() throws IOException {
     // Warm the account first (a $10 payment 3 days earlier), so only R005 is left to fire.
@@ -345,17 +330,12 @@ class ScorerTopologyTest {
   }
 
   @Test
-  void dedupeEntryExpiresAfterRetention() throws IOException {
+  void aPaymentDatedFarAheadDoesNotMakeTheScorerForgetTheOthers() throws IOException {
     long t0 = eventMs("2027-01-04T08:15:02.120Z");
     send("CA-905-000000012345", "valid-01.xml", t0);
-    send("CA-901-000000000001", "valid-02.xml", t0 + 8 * DAY_MS); // moves stream time 8 days on
-    send("CA-905-000000012345", "valid-01.xml", t0 + 8 * DAY_MS + 1);
-    assertThat(decisions.readKeyValuesToList())
-        .extracting(kv -> kv.key)
-        .containsExactly(
-            "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f",
-            "3c6b1d2e-9f4a-4b7c-8d1e-2f3a4b5c6d7e",
-            "8a1f7c3e-5b2d-4c9a-9e1f-0d2b3c4a5e6f");
+    send("CA-901-000000000001", "valid-02.xml", eventMs("2999-01-01T00:00:00.000Z"));
+    send("CA-905-000000012345", "valid-01.xml", t0 + 1);
+    assertThat(decisions.readValuesToList()).hasSize(2);
   }
 
   @Test

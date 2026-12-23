@@ -105,7 +105,7 @@ def test_malformed_messages_cycle_every_dlq_sample_with_expected_codes() -> None
         "MISSING_UETR",
         "BAD_UETR_FORMAT",
     }
-    assert len({name for name, _, _ in messages}) == 15  # every DLQ golden sample is used
+    assert len({name for name, _, _ in messages}) == 17  # every DLQ golden sample is used
 
 
 def _decision(uetr: str, decided_at: int, decision: str = "ALLOW") -> dict[str, object]:
@@ -183,6 +183,30 @@ def test_rules_only_inside_the_model_window_is_counted() -> None:
     assert g["rules_only_between_models"] == 1
     assert g["by_model_version"] == {"rules_only": 3, "1": 1, "2": 1}
     assert g["version_switches"] == 4  # rules_only, 1, rules_only, 2, rules_only
+
+
+def test_gaps_with_only_rules_only_decisions() -> None:
+    g = summarise([_d(1000, "RULES_ONLY", None), _d(1300, "RULES_ONLY", None)], [], 2)["gaps"]
+    assert g["by_model_version"] == {"rules_only": 2}
+    assert (g["rules_only_between_models"], g["max_gap_ms"], g["version_switches"]) == (0, 300, 0)
+
+
+def test_gaps_with_one_decision() -> None:
+    g = summarise([_d(1000, "MODEL", 1)], [], expect_unique=1)["gaps"]
+    assert (g["max_gap_ms"], g["version_switches"]) == (None, 0)
+    assert g["first_decided_at_wall"] == g["last_decided_at_wall"] == 1000
+
+
+def test_rules_only_at_the_edge_of_the_model_window_isnt_inside_it() -> None:
+    """Out of order, and tied with the first and the last model decision."""
+    ds = [_d(1020, "MODEL", 1), _d(1000, "RULES_ONLY", None), _d(1010, "RULES_ONLY", None),
+          _d(1020, "RULES_ONLY", None), _d(1000, "MODEL", 1)]  # fmt: skip
+    assert summarise(ds, [], expect_unique=5)["gaps"]["rules_only_between_models"] == 1
+
+
+def test_a_model_decision_without_a_version_isnt_counted_as_a_version() -> None:
+    g = summarise([_d(1000, "MODEL", None), _d(1001, "MODEL", 1)], [], expect_unique=2)["gaps"]
+    assert g["by_model_version"] == {"no_version": 1, "1": 1}
 
 
 def test_no_decisions_gives_none_not_zero() -> None:
@@ -354,6 +378,21 @@ def run(fraud_run_dir: Path) -> replay_module.Run:
     loaded = load_run(fraud_run_dir)
     assert loaded.payments.height > 1_000 and loaded.labels.height > 0
     return loaded
+
+
+def test_the_sender_connects_before_its_first_payment(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class FakeProducer:
+        def __init__(self, config: dict[str, object]) -> None:
+            pass
+
+        def __getattr__(self, name: str) -> object:
+            return lambda *args, **kwargs: calls.append(name)
+
+    monkeypatch.setattr(replay_module, "Producer", FakeProducer)
+    replay_module.Sender("x", "run").send("t", "k", b"v", 0)
+    assert calls == ["list_topics", "produce", "poll"]
 
 
 def test_duration_stops_sending(fake_sender: type[FakeSender], run: replay_module.Run) -> None:

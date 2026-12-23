@@ -1,35 +1,74 @@
 # Railguard
 
-Railguard is a portfolio project with two halves. The first is a simulated real-time fraud scorer for Canadian instant payments, a bank's first line of defence. The second is a model validation workbench, the second line, which must approve every model version before the scorer will load it. A monitor watches live decisions, detects drift and drives a challenger model through validation, shadow mode and promotion. The workflow is modelled on OSFI E-23's expectations for model risk management; no bank or regulator has reviewed it. Everything runs on one laptop.
+[![python](https://github.com/AnirudIye/railguard/actions/workflows/python.yml/badge.svg)](https://github.com/AnirudIye/railguard/actions/workflows/python.yml)
+[![java](https://github.com/AnirudIye/railguard/actions/workflows/java.yml/badge.svg)](https://github.com/AnirudIye/railguard/actions/workflows/java.yml)
+[![contracts](https://github.com/AnirudIye/railguard/actions/workflows/contracts.yml/badge.svg)](https://github.com/AnirudIye/railguard/actions/workflows/contracts.yml)
+[![e2e](https://github.com/AnirudIye/railguard/actions/workflows/e2e.yml/badge.svg)](https://github.com/AnirudIye/railguard/actions/workflows/e2e.yml)
 
-**All payments data in this project is synthetic.** Railguard has never scored a real payment or used data from a bank or its customers, and nobody uses it in production. Every detection number below comes from a simulator whose fraud follows rules the simulator wrote, so it shows that the pipeline works, not how a model would do on real payments ([ADR-006](docs/adr/006-synthetic-data-only.md)).
+Railguard scores simulated Canadian instant payments for fraud in real time, and it won't load a model until someone other than its developer has validated and approved it.
 
-## Architecture
+It has the two halves that a bank keeps apart. The first is a streaming scorer in Java, built on Kafka Streams and ONNX, that computes 25 features for each payment and then allows, holds, or blocks it. The second is a validation workbench in Python that rebuilds the developer's evidence, runs 22 tests, and records every decision in an append-only log. A monitor connects the two: when the scorer catches less of the fraud that people report, it asks for a new model, which has to pass validation and a spell in shadow mode, where it scores payments without deciding them, before it replaces the old one.
 
-```text
-rg-sim ──pacs.008 XML──▶ Kafka ──▶ scorer (Java, Kafka Streams, ONNX) ──▶ decisions, shadow scores
-  │ labels                              ▲ approved models only                     │
-  ▼                                     │                                          ▼
-world folder ──▶ rg-train ──submit──▶ inventory (Postgres + SeaweedFS) ◀── rg-monitor ── retrain queue
-                                        ▲              │                                    │
-                         rg-wb validate, approve,      └──▶ registry-api                    ▼
-                         promote (the validator)                                  rg-train worker
+**All the payments are synthetic.** They come from a simulator whose fraud follows rules written for this project, so the results show that the pipeline works, not how a model would do on real payments ([ADR-006](docs/adr/006-synthetic-data-only.md), one of the project's design decision records). Railguard is a portfolio project that runs on one laptop. Its workflow is modelled on guideline E-23, in which OSFI, Canada's banking regulator, says what it expects of model risk management. No bank or regulator has reviewed it.
+
+![The first page of a validation report. The result is PASS, with two open findings, and a table compares the model with logistic regression and with rules alone.](docs/images/validation-report.png)
+
+*The first page of the report that the workbench wrote for the model that `make demo-m3` trains.*
+
+## Results at a glance
+
+| Measure | Result |
+| --- | --- |
+| Reported fraud caught in the test week | All 234 payments, with the model alone holding 0.39% of traffic. By holding 0.83%, as the four fraud rules do, logistic regression caught 87.6% and the rules 18.4%. |
+| A new kind of fraud caught, before and after retraining | 20.0% before, 98.2% after, counting unreported fraud |
+| Time from sending a payment to its decision, 99th percentile, at 1,000 payments a second on one laptop | 75 ms, against a target of 100 ms |
+| Decisions lost or repeated when the scorer is killed mid-run | 0 of 56,708 |
+| Live features that differ from the Python reference's | 0 of 50,000 payments sent in order, and 0 of 50,000 sent over six partitions |
+
+[Results](#results) has the conditions behind each number, and [Known limits](#known-limits) says what Railguard doesn't do well.
+
+## How it works
+
+```mermaid
+flowchart TB
+    subgraph live["Live payments, over Kafka"]
+        direction LR
+        sim["rg-sim<br>synthetic payments"] -->|pacs.008 XML| scorer["Scorer<br>Kafka Streams, ONNX"]
+        scorer -->|decisions| monitor["rg-monitor<br>drift and recall"]
+    end
+    subgraph models["Model life cycle, in the inventory"]
+        direction LR
+        train["rg-train<br>the developer"] -->|submit| workbench["rg-wb<br>the validator"]
+        workbench -->|approve, promote| api["registry-api<br>approved models only"]
+    end
+    live -->|retrain requests| models
+    models -->|models| live
 ```
 
-- `rg-sim` generates a synthetic world of accounts and payments with account takeover, APP scams, mule rings and structuring, and fraud reports that arrive late or never. It replays the world into Kafka as ISO 20022 pacs.008 messages.
-- The scorer (`java/scorer`) validates each message against the XSD, drops duplicates by UETR, computes 25 features in two Kafka Streams hops (one keyed by creditor, one by debtor; [ADR-010](docs/adr/010-two-hop-topology.md)), scores the payment with an ONNX gradient-boosted model and its calibration table, applies rules R001 to R004, and gives up to three reasons for each hold or block. It runs exactly-once ([ADR-008](docs/adr/008-exactly-once-and-uetr-dedupe.md)).
-- `rg-train` builds a dataset from payments whose labels have had 30 days to arrive, trains, calibrates and sets thresholds, scores two baselines, and exports to ONNX.
-- `rg-wb`, the workbench, rebuilds the dataset itself, recomputes every number the developer reported, runs the Tier 1 test suite and writes a validation report. It refuses to let a model's developer validate or approve it, and every inventory change writes an append-only audit row.
-- `registry-api` serves the scorer only versions the validator approved and promoted. The scorer checks each model's sha256 and 100 golden vectors before loading it, and with no champion it decides by rules only, holding every payment of $3,000 or more ([ADR-007](docs/adr/007-registry-api.md), [ADR-012](docs/adr/012-rules-only-fail-safe.md)).
-- `rg-monitor` logs decisions and labels into Postgres, computes drift and early recall at each simulated day's close, and queues a retrain when a HIGH finding opens. `rg-train worker` claims the request, trains a challenger and submits it ([ADR-011](docs/adr/011-postgres-retrain-queue.md)).
+| Component | What it does |
+| --- | --- |
+| `rg-sim` | Generates accounts and payments with four kinds of fraud (account takeover, authorized push payment scams, mule rings, and structuring), and fraud reports that arrive late or never. Sends the payments to Kafka as ISO 20022 pacs.008 messages. |
+| Scorer | Checks each message against the pacs.008 schema, drops duplicates, computes the features, scores the payment, and applies four fraud rules. Gives up to three reasons for a payment it holds or blocks. With no approved model, it decides by rules alone and holds every payment of $3,000 or more. |
+| `rg-monitor` | Logs decisions and fraud reports, and checks each simulated day for drift and falling recall. |
+| `rg-train` | Trains, calibrates, and exports a gradient-boosted model, with two baselines to beat. |
+| `rg-wb` | Validates, approves, promotes, and retires models. |
+| `registry-api` | Gives the scorer only the models that the workbench approved and promoted. |
 
-The same services run on Docker Compose (`deploy/compose`) and on a local kind cluster from the Helm chart `deploy/helm/railguard` ([ADR-015](docs/adr/015-kubernetes.md)). [RAILGUARD_SPEC.md](RAILGUARD_SPEC.md) is the full specification, and `docs/adr` holds decisions 001 to 015.
+### How a model reaches the scorer
 
-## How to run
+1. The developer trains a model and submits it to the inventory.
+2. The validator runs `rg-wb validate`, which rebuilds the dataset, recomputes every number the developer reported, runs the tests, and writes a report.
+3. The validator approves or rejects the version. The workbench refuses developers who try to validate or approve their own model.
+4. The approved version runs in shadow mode for three simulated days: it scores live payments but doesn't decide them.
+5. The validator compares it with the current model and promotes it. The scorer checks the file's hash and 100 known scores, then switches models without stopping.
 
-You need Docker, [uv](https://docs.astral.sh/uv/) and Java 21 (Eclipse Temurin); the kind cluster also needs kind, kubectl and Helm 3 (`brew install kind kubernetes-cli helm@3`). With Colima, keep the clone under your home folder, because Colima shares only that folder with Docker. For PDF validation reports, install pango (`brew install pango`) and run `rg-wb` through `make`. [docs/runbook.md](docs/runbook.md) covers starting, stopping and resetting both stacks, and the failures this project has hit.
+A first model has nothing to be compared with, so it skips step 4.
 
-### Compose
+## Get started
+
+You need Docker, [uv](https://docs.astral.sh/uv/), and Java 21. Railguard was built on macOS with 24 GB of memory, of which Docker had 10. CI runs the tests on Linux, but `make demo`, `make demo-smoke`, and the Kubernetes targets don't run there as they are, because they use macOS's `caffeinate` and Homebrew. If you use Colima, keep the clone in your home folder. For PDF validation reports, also install pango (`brew install pango`).
+
+The stack uses ports 3000, 5432, 8080, 8081, 8333, 9090, 9091, 9094, and 9102, and only the machine it runs on can reach them.
 
 ```bash
 make bootstrap
@@ -37,23 +76,31 @@ make up
 make demo-m2
 ```
 
-`make up` starts the stack, and `make down` stops it and keeps its data. Several demos empty the model inventory first, in volumes that every clone on the machine shares; the runbook lists which.
+`make bootstrap` installs the Python workspace and copies `.env.example` to `.env`. `make up` builds and starts the stack, and `make down` stops it and keeps its data. Grafana is at http://127.0.0.1:3000, with the user name and password from `.env`.
 
-| Command | What it shows | Time on this laptop |
+### Demos
+
+| Command | What it shows | Time |
 | --- | --- | --- |
-| `make demo-m1` | Replay, decisions, duplicates dropped, malformed messages on the dead-letter topic | not logged |
-| `make demo-m2` | A 30-day world, its data report, the rules-only baseline next to ground truth | about 1 minute |
-| `make demo-m3` | The 120-day world, training, both baselines, ONNX export (no Docker) | about 7 minutes |
-| `make demo-m4` | The model scoring live through the approval gate | about 5 minutes |
-| `make demo-m5` | Validation, the self-approval refusal, approval with conditions, the audit trail | about 4 minutes |
-| `make demo-m6` | Shadow mode, a champion swap under load, a tampered artifact refused, the rules-only fail-safe | 18.5 minutes |
-| `make demo-m7` | A 120 s load run against the latency targets, and the Grafana dashboard | not logged |
-| `make demo-smoke` | The drift story on a small world | about 35 minutes |
-| `caffeinate -is make demo` | The full drift story ([docs/demo-script.md](docs/demo-script.md)) | 3 hours 16 minutes |
+| `make demo-m2` | A 30-day world, its data report, and the rules-only baseline | 2 minutes |
+| `make demo-m3` | Training on the 130-day world, both baselines, and the ONNX export | 10 minutes |
+| `make demo-m4` | The model scoring live payments | 10 minutes |
+| `make demo-m5` | Validation, a refused self-approval, approval, and the audit trail | 9 minutes |
+| `make demo-m6` | Shadow mode, a model switch under load, and a tampered model refused | 28 minutes |
+| `make demo-smoke` | The whole drift story on a small world | about 35 minutes |
+| `make demo` | The whole drift story on the full world ([script](docs/demo-script.md)) | 2.9 hours |
 
-`make e2e` and `make e2e-kill` are the end-to-end and kill tests, about 10 minutes each. `make load` runs the logged load profiles ([bench/README.md](bench/README.md)).
+The times are from the laptop described under [Results](#results), with the packages and container images already downloaded and the demos run in this order. For `make demo`, plug the laptop in and leave 70 GB of Docker's disk free. After `make demo-m3`, the next three demos reuse the model it trained. Without one, they train it themselves first. Several demos empty the model inventory first. The [runbook](docs/runbook.md#reset-data) lists which ones, and how to run them on a separate stack.
 
-### Kind
+`make demo-m4` and `make demo-m6` replay the first days of a new world. No account has any history there, so the scorer holds far more payments than in the results below, for example 9% on day 7.
+
+### Tests
+
+`make check` runs the linters and type checks, and `make test` runs the unit and integration tests. `make e2e` and `make e2e-kill` test the running stack, and both empty the model inventory first. `make load` runs the logged benchmarks ([bench/README.md](bench/README.md)). It empties Kafka, adds its results to the repository, and takes 2.5 hours on AC power, with 55 GB of Docker's disk free.
+
+### Kubernetes
+
+The same services run on a local kind cluster from a Helm chart ([ADR-015](docs/adr/015-kubernetes.md)). You also need kind, kubectl, and Helm 3 (`brew install kind kubernetes-cli helm@3`).
 
 ```bash
 make down
@@ -61,72 +108,119 @@ make k8s-demo
 make k8s-down
 ```
 
-`make k8s-demo` creates the cluster if it doesn't exist (`make k8s-up`), replays about 145,000 payments at 1,000 a second, rolls the scorer to a new image tag 20 s in, and fails on any lost or duplicate decision. The compose stack and the cluster can't run together. `make k8s-down` deletes the cluster and its data.
+`make k8s-demo` replays about 145,000 payments at 1,000 a second, replaces both scorers one at a time partway through, and fails if any decision is lost or made twice. The new scorers run the same image under another tag, so this tests the rollout, not an upgrade. `make k8s-down` deletes the cluster and its data.
 
 ## Results
 
-Every number here is on synthetic data. Performance numbers were measured on one Apple M5 Pro laptop (15 cores, 24 GB) running Colima with 8 CPUs and 10 GiB, of which Docker sees 9.7 GiB, and say nothing about production scale. [PROGRESS.md](PROGRESS.md) has the full log behind each number.
+Everything here is on synthetic data. The performance numbers come from one Apple M5 Pro laptop (15 cores, 24 GB) that runs Docker in a Colima virtual machine with 8 CPUs and 10 GiB, and say nothing about production hardware. Each result names the commit it was measured at, and [PROGRESS.md](PROGRESS.md) has the full log.
 
-### The synthetic world
+### Fraud detection
 
-The full world (`sim/configs/full.yaml`, seed 20270104, 120 sim-days, commit b552308) has 104,800 retail and business accounts, 23,089,767 payments and 8,310 fraud labels. Ground-truth fraud: 714 account-takeover payments from 208 incidents, 299 APP-scam payments from 147 incidents, 14,513 mule-ring payments and 114 structuring payments. `rg-sim report --strict` found all 12 of its checks within 20% of the configured values; the reported share for structuring was 0.474 against 0.5 configured. M8 extended the world to 130 days and strengthened its structuring drift (ADR-011, A1 and A4).
+`make demo-m3` trains the model as of simulated day 85. Fraud reports arrive late, so it learns only from payments that are at least 30 days old. The test covers the last week of those, days 49 to 55: 1,388,624 payments, 234 of them reported as fraud (commit 1afad34, in a world of 105,200 accounts and 25,002,012 payments). PR-AUC is the area under the precision-recall curve, where random guessing would score about 0.0002. Brackets hold 95% intervals, from resampling the week's seven days.
 
-### Model v1 against both baselines
+| Model | PR-AUC | Recall | Value caught | Precision | Payments held |
+| --- | --- | --- | --- | --- | --- |
+| Gradient-boosted trees | 0.411 [0.387, 0.444] | 100.0% | 100.0% | 4.4% [2.1, 6.0] | 0.39% |
+| Logistic regression | 0.091 [0.019, 0.170] | 75.6% [50.0, 90.8] | 62.8% [44.5, 86.4] | 6.5% [2.2, 11.0] | 0.20% |
+| The four fraud rules | 0.0008 [0.0001, 0.0141] | 18.4% [2.5, 33.0] | 16.1% [0.4, 40.7] | 0.4% [0.1, 4.7] | 0.83% |
 
-Out-of-time test days (sim-days 49 to 55) of the full world, model trained as of sim-day 85, commit 0d52bdf, with 95% day-block bootstrap intervals:
+Each row is one model alone. The first two hold every payment whose score reaches a threshold, which is set so that they held at most 0.5% of the week before the test week. This model never blocks a payment, because blocking needs 90% precision and no score reached it. The live scorer applies the rules as well, so it holds more than its model alone. With the drift demo's first model, it held 0.75% of payments on days 85 to 99, when the four fraud rules alone would have held 0.31%.
 
-| Model | PR-AUC [95% CI] | Recall at its hold threshold | Precision | Hold rate |
-| --- | --- | --- | --- | --- |
-| Gradient-boosted trees (champion) | 0.440 [0.319, 0.487] | 95.7% | 13.7% | 0.21% |
-| Logistic regression | 0.096 [0.018, 0.219] | 80.8% | 9.0% | 0.27% |
-| Rules only (R001 to R004) | 0.0005 [0.0001, 0.004] | 7.4% | 0.24% | 0.92% |
+The 100% comes from one simulated week and one random seed, and it has no interval because there was no miss to resample. With the next seed, which `make demo-m6` trains, the model caught 98.7% [97.7, 100.0] of the same week's fraud (commit 1afad34). An earlier model, tested on a shorter world, caught 95.7% [87.8, 98.0] (commit 0d52bdf).
 
-The workbench rebuilt this dataset with the same sha256 and matched every number to 1e-6 (model v6, 4 Dec 2026). The champion's lead says little about real fraud: 893 of the 948 true fraud payments in the test days are mule-ring hops, which in this world forward money within minutes. In the 130-day world, v1 scored a test PR-AUC of 0.420 [0.385, 0.460] (commit 9141cf0).
+The simulator also knows about the 327 fraud payments of that week that nobody had reported by day 85. Counting those too, the model caught 99.5% of 561. Its lead comes partly from the simulator: 525 of the 561 are mule-ring transfers, and mules in this world move money on within 90 minutes. Over its 130 days, the world has four kinds of fraud:
 
-### Feature parity
-
-Single-partition feature parity is exact: on one partition the scorer computes all 25 features as the Python reference does, on a 3,394-payment fixture and a 50,000-payment dev-world slice (PROGRESS M4 entry). On 6 partitions at 1,000 payments a second, with the shipped defaults, 11 of the 50,000 payments (0.022%) had a feature different from the reference, under the 0.1% limit (commit 7f7a97e). The rate varies between runs: M7's latency sweeps gave 6, 20 and 4 payments off with the same settings (commits d2faa87, d0e6dcb and f2f6ace, before a scorer memory change; PROGRESS Open 9).
+| Kind of fraud | Payments | Ever reported |
+| --- | --- | --- |
+| Structuring, from day 100 | 16,115 | 50.2% |
+| Mule rings, up to day 101 | 13,473 | 49.6% |
+| Account takeover | 710 | 91.1% |
+| Authorized push payment scams | 340 | 71.8% |
 
 ### The drift demo
 
-`make demo` from a clean clone at commit 9141cf0 (19 Dec 2026, exit 0 after 11,775 s): structuring drift started on sim-day 100, the first HIGH early-recall finding opened on day 109, the retrain worker submitted v2 on day 115, and v2 went to shadow that day and became champion on day 118. Across the swap, days 118 and 119 had 322,157 decisions for 322,157 payments, none lost or duplicated. Early recall rose from 0.124 (v1, day 118) to 0.983 (v2, day 130), and ground-truth structuring recall from 0.152 (days 100 to 118) to 0.972 (days 119 to 130). v2 trains on features.v2, which caps account age at 14 days ([ADR-014](docs/adr/014-stationary-account-age.md)); the M8 run at 0729937, before that change, lifted structuring recall only from 0.157 to 0.188.
+On day 100, two new mule rings take over from the simulator's old ones. They use structuring, which means that they split the money into payments just under the amount that a rule would hold. The first model has never seen that pattern. `make demo` runs what follows from start to finish without help (commit a5e0e99):
 
-### Throughput and latency
+| Day | What happens |
+| --- | --- |
+| 100 | Structuring starts. |
+| 110 | The monitor opens its first finding of high severity, because recall on reported fraud has fallen. |
+| 116 | Enough fraud reports have arrived, so a second model is trained, passes validation, and goes into shadow mode. |
+| 119 | The second model replaces the first. No decision is lost or repeated across the switch. |
 
-From `make load` at commit 97cb5df, full world, three 10-minute runs per profile ([results](bench/results/2026-12-10-97cb5df-steady-1000.json)):
+The scorer caught 20.0% of the structuring payments from day 100 to day 119, and 98.2% from day 120 to day 130. Those figures count every such payment, reported or not. A bank could count only reported fraud. Over reported fraud of every type, on payments 7 to 13 days old that the model itself decided, the monitor saw 17.2% for the first model on its last day and 98.5% for the second on day 130.
 
-| Profile | Rate | End-to-end p50 | End-to-end p99 | In-service p99 | Lost | Duplicates |
-| --- | --- | --- | --- | --- | --- | --- |
-| `steady-500` | 500/s | 239 ms | 261 ms | 0.087 ms | 0 | 0 |
-| `steady-1000` | 1,000/s | 242 ms | 341 ms | 0.085 ms | 0 | 0 |
+On the three shadow days, the second model would have held or blocked 1.32% of payments, rules included, and the first model held 1.06%. The difference is the new pattern. Both stopped almost the same number of legitimate payments (5,426 and 5,445), but the second model caught 1,467 structuring payments and the first caught 118.
 
-Latency is the median run, and lost and duplicates add up all three runs. The three `steady-1000` runs gave p99s of 314, 341 and 353 ms. The in-service p99, the scorer's decide stage, meets the 5 ms target; the end-to-end p99 misses the 100 ms target (see Limitations). [bench/README.md](bench/README.md) explains the method, and [ADR-013](docs/adr/013-load-measurement.md) how latency is measured. At maximum replay speed the scorer decided 3,445 payments a second end to end on the dev world (PROGRESS M4 entry and Open 10), the only measure of its top rate.
+The share held or blocked then fell from 1.13% on days 100 to 119 to 0.90% after the switch, because the rules hold thousands of salaries on big paydays. Days 100 to 119 had five of those, and days 120 to 130 had one. Without them, the share rose from 0.59% to 0.78%. The second model also blocked 3,631 payments outright, all of them fraud. The first model never reached the precision that blocking needs.
 
-Under the kill test, `make e2e-kill` killed the scorer mid-replay with SIGKILL: 56,496 payments, 0 lost and 0 duplicates (seed 1796908329, commit 8eb2a69).
+The world was tuned for this demo. Its new rings carry the smallest of the volumes tried that the monitor caught by day 110 in a dry run ([ADR-011](docs/adr/011-postgres-retrain-queue.md)), so the demo shows that the loop works, not how soon it would notice a real change. The second model also learned from reported payments of the same two rings, so the 98.2% doesn't say how it would do on new ones. A script plays the validator, and it promotes the second model whatever the comparison shows.
 
-### The rolling update on kind
+Retraining alone wasn't enough. The first model uses the project's first set of features, and in an earlier run that retrained on the same set, recall on structuring only rose from 15.7% to 18.8% (commit 0729937). That retraining also had to count every recent unreported payment as legitimate, thousands of structuring payments among them. The second model now uses a revised set that caps account ages, as `make demo-m3` does, so its training can leave those payments out ([ADR-014](docs/adr/014-stationary-account-age.md)).
 
-A clean run of `make k8s-demo` (21 Dec 2026, commit 01eb125, rules only) rolled the scorer in 37.8 s while 145,946 payments replayed at 1,000 a second, with 0 lost and 0 duplicate decisions, an empty dead-letter topic and no scorer restarts; decisions paused for 3.1 s during the rollout. Three earlier passing runs (20 Dec, branch commit 4404fdb) gave the same counts, with rollouts of 37.9 to 43.7 s and pauses of 2.9 to 3.7 s, but ran while stray processes held most of the laptop's cores. The two tags are the same image, so the demo proves the rollout, not a code change ([ADR-015](docs/adr/015-kubernetes.md)).
+### Latency and throughput
 
-## Limitations
+`make load` sends payments to the scorer at a steady rate for 10 minutes and times each one from the moment it's sent until its decision arrives. These runs used the full world, with a promoted model deciding, which `make load` doesn't set up itself. One scorer with three threads read six partitions from a single Kafka broker, and the payments were evenly spaced. The six runs covered the world's first 17 days, starting from an empty state. Each rate runs three times (profiles `steady-500` and `steady-1000`, commit 57d83b2). The table shows the run with the middle 99th percentile, and the last column counts all three.
 
-These targets in the spec were missed, and the real numbers stand.
+| Payments a second | Median | 95th percentile | 99th percentile | 99th percentile, decision alone | Lost or repeated |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 57 ms | 85 ms | 107 ms | 0.2 ms | 0 of 900,000 |
+| 1,000 | 45 ms | 61 ms | 75 ms | 0.2 ms | 0 of 1,800,000 |
 
-- End-to-end latency: spec §9.7 asks for a p99 of 100 ms or less at a sustained 1,000 payments a second. The scorer reached 341 ms at the median `steady-1000` run and 261 ms at 500 a second (commit 97cb5df). Its two 100 ms reorder graces keep p50 near 240 ms, and no measured setting reached 100 ms while keeping feature mismatches under 0.1%. Closing the gap needs a decision on the graces, the topology or the target (PROGRESS Open 9).
-- No throughput knee: the `step` profile stops at the first step whose p99 passes 250 ms. Every run stopped at the first step, 250 a second, with first-step p99s of 303, 343 and 302 ms (commit 97cb5df), so the test found no knee and the scorer's saturation rate is unmeasured. It is at least 1,000 a second, because `steady-1000` lost nothing. Anirud chose to keep the 250 ms limit and record "no knee" (PROGRESS Open 10).
-- Reason codes: EXPL-002 asks that a held payment's reason codes agree with its top 3 SHAP features at least 60% of the time. Model v6 reached 12.8% on the full world, and 835 of the 2,000 held payments sampled had no model reason code at all. The warning doesn't block approval (PROGRESS Open 13).
-- Cross-platform dataset hash: the workbench requires the dataset it rebuilds to hash exactly as training recorded. `log1p`'s last bit differs between macOS on Apple silicon and x86_64 Linux, so a model trained on one and validated on the other would fail that check. Whether the Linux arm64 containers on this laptop agree with macOS wasn't measured (PROGRESS Open 24).
+The targets are 100 ms for the 99th percentile at 1,000 payments a second, and 5 ms for the decision alone, which runs from a payment's features to its decision. Both are met. The three runs at 1,000 a second gave 72, 75, and 77 ms. In the middle one, one payment in a thousand took more than 176 ms, and the slowest took 372.
 
-Other limits: full-world validation also warns on STAB-002, ROB-001 and ROB-002 (PROGRESS Open 13); the kind cluster has no champion model, no Prometheus and no Grafana, and no CI job runs the chart check or the Kubernetes demo; the trainer worker is never enabled in the cluster. [docs/threat-model.md](docs/threat-model.md) lists each security control's remaining risk.
+A second test, the profile `step`, starts at 250 payments a second and adds 250 every two minutes until the 99th percentile passes 250 ms, which is 2.5 times the target. The scorer passed at 3,250 a second in two of its three runs, and at 3,000 in the third. None of the 9,033,216 payments was lost or decided twice (commits 57d83b2 and 295fb0c).
 
-## A second model at Tier 2
+An earlier version took 341 ms (commit 97cb5df), because each payment waited 100 ms at two points in case an earlier one was still on its way. The scorer now tracks how far each of its tasks has read, so it knows when nothing earlier can arrive ([ADR-018](docs/adr/018-release-on-progress.md)).
 
-The workbench also validates `credit_default`, a mortgage default model. It uses the only real data in the project: Freddie Mac's public sample of loans it bought from 1999 on. The model scores files of loans in a batch and never scores live, and `rg-wb promote` refuses to deploy it.
+### Correctness
 
-It's rated medium for materiality and medium for complexity, which makes it Tier 2. It gets the same suite and the same report as the fraud model, without the robustness and latency tests that Tier 1 adds. Two more tests don't apply, because they need the Java scorer. A scorecard is the champion and a gradient boosting model is the challenger. [ADR-016](docs/adr/016-credit-default-model.md) has the design, the data's terms and its limits.
+`make e2e` sent 56,619 payments, then 566 duplicates and 56 malformed messages. Every payment got exactly one decision, and every malformed message went to the dead-letter topic, which keeps what the scorer can't read. `make e2e-kill` stopped the scorer with SIGKILL partway through 56,708 payments and started it again five seconds later. No decision was lost or repeated. Decisions paused for 17 to 20 seconds in two runs, because Kafka waits 10 seconds before it gives up on a missing scorer.
 
-`make demo-m10` trains and validates both versions. It needs files that only you can download, because Freddie Mac asks you to sign in and accept its terms. The results aren't in this README, because the terms limit how they can be published.
+On the kind cluster, replacing both scorers one at a time during 145,844 payments lost and repeated nothing either, with a pause of 1.5 seconds. Killing one of two scorers holds up the other one too: for 10 seconds on the cluster, and for 11 and 12 in two runs outside it. All of these runs used the scorer from commit 723b221.
 
-## Status
+The live features also match a separate Python reference, which the training code is tested against too. `make parity` runs 50,000 payments through the scorer's code in order, without Kafka, and none of the 25 features differ (commit 723b221). On the running stack, with six partitions, the scorer can meet payments out of order, so it holds each one until nothing earlier can still be on its way, or until a time limit passes ([ADR-018](docs/adr/018-release-on-progress.md)). Nine comparisons of 50,000 payments there found no wrong feature (commits e964ec3, 5d4715a, and 5276c11). Neither did the tests that restarted or killed the scorer partway through, or sent all 50,000 at once (one run each, commit 723b221).
 
-Milestones M0 to M8 are done: bootstrap, the walking skeleton, the synthetic world, the offline model, online scoring, the validation workbench, the approval gate and registry, load and observability, and monitoring with the challenger loop. M9 (Kubernetes and final polish) is done: the Helm chart and kind cluster, the rolling-update demo, CI green on `main`, the runbook and threat model, and the definition-of-done run with the full demo from a clean clone (PROGRESS has the final summary). M10 adds a second, lower-tier model to the workbench: a mortgage default model trained on Freddie Mac loan data, for batch use only (see [A second model at Tier 2](#a-second-model-at-tier-2)). [PROGRESS.md](PROGRESS.md) is the build log.
+### Reason codes
+
+To explain a held payment, the scorer scores it again with one feature at a time set to a typical legitimate value, and names the features that raised the score most ([ADR-017](docs/adr/017-reason-codes-by-swapping-one-value.md)). The workbench compares those reasons with SHAP, a standard but slower way to explain a score. On 2,000 held test payments, 98.9% of the reasons given were also among SHAP's top three, and no payment went without one (commit 1afad34). That figure is easy to reach: giving every payment the same reason, `QUIET_PAYEE` (the payee rarely receives money), would score 99.45%. The overlap between the two lists, which also counts the reasons that the scorer missed, is 88.1%. The method was chosen while looking at this same test week, so these aren't blind results.
+
+## Known limits
+
+- The simulator's fraud is simpler than real fraud, so none of the detection results predict how a model would do at a bank.
+- About one in 23 payments that the model holds is reported fraud. The rest would be reviews of legitimate payments, or of fraud that nobody reported.
+- The model passed validation with two warnings still open ([PROGRESS.md](PROGRESS.md), Open 13). A risky word in a payment's message raises its score sharply. Adding one to every test payment would change nearly 15 times as many decisions as there were holds, though only about two payments in 100,000 have one. And for four features, the score moves on average the opposite way from what was expected. Two of them matter most to the model: how many people paid the payee that day, and the amount.
+- The monitor asks for a new model only once fraud reports show the loss. In the drift demo that took 10 simulated days, and the new model took over after 19. The monitor's check on the model's scores never reached its limit there. Its check on the features was over its limit on all 35 days that the first model was live, 15 of them before the new fraud began, because some features grow with the age of the simulated world and others differ at weekends. Those findings don't start a retraining.
+- The scorer expects each Kafka partition's payments in time order, as the simulator sends them. With several senders, a late payment could get wrong features ([ADR-018](docs/adr/018-release-on-progress.md)).
+- The latency target is met over 10 minutes at 1,000 payments a second, but not everywhere. The step test's two-minute stretches at that rate gave 72 to 113 ms. At 500 a second the 99th percentile was 107 ms, and in the step test's two minutes at 250, the slowest rate measured, it was 135 to 147 ms, because a payment waits until all of the scorer's tasks have read past it, and that takes longer when payments are further apart. A busy laptop is worse: with an Android emulator running beside the scorer, it once reached 15 seconds (commit e964ec3).
+- When a scorer dies, payments wait 10 to 20 seconds for a decision, which is long for an instant payment, and nothing decides them in the meantime.
+- Kafka runs as one broker with one copy of each topic, so the latencies include no replication, and nothing here shows what happens when a broker is lost. The runs also don't show how latency changes as the scorer's state grows.
+- The kind cluster runs the rules without a model, and it has no Prometheus or Grafana.
+- An identity is a name on the command line, and nothing checks who typed it. Kafka, `registry-api`, and the scorer accept any caller on the laptop. One person played every role in this project ([threat model](docs/threat-model.md)).
+
+## A second model, on real loan data
+
+The workbench also validates `credit_default`, a mortgage default model at a lower risk tier. It never scores live. It's trained on Freddie Mac's public loan sample, the only real data in the project ([ADR-016](docs/adr/016-credit-default-model.md)), and you have to download the files yourself, because Freddie Mac asks for a sign-in and for its terms to be accepted. Then `make demo-m10` trains and validates the model. This README leaves out its results, including whether the model passed. [PROGRESS.md](PROGRESS.md) has them.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `java/scorer` | The scorer: Spring Boot, Kafka Streams, and ONNX Runtime |
+| `py` | The Python workspace: simulator, features, training, workbench, monitor, and registry API |
+| `contracts` | JSON schemas, the pacs.008 schema, features, rules, reason codes, and samples that both languages test against |
+| `deploy` | Docker Compose, the Helm chart, and the kind cluster |
+| `sim/configs` | The simulated worlds |
+| `scripts`, `bench` | Demos, end-to-end tests, load tests, and their results |
+
+## Documentation
+
+- [RAILGUARD_SPEC.md](RAILGUARD_SPEC.md) is the specification the project was built to.
+- [docs/adr](docs/adr) has the 18 design decision records (ADRs) and what each decision costs.
+- [docs/runbook.md](docs/runbook.md) covers starting, stopping, and resetting both stacks, and fixes for known failures.
+- [docs/threat-model.md](docs/threat-model.md) lists the threats, the tests that cover them, and the risk that remains.
+- [PROGRESS.md](PROGRESS.md) is the build log: what was done, measured, and left open.
+
+## Licence and data
+
+No licence has been chosen for the code yet, so all rights are reserved. The pacs.008 schema is SWIFT's and has its own [terms](contracts/iso20022/README.md#licence). The repository holds no loan data and no model trained on it.

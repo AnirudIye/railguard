@@ -16,7 +16,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 
 - **Exactly-once v2.** Kafka Streams runs with `processing.guarantee=exactly_once_v2`. Consumed offsets, state-store changelogs and output records commit in one transaction, so a crash can't produce a duplicate or lost decision.
 - **UETR dedupe.** A persistent RocksDB key-value store, `uetr-seen`, maps each UETR to its event time and is backed by a compact changelog. A UETR already in the store is dropped and counted in `railguard_duplicates_dropped`.
-  - A punctuator running on stream time, every simulated hour, deletes entries more than 7 days older than stream time.
+  - Once a simulated day (every simulated hour until 21 Dec 2026), a scan deletes the entries that are more than 7 days old. It takes the time from the middle date of every 1,001 payments on the partition. Kafka Streams' own stream time is the latest date it has seen, and until 22 Dec 2026 that set the scan: one payment dated 2999 made its partition forget every UETR, and no scan ran after it.
   - There are no windowed stores: their changelogs use time-based deletion, which breaks on simulated timestamps (ADR-002).
 - **Rejections never crash the stream.** Values are read as raw bytes, so deserialization can't fail, and every problem becomes a DLQ record inside the topology.
 - **DLQ classification order.** The first failing check decides the code:
@@ -35,7 +35,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | Amount isn't digits with at most 2 decimals, is zero, or overflows `long` cents | PARSE_ERROR |
 | 11 | A Railguard-required field is missing or out of format | PARSE_ERROR |
 
-  - Rule 11 covers InstrId, TxId, the names, and the fictional account and agent formats, plus a `CreDtTm` with no UTC offset.
+  - Rule 11 covers InstrId, TxId, the names, and the fictional account and agent formats, plus a `CreDtTm` with no UTC offset or outside the years 1970 to 9999 in UTC.
   - The UETR checks run before the XSD, because the XSD's own UETR pattern would otherwise turn every bad UETR into `XSD_INVALID`.
   - A negative amount fails the XSD (minimum 0).
   - A 3-decimal or zero amount passes the XSD, so the scorer rejects it itself (zero amount confirmed by Anirud, 30 Nov 2026).
@@ -57,7 +57,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 
 - **Dedupe is per partition.** The input is keyed by debtor account, so a reused UETR arriving under a different debtor key lands in another partition's store and isn't caught. Real resends keep the debtor, so this is accepted and listed here as a known limit.
 - **Changelog restore is tested.** `ScorerKafkaIntegrationTest` restarts the scorer with an empty local state directory and checks that a duplicate is still dropped. A check that disables the changelog makes that test fail.
-- **Eviction cost at full scale is unmeasured.** Eviction scans the whole store every simulated hour. At full-world scale, about 1.3M UETRs over 7 days, that may be slow at maximum replay speed. M7 measures it.
+- **Each eviction reads the whole store on the stream thread.** M7 measured a p99 of 85 to 89.5 ms a scan at about 1.2 million entries (2901c1e, synthetic data, Apple M5 Pro, Colima 8 CPUs and 10 GiB, 1,000 payments a second). The scan ran every simulated hour then, and a replay at that rate passes an hour in seconds, so a 10-minute run made 406 to 521 scans. Once a simulated day makes 24 times fewer, and a UETR is remembered for 7 to 8 days instead of 7 days and up to an hour. A scan still grows with the store. A rail with many more than a million payments a week would need its entries grouped by day, so that a day can be dropped without a scan.
 - **Commit interval and latency (gap G4).** Spec §9.7 measures end-to-end latency from `rg-sent-at` to `decided_at_wall`. In M1's single sub-topology, the input comes from a non-transactional producer, so the commit interval enters only indirectly. M4's two repartition hops each wait for the previous transaction to commit, so expect the interval to matter much more there.
 
   Measured on 30 Nov 2026 on the dev laptop (Apple M5 Pro, Colima VM with 8 CPUs and 10 GiB), 3 stream threads, 6 inbound partitions. One dev sim-day was replayed at a steady 200 payments/s, one run per setting, M1 code at commit ac709a3. This is an early signal, not a claim:
@@ -77,11 +77,11 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
 | 10 | 100 ms | 245 ms | 686 ms | 1,317 ms | 1,503 ms |
 
-  The scorer has defaulted to 10 ms since M4, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms is missed at every setting.
+  The scorer has defaulted to 10 ms since M4, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms was missed at every setting then. ADR-018 later lowered the default to 5 ms and met the target (75 ms at the median `steady-1000` run on the same laptop, 57d83b2).
 
   M7's latency sweeps (ADR-010) measured a 10 ms commit at commits d2faa87 (9 Dec 2026), d0e6dcb and f2f6ace (both 10 Dec 2026). They measured a 5 ms commit at graces of 30 and 50 ms (d0e6dcb), with the 50 ms grace repeated at f2f6ace, and a 2 ms commit at a 50 ms grace only (d0e6dcb). All used synthetic data on the same laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB), the `sweep` profile (1,000 payments a second for 180 s) and rules-only decisions.
 
-  The 10 ms default stays, with its 100 ms grace. That setting gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace).
+  The 10 ms default stayed until ADR-018 (21 Dec 2026), which halved it: payments no longer wait out the grace, so the commit interval is a larger part of what's left. With the 100 ms grace, 10 ms gave p99 279 ms (d2faa87), 265 ms (d0e6dcb) and 268 ms (f2f6ace).
 
   At a 50 ms grace, the mismatch on the 50,000-payment slice was:
   - with a 5 ms commit, 16 payments with a feature off (0.032%, d0e6dcb), but 99 (0.198%, f2f6ace) on the repeat, which is over the 0.1% limit;

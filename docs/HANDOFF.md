@@ -8,16 +8,26 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 
 - `RAILGUARD_SPEC.md`: the binding spec. Section numbers (§) below refer to it.
 - `PROGRESS.md`: the log. Each milestone's entry, the answers Anirud gave (including the M9 decisions), and the numbered "Open" list.
-- `docs/adr/`: decisions 001 to 016. `docs/demo-script.md`: the drift demo and its measured runs.
+- `docs/adr/`: decisions 001 to 018. `docs/demo-script.md`: the drift demo and its measured runs.
 - `docs/superpowers/plans/`: one plan per milestone. M0 to M8 and the features.v2 follow-up are done and merged. M9's plan: `docs/superpowers/plans/2026-12-20-railguard-m9.md`. M10's: `docs/superpowers/plans/2026-12-21-railguard-m10.md`.
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_credit`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
 
-## Where things stand (updated 21 Dec 2026)
+## Where things stand (updated 23 Dec 2026)
 
 - M9 is done and merged: Tasks 1 to 10 and the final review's fixes. `make demo-smoke` passes on the doubled smoke world (Open 25 closed), and `make k8s-demo` passed after the chart changes.
-- M10 is built, independently reviewed and merged into `main` (5d977c4). The workbench part works; both final credit models failed validation and were rejected (PROGRESS, "M10 Credit default model"; Open 26).
-- Open items to know about: 9 (p99 latency misses 100 ms), 10 (no knee in the step test), 13 (EXPL-002 below its bar), 24 (the dataset hash differs between macOS and x86_64 Linux).
+- M10 is built, independently reviewed and merged into `main` (5d977c4). The workbench part works; both final credit models failed validation and were rejected, and the two approved before them are retired (PROGRESS, "M10 Credit default model"; Open 26).
+- Branch `open-items` is merged into `main` (23 Dec 2026), after GitHub's workflows and `e2e` passed on it. It fixes most of the open items, among them the p99 latency (9), the step test's knee (10), the reason codes (13) and the dataset hash (24), and it has the finished README. PROGRESS's 22 Dec 2026 entry has the results, and its Open list says what each item's state is.
+
+No milestone or task is open. Before you start something new:
+
+1. The main inventory has been at migration 0004 since 23 Dec 2026, so a checkout from before this merge can't open it. The export from before the upgrade is `data/backups/inventory-2026-12-23-before-0004.dump` (git-ignored). To upgrade another stack that has payments in it, stop the replay, wait until every payment has a decision, and then run `make up`, which replaces the monitor and the scorer together.
+2. After any more code changes, run the checks again: `make check`, `make py-test`, `make java-test`, `make parity`, `make e2e`, `make e2e-kill` and `make k8s-demo`. They all passed at 723b221, the last commit that changes what the scorer does. Give the compose ones a second stack (runbook, "Use a separate stack") so that the main inventory stays.
+3. `make load` and `make demo` take 2.5 and 2.9 hours. They need AC power, a laptop with nothing else running (an Android emulator spoiled one sweep) and 55 to 70 GB of Docker's disk free (runbook).
+
+Anirud also decides whether EXPL-002 needs a bound on the overlap, because answering one code every time scores 99.5% on the main model (v8's) and 99.95% on v9. The scorer goes on trusting a payment's own date and time, by Anirud's decision (Open 27). Before the repository goes public, it needs a licence for the code, one more look at the licence of SWIFT's schema (Open 3), a check of PROGRESS's credit results against Freddie Mac's terms, and a decision on the e-mail address and private paths in PROGRESS and the plans.
+
+The logs of the long runs, the reviews and the scripts are in `data/open-items/` on Anirud's laptop (git-ignored).
 
 ## Rules that bind every agent
 
@@ -34,7 +44,7 @@ Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `
 ## Running things
 
 - `make bootstrap` once per clone (it copies `.env.example` to `.env`). `make check`, `make py-test` (about 5 min, needs Docker for Testcontainers), `make java-test`.
-- `make up` / `make down` start and stop the compose stack. `make e2e` and `make e2e-kill` are the end-to-end and kill tests (each about 10 min).
+- `make up` / `make down` start and stop the compose stack. `make e2e` and `make e2e-kill` are the end-to-end and kill tests (each about 2.5 min once the images are built).
 - Colima runs Docker: `colima start` if `docker ps` fails. Colima mounts only `$HOME`, so clones must live under `/Users/anirud`.
 - WeasyPrint PDFs need `UV_ENV_FILE=deploy/macos-uv.env` outside `make`.
 - Heavy runs (full demo, load tests) need AC power: check `pmset -g batt` and stop if it says Battery.

@@ -68,7 +68,7 @@ objectstore:
 scorer:
   replicas: 2
   # Exactly-once commit interval (ADR-008) and reorder grace (ADR-010), compose's defaults.
-  commitIntervalMs: 10
+  commitIntervalMs: 5
   reorderGraceMs: 100
 
 monitor:

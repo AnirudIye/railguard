@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
 import com.railguard.scorer.features.FeatureSpec;
-import com.railguard.scorer.features.FeatureVector;
+import com.railguard.scorer.model.LoadedModel;
 import com.railguard.scorer.model.ModelMeta;
 import com.railguard.scorer.model.ReasonCodes;
 import java.io.ByteArrayOutputStream;
@@ -75,22 +75,34 @@ class CliTest {
     assertThat(enumCodes).contains("AMOUNT_HIGH");
     List<String> lines = Files.readAllLines(out);
     int withReasons = 0;
-    for (int i = 0; i < lines.size(); i++) {
-      JsonNode line = JSON.readTree(lines.get(i));
-      ModelMeta.Golden golden = meta.goldenVectors().get(i);
-      assertThat(line.get("uetr").asString()).isEqualTo(golden.uetr());
-      List<String> reasons = new ArrayList<>();
-      line.get("reasons").values().forEach(r -> reasons.add(r.asString()));
-      FeatureVector v =
-          new FeatureVector(
-              spec, golden.features().stream().mapToDouble(Double::doubleValue).toArray());
-      assertThat(reasons)
-          .hasSizeLessThanOrEqualTo(3)
-          .isSubsetOf(enumCodes)
-          .isEqualTo(ReasonCodes.from(List.of(), v, meta.reasonReference(), spec));
-      withReasons += reasons.isEmpty() ? 0 : 1;
+    try (LoadedModel model = LoadedModel.load(Path.of(MODEL), Path.of(META), spec)) {
+      for (int i = 0; i < lines.size(); i++) {
+        JsonNode line = JSON.readTree(lines.get(i));
+        ModelMeta.Golden golden = meta.goldenVectors().get(i);
+        assertThat(line.get("uetr").asString()).isEqualTo(golden.uetr());
+        List<String> reasons = new ArrayList<>();
+        line.get("reasons").values().forEach(r -> reasons.add(r.asString()));
+        assertThat(reasons)
+            .hasSizeLessThanOrEqualTo(3)
+            .isSubsetOf(enumCodes)
+            .isEqualTo(ReasonCodes.ofModel(Cli.modelInput(golden.features(), spec, spec), model));
+        withReasons += reasons.isEmpty() ? 0 : 1;
+      }
     }
-    assertThat(withReasons).isPositive(); // the top-scored golden vectors are unusual somewhere
+    assertThat(withReasons).isPositive(); // something raised the top-scored golden vectors
+  }
+
+  @Test
+  void parityFailsAScoreThatCantBeCompared() throws Exception {
+    ObjectNode meta = (ObjectNode) JSON.readTree(Files.readString(Path.of(META)));
+    ((ObjectNode) meta.get("golden_vectors").get(0)).put("raw", Double.NaN);
+    Path nan = tmp.resolve("model_meta.json");
+    Files.writeString(nan, JSON.writeValueAsString(meta));
+    String out = tmp.resolve("o.jsonl").toString();
+    String[] args = {
+      "parity", "--model", MODEL, "--meta", nan.toString(), "--golden", "--out", out
+    };
+    assertThat(Cli.run(args)).isEqualTo(1);
   }
 
   /**
@@ -144,11 +156,11 @@ class CliTest {
   void parityGivesAV2ModelAFixtureRowWithCappedAges() {
     FeatureSpec v1 = FeatureSpec.load();
     List<Double> row = new ArrayList<>(java.util.Collections.nCopies(FeatureSpec.SIZE, 30.0));
-    float[] v2 = Cli.modelInput(row, v1, FeatureSpec.load("v2"));
+    float[] v2 = Cli.modelInput(row, v1, FeatureSpec.load("v2")).asFloats();
     assertThat(v2[v1.index("dbt_age_days")]).isEqualTo(14.0f);
     assertThat(v2[v1.index("cdt_age_days")]).isEqualTo(14.0f);
     assertThat(v2[v1.index("amount_log")]).isEqualTo(30.0f);
-    assertThat(Cli.modelInput(row, v1, v1)[v1.index("dbt_age_days")]).isEqualTo(30.0f);
+    assertThat(Cli.modelInput(row, v1, v1).get("dbt_age_days")).isEqualTo(30.0);
   }
 
   @Test

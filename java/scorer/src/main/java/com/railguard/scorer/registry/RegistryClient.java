@@ -18,8 +18,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Asks registry-api for the champion and shadow and downloads a version's metadata and ONNX bytes.
- * 404 on a deployment call is "none"; a refused connection, a timeout, a 5xx, an unexpected status
- * or a body that isn't the JSON promised is {@link RegistryUnavailableException}, never "none".
+ * 404 on a deployment call is "none"; a refused connection, a timeout, a 5xx, an unexpected status,
+ * a body that isn't the JSON promised or an answer about another model or version is {@link
+ * RegistryUnavailableException}, never "none".
  */
 // Not final: ModelSyncTest fakes registry-api by overriding the four calls.
 public class RegistryClient {
@@ -29,12 +30,15 @@ public class RegistryClient {
   private final HttpClient http;
   private final String base;
   private final String name;
+  private final String model; // the model's path, its name encoded
   private final Duration timeout;
 
   public RegistryClient(URI base, String modelName, Duration timeout) {
     this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
     this.base = base.toString().replaceAll("/+$", "");
-    this.name = URLEncoder.encode(modelName, StandardCharsets.UTF_8).replace("+", "%20");
+    this.name = modelName;
+    this.model =
+        "/models/" + URLEncoder.encode(modelName, StandardCharsets.UTF_8).replace("+", "%20");
     this.timeout = timeout;
   }
 
@@ -47,40 +51,50 @@ public class RegistryClient {
   }
 
   public VersionMeta meta(int version) throws RegistryUnavailableException {
-    String path = "/models/" + name + "/versions/" + version + "/meta";
+    String path = model + "/versions/" + version + "/meta";
     byte[] body = get(path).orElseThrow(() -> new RegistryUnavailableException("404 for " + path));
     try {
       JsonNode node = JSON.readTree(body);
-      return new VersionMeta(
-          text(node, "model_name"),
-          number(node, "version"),
-          text(node, "status"),
-          text(node, "artifact_sha256"),
-          JSON.writeValueAsBytes(object(node, "meta")));
+      VersionMeta m =
+          new VersionMeta(
+              text(node, "model_name"),
+              number(node, "version"),
+              text(node, "status"),
+              text(node, "artifact_sha256"),
+              JSON.writeValueAsBytes(object(node, "meta")));
+      if (!m.modelName().equals(name) || m.version() != version) {
+        throw new RegistryUnavailableException(
+            "answer about " + m.modelName() + " v" + m.version() + " from " + path);
+      }
+      return m;
     } catch (JacksonException e) {
       throw new RegistryUnavailableException("unreadable body from " + path, e);
     }
   }
 
   public byte[] artifact(int version) throws RegistryUnavailableException {
-    String path = "/models/" + name + "/versions/" + version + "/artifact";
+    String path = model + "/versions/" + version + "/artifact";
     return get(path).orElseThrow(() -> new RegistryUnavailableException("404 for " + path));
   }
 
   private Optional<Deployment> deployment(String slot) throws RegistryUnavailableException {
-    String path = "/models/" + name + "/" + slot;
+    String path = model + "/" + slot;
     Optional<byte[]> body = get(path);
     if (body.isEmpty()) {
       return Optional.empty();
     }
     try {
       JsonNode node = JSON.readTree(body.get());
-      return Optional.of(
+      Deployment d =
           new Deployment(
               text(node, "model_name"),
               number(node, "version"),
               text(node, "status"),
-              text(node, "artifact_sha256")));
+              text(node, "artifact_sha256"));
+      if (!d.modelName().equals(name)) {
+        throw new RegistryUnavailableException("answer about " + d.modelName() + " from " + path);
+      }
+      return Optional.of(d);
     } catch (JacksonException e) {
       throw new RegistryUnavailableException("unreadable body from " + path, e);
     }

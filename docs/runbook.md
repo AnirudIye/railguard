@@ -28,7 +28,7 @@ make down
 
 ### Reset data
 
-Each reset deletes Docker volumes of compose project `railguard`. Every clone on this laptop shares that project, so a reset in one clone empties the stack of all of them. Run `make up` after any reset.
+Each reset deletes Docker volumes of compose project `railguard`, without asking. Every clone on this laptop shares that project, so a reset in one clone empties the stack of all of them. To keep your data, [use a separate stack](#use-a-separate-stack). Run `make up` after any reset.
 
 | Command | Deletes | Keeps |
 | --- | --- | --- |
@@ -38,18 +38,35 @@ Each reset deletes Docker volumes of compose project `railguard`. Every clone on
 
 Several targets reset on their own. `make e2e`, `make e2e-kill`, `make demo-m2`, `make demo-m4`, and `make demo-m5` empty the inventory first; `make demo-m6` empties the inventory and Kafka; `make load` empties Kafka; `make demo` and `make demo-smoke` empty both.
 
+### Use a separate stack
+
+Set `COMPOSE_PROJECT_NAME` to give a command its own containers and volumes, so that a demo or test that empties the inventory leaves yours alone. Both stacks use the same ports, so stop yours first.
+
+Don't do this in a checkout from before commit 7889149. Its resets delete the `railguard` volumes whatever name you give, so they would empty your own inventory.
+
+```bash
+make down
+COMPOSE_PROJECT_NAME=railguard-lab RG_REPORTS_DIR=data/lab-reports make demo-m5
+COMPOSE_PROJECT_NAME=railguard-lab make reset
+make up
+```
+
+The third command deletes the separate stack and its volumes. Without the variable, it deletes yours.
+
+The two stacks still share the folders `artifacts/`, `data/runs/` and `reports/`. A new inventory numbers its validation runs from 1 again, so it would write over older reports of the same version. `RG_REPORTS_DIR` sends its reports to another folder.
+
 ### Run the demos and tests
 
 [README.md](../README.md) lists every demo. The long ones:
 
 | Command | Time on this laptop | Notes |
 | --- | --- | --- |
-| `make e2e` | about 10 minutes | Count checks on a fresh 3-day world, then the approval gate |
-| `make e2e-kill` | about 10 minutes | Kills the scorer mid-replay and checks for lost or duplicate decisions |
-| `caffeinate -i make load` | about 70 minutes, up to about 3 hours | The logged load profiles; refuses to start on battery ([bench/README.md](../bench/README.md)) |
+| `make e2e` | about 3 minutes, and up to 10 when the images have to be built | Count checks on a fresh 3-day world, then the approval gate |
+| `make e2e-kill` | the same | Kills the scorer mid-replay and checks for lost or duplicate decisions |
+| `caffeinate -i make load` | about 2.5 hours at 57d83b2 | The logged load profiles; refuses to start on battery, and needs 55 GB of Docker's disk free ([bench/README.md](../bench/README.md)) |
 | `make demo-m10` | about 5 minutes (Apple M5 Pro) | The batch credit model at Tier 2; needs the Freddie Mac files in `data/freddie/raw/` and deletes nothing |
-| `make demo-smoke` | about 35 minutes (2,090 s at 1239d35) | The drift story on a small world |
-| `caffeinate -is make demo` | 3 hours 16 minutes from a clean clone at 9141cf0 | The full drift story; Docker volumes peaked at 61.4 GB ([demo-script.md](demo-script.md)) |
+| `make demo-smoke` | about 35 minutes (2,042 s at 2a795fd) | The drift story on a small world |
+| `caffeinate -is make demo` | 2 hours 53 minutes at a5e0e99 | The full drift story; needs 70 GB of Docker's disk free, or 55 GB with half of Kafka's default limit ("The disk fills with changelogs", below) ([demo-script.md](demo-script.md)) |
 
 ## Kind
 
@@ -64,7 +81,7 @@ make k8s-up
 
 `make k8s-up` refuses to start while any compose container runs. On the first run it creates the cluster `railguard` from `deploy/kind/cluster.yaml`, builds the four Railguard images and loads them and the upstream images into the worker node, so no pod pulls from Docker Hub. It then installs the chart's infrastructure (Kafka, Postgres, SeaweedFS and their hook jobs), migrates the inventory from the host through `kubectl port-forward svc/postgres 15432:5432`, and upgrades the release with the applications. Don't install the chart in one step with the applications on: `kafka-topics` is a post-install hook, so `helm install --wait` waits for a scorer that can't become Ready without its topics. It took 142 s from no cluster on this laptop (ADR-015, branch commit 4404fdb, measured while stray processes held most of the CPU, so an upper figure).
 
-Run again on a running cluster, `make k8s-up` rebuilds and reloads the images and changes no pod; it took 46 to 47 s. The rebuilt images keep the tags `k8s-1` and `k8s-2`, so the running pods keep the old code, and the next pod restart (a liveness failure, an eviction) starts the new code. After a code change, run `make k8s-down` before `make k8s-up`, or the two scorer pods can run different code. Everything lives in the namespace `railguard` and the kubectl context `kind-railguard`:
+Run again on a running cluster, `make k8s-up` rebuilds and reloads the images and changes no pod; it took 46 to 47 s. The rebuilt images keep the tags `k8s-1` and `k8s-2`, so the running pods keep the old code, and the next pod restart (a liveness failure, an eviction) starts the new code. After a code change, run `make k8s-down` before `make k8s-up`, or the two scorer pods can run different code. A scorer from before [ADR-018](adr/018-release-on-progress.md) stops when it reads a newer one's progress records. Everything lives in the namespace `railguard` and the kubectl context `kind-railguard`:
 
 ```bash
 kubectl --context kind-railguard -n railguard get pods
@@ -141,7 +158,7 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 - Symptom: Kafka stops with "No space left on device".
 - Cause: Kafka never compacts the segment it's writing. At Kafka's default 1 GiB segment, most changelog partitions were one uncompacted segment, and a full replay's changelogs took about 40 GB of Colima's 98 GB disk.
-- Fix: the scorer's changelogs now use 64 MiB segments and 1-hour tombstone retention (`ScorerTopology.CHANGELOG_CONFIG`), but Streams applies those settings only when it creates a changelog. On a stack older than that change, run `make kafka-reset`, then `make up`. A full demo needs about 61 GB of Docker volume.
+- Fix: the scorer's changelogs now use 64 MiB segments and 1-hour tombstone retention (`ScorerTopology.CHANGELOG_CONFIG`), but Streams applies those settings only when it creates a changelog. On a stack older than that change, run `make kafka-reset`, then `make up`. A full demo needs about 61 GB of Docker volume. With `SIM_TOPIC_RETENTION_BYTES=536870912` in `.env` before `make up`, half the default, it used about 50 GB (a5e0e99). Don't go much lower: Kafka deletes payments that the scorer hasn't read once a partition holds more than the limit, and three days of the full world take about 170 MB of a hop partition.
 - Reference: PROGRESS Open 22, [ADR-002](adr/002-json-on-kafka.md).
 
 ### The laptop sleeps on battery
@@ -151,12 +168,46 @@ Each failure below happened at least once on this laptop, except the inotify one
 - Fix: plug in and run long targets under `caffeinate -i` (`caffeinate -is` for the full demo). Check the power source with `pmset -g batt`. `rg-load run` refuses to start on battery.
 - Reference: PROGRESS M5 entry, PROGRESS M8 entry, [ADR-013](adr/013-load-measurement.md).
 
+### Features are wrong after an upgrade
+
+- Symptom: after you move from a commit before 38e62e2 in the middle of a replay, features that look at a payee's money in, such as `dbt_in_sum_log_1h`, are wrong, most of them for the next simulated day.
+- Cause: the newer scorer expects records that the older one didn't send for the payments it was still working on. No decision is lost or repeated.
+- Fix: stop the replay and wait until every payment has a decision before you start the newer scorer. If it already happened, run `make kafka-reset`, then `make up`, and replay from the start.
+- Reference: [ADR-018](adr/018-release-on-progress.md).
+
 ### No PDF validation report
 
 - Symptom: `rg-wb validate` writes `report.html` but no `report.pdf`, or importing WeasyPrint raises `OSError`.
 - Cause: WeasyPrint needs pango, and uv finds Homebrew's libraries only through `UV_ENV_FILE`.
 - Fix: `brew install pango`, then run `rg-wb` through `make`, which sets `UV_ENV_FILE=deploy/macos-uv.env` on macOS, or set that variable yourself. A bare `uv run` still writes HTML only.
 - Reference: PROGRESS Open 11, [ADR-001](adr/001-monorepo.md).
+
+### A version stays in validation
+
+- Symptom: `rg-wb validate` stops with an error, and `rg-wb version show` says `IN_VALIDATION`.
+- Cause: the run couldn't finish, for example because the model's files changed or its world folder is gone. `rg-wb audit tail` shows the reason in a `validation.error` row.
+- Fix: put the files back and run `rg-wb --as anirud.validator validate <model> <version>` again, or give up on the version with `rg-wb --as anirud.validator reject <model> <version> --reason "..."`.
+- Reference: spec §10.4.
+
+### Decisions pause after a scorer is killed
+
+- Symptom: a scorer is killed instead of stopped, and decisions stop for 10 to 20 seconds.
+- Cause: Kafka waits 10 seconds before it gives a missing scorer's partitions to another one, which then has to load their state. No scorer in the group can commit until then, so a second scorer stops deciding too.
+- Fix: wait. The scorer catches up and loses nothing. To shorten the pause, stop a scorer with `docker stop` or `make down`, which hands its partitions over at once. If decisions stay slow and the scorer logs `can't see what is unread`, it can't reach Kafka, so check the broker.
+- Reference: [ADR-008](adr/008-exactly-once-and-uetr-dedupe.md), [ADR-018](adr/018-release-on-progress.md).
+
+### An older scorer stops on the hop topics
+
+- Symptom: after you go back to a commit before 38e62e2, the scorer turns unhealthy and logs a deserialization error or a `BufferUnderflowException`.
+- Cause: newer scorers send kinds of records to the hop topics that older ones can't read.
+- Fix: start the newer scorer again, and it carries on without losing a payment. An older checkout can't open the inventory either, as the next entry says.
+- Reference: [ADR-018](adr/018-release-on-progress.md).
+
+### An older checkout can't open the inventory
+
+- Symptom: `make up` stops with `Can't locate revision identified by '0004'`.
+- Cause: a newer checkout migrated the inventory. Every clone on the laptop shares its volumes, and an older one doesn't know the new migration.
+- Fix: go back to the newer checkout. Don't run the older one under another project name, because [its resets would still delete your inventory](#use-a-separate-stack).
 
 ### registry-api answers 503 and the scorer starts rules-only
 
@@ -167,7 +218,7 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 ### Port 9094 is taken
 
-- Symptom: `make k8s-up` exits with "run make down first: the compose stack and the cluster don't both fit in the VM, and both use port 9094".
+- Symptom: `make k8s-up` exits with "run make down first (with the stack's COMPOSE_PROJECT_NAME, if it has one): the compose stack and the cluster don't both fit in the VM, and both use port 9094".
 - Cause: compose's Kafka and the cluster's NodePort mapping both publish `127.0.0.1:9094`, and the VM can't hold both stacks.
 - Fix: `make down` before `make k8s-up`, or `make k8s-down` before `make up`.
 - Reference: [ADR-015](adr/015-kubernetes.md), "Cluster".

@@ -4,6 +4,7 @@ rg-train run (spec 8.8, 9.5, 10.6 PAR-001 and DOC-001; M3 plan D6, D7)."""
 import hashlib
 import json
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import onnxruntime as ort
@@ -13,10 +14,12 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from typer.testing import CliRunner
 
 from rg_common.contracts import CONTRACTS_DIR
-from rg_common.features import load_feature_spec
+from rg_common.features import load_feature_spec, load_reason_codes
+from rg_common.models import ReasonCode
 from rg_train import run as run_module
 from rg_train.calibration import CalibrationTable, calibrate, fit_calibration, hold_threshold
 from rg_train.cli import app
+from rg_train.codes import swap_contributions, top_codes
 from rg_train.dataset import Dataset, build_dataset
 from rg_train.export import (
     export_onnx,
@@ -117,6 +120,85 @@ def test_reason_reference_excludes_sentinels() -> None:
     for r in reference:
         assert r["reason_code"] == spec[r["name"]].reason_code
         assert r["direction"] == spec[r["name"]].expected_direction
+
+
+def test_the_reason_table_names_known_features_and_codes() -> None:
+    schema = json.loads((CONTRACTS_DIR / "schemas" / "decision.v1.schema.json").read_text())
+    allowed = set(schema["properties"]["reasons"]["items"]["enum"])
+    assert allowed == set(get_args(ReasonCode))
+    table = load_reason_codes()
+    assert set(table) < set(load_feature_spec().names)  # the two with no code aren't listed
+    for name, rule in table.items():
+        assert {rule.above, rule.below, rule.missing} - {None} <= allowed, name
+        assert rule.at_least is None or rule.above, name
+        assert rule.at_most is None or rule.below, name
+
+
+@pytest.mark.parametrize(
+    ("feature", "code", "last", "past"),
+    [
+        ("dbt_amount_ratio_median", "AMOUNT_VS_HISTORY", 2, 1.99),  # twice the usual amount
+        ("dbt_new_payees_24h", "MANY_NEW_PAYEES", 2, 1),
+        ("dbt_secs_since_last_out", "BURST_OUTGOING", 3_600, 3_601),  # the last hour
+        ("dbt_age_days", "YOUNG_ACCOUNT", 14, 14.01),
+        ("cdt_age_days", "YOUNG_PAYEE", 14, 14.01),
+        ("dbt_secs_since_last_in", "FAST_FORWARDING", 86_400, 86_401),  # the last 24 hours
+        ("dbt_in_out_ratio_24h", "FAST_FORWARDING", 0.5, 0.49),
+        ("pair_count_90d", "NEW_PAYEE", 0, 1),
+    ],
+)
+def test_a_code_goes_no_further_than_its_claim(
+    feature: str, code: str, last: float, past: float
+) -> None:  # the claims are spec 9.5's; AMOUNT_HIGH's $1,000 is among the cases below
+    rule, median = load_reason_codes()[feature], 0 if past < last else 1e9
+    assert rule.code(last, median, None) == code
+    assert rule.code(past, median, None) is None
+
+
+SPEC = load_feature_spec()
+MEDIANS = {"dbt_new_payee": 0, "is_night": 0, "pair_count_90d": 9, "amount_log": 4,
+           "dbt_secs_since_last_in": 5_000, "hour_local": 12, "cdt_in_count_24h": 74,
+           "cdt_distinct_senders_24h": 51, "dbt_amount_ratio_median": 1,
+           "pair_secs_since_last": 9_000}  # fmt: skip
+WEIGHTS = {"dbt_new_payee": 9.0, "is_night": 5.0, "pair_count_90d": -0.7, "amount_log": 0.6,
+           "dbt_secs_since_last_in": -0.001, "hour_local": -3.0, "cdt_in_count_24h": -0.02,
+           "cdt_distinct_senders_24h": -0.04, "dbt_amount_ratio_median": 1.5,
+           "pair_secs_since_last": -0.01}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("values", "codes"),
+    [
+        ({}, []),  # nothing off its median
+        ({"dbt_new_payee": 1, "is_night": 1}, ["NEW_PAYEE", "NIGHT_TIME"]),
+        ({"dbt_new_payee": 1, "is_night": 1, "amount_log": 9, "pair_count_90d": 0},
+         ["NEW_PAYEE", "NIGHT_TIME"]),  # one code once, and three features, not three codes
+        ({"cdt_distinct_senders_24h": 1, "cdt_in_count_24h": 1}, ["QUIET_PAYEE"]),
+        ({"hour_local": 3, "is_night": 1, "dbt_new_payee": 1, "amount_log": 9},
+         ["NEW_PAYEE", "NIGHT_TIME"]),  # hour_local is first and has no code: not replaced
+        ({"amount_log": 1}, []),  # a value that lowers the score is no reason
+        ({"amount_log": 5}, []),  # above the median, but not $1,000
+        ({"amount_log": np.log1p(1_000)}, ["AMOUNT_HIGH"]),
+        ({"amount_log": np.log1p(999.99)}, []),
+        ({"pair_count_90d": 5}, []),  # below the median, but not a new payee
+        ({"pair_count_90d": 0}, ["NEW_PAYEE"]),
+        ({"dbt_amount_ratio_median": 1.5}, []),
+        ({"dbt_amount_ratio_median": 2}, ["AMOUNT_VS_HISTORY"]),
+        ({"pair_secs_since_last": -1}, ["NEW_PAYEE"]),  # never paid before
+        ({"dbt_secs_since_last_in": -1}, []),  # never received: not fast forwarding
+        ({"dbt_secs_since_last_in": 60}, ["FAST_FORWARDING"]),
+        ({"dbt_out_count_1h": 9}, []),  # the reference has no median for it
+    ],
+)  # fmt: skip
+def test_reason_codes_name_what_raised_the_score(
+    values: dict[str, float], codes: list[str]
+) -> None:  # ReasonCodesTest.java has the same cases
+    weights = np.array([WEIGHTS.get(n, 1.0) for n in SPEC.names])
+    reference = [{"name": n, "p50": MEDIANS.get(n)} for n in SPEC.names]
+    row = MEDIANS | values
+    x = np.array([[row.get(n, 0.0) for n in SPEC.names]], dtype=np.float32)
+    raised = swap_contributions(lambda rows: rows @ weights, x, reference)
+    assert top_codes(raised[0], x[0], reference, SPEC) == codes
 
 
 def test_missing_meta_fields() -> None:
@@ -225,7 +307,9 @@ def test_score_fixture_matches_onnx_and_calibrate(tmp_path: Path) -> None:
     table = fit_calibration(raw, (raw > np.median(raw)).astype(int))
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "model.onnx").write_bytes(onnx_bytes)
-    meta = {"calibration": {"thresholds": table.thresholds, "values": table.values}}
+    reference = [{"name": n, "p50": 0.0} for n in SPEC.names]
+    meta = {"calibration": {"thresholds": table.thresholds, "values": table.values},
+            "reason_reference": reference}  # fmt: skip
     (tmp_path / "model" / "model_meta.json").write_text(json.dumps(meta))
     (tmp_path / "fx").mkdir()
     rows = [{"uetr": f"u{i}", "features": [float(v) for v in x[i]]} for i in range(50)]
@@ -236,6 +320,8 @@ def test_score_fixture_matches_onnx_and_calibrate(tmp_path: Path) -> None:
     assert [r["uetr"] for r in scored] == [r["uetr"] for r in rows]
     assert [r["raw"] for r in scored] == raw[:50].tolist()
     assert [r["calibrated"] for r in scored] == calibrate(raw[:50], table).tolist()
+    # amount_log and is_round_amount drive the model, and only the second is past its bound here
+    assert {c for r in scored for c in r["reasons"]} >= {"ROUND_AMOUNT"}
 
 
 def test_onnx_scores_do_not_depend_on_the_batch() -> None:
@@ -261,6 +347,7 @@ def test_score_fixture_caps_ages_for_a_v2_model(tmp_path: Path) -> None:
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "model.onnx").write_bytes(onnx_bytes)
     meta = {"calibration": {"thresholds": table.thresholds, "values": table.values},
+            "reason_reference": [{"name": n, "p50": None} for n in SPEC.names],
             "feature_spec_version": "v2"}  # fmt: skip
     (tmp_path / "model" / "model_meta.json").write_text(json.dumps(meta))
     rows = x[:50].astype(np.float64)

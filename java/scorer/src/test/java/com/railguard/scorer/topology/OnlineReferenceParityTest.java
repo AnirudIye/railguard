@@ -55,7 +55,8 @@ class OnlineReferenceParityTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(
@@ -97,7 +98,10 @@ class OnlineReferenceParityTest {
     assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
   }
 
-  /** Pipes cases through the whole topology and returns each decision's 25 features, in order. */
+  /**
+   * Pipes cases through the whole topology, with the reorder buffers on as in the shipped scorer,
+   * and returns each decision's 25 features, in order.
+   */
   static List<double[]> throughTopology(List<ParityFixture.Case> cases, Path stateDir)
       throws IOException {
     Properties config = new Properties();
@@ -107,12 +111,13 @@ class OnlineReferenceParityTest {
     try (TopologyTestDriver driver =
         new TopologyTestDriver(
             ScorerTopology.build(
-                ScorerTopologyTest.properties(),
+                ScorerTopologyTest.properties(100),
                 IngestService.fromClasspath(),
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(
@@ -123,6 +128,8 @@ class OnlineReferenceParityTest {
       List<double[]> out = new ArrayList<>();
       for (ParityFixture.Case c : cases) {
         inbound.pipeInput(new TestRecord<>(c.key(), c.xmlBytes(), null, c.eventMs()));
+        driver.advanceWallClockTime(Duration.ofMillis(100)); // it leaves hop 1
+        driver.advanceWallClockTime(Duration.ofMillis(100)); // and hop 2
         for (byte[] value : decisions.readValuesToList()) {
           out.add(features(JSON.readTree(value)));
         }
@@ -166,6 +173,67 @@ class OnlineReferenceParityTest {
   }
 
   /**
+   * With a grace of an hour, a payment can only leave a hop because every sender has passed it. It
+   * leaves within a few ticks, every feature still matches, and each task reports once per change.
+   */
+  @Test
+  void paymentsDontWaitForTheGraceOnceEverySenderHasPassedThem() throws IOException {
+    List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL).subList(0, 400);
+    Properties config = new Properties();
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "railguard-scorer-progress");
+    config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
+    config.put(StreamsConfig.STATE_DIR_CONFIG, stateDir.toString());
+    List<double[]> actual = new ArrayList<>();
+    try (TopologyTestDriver driver =
+        new TopologyTestDriver(
+            ScorerTopology.build(
+                ScorerTopologyTest.properties(3_600_000),
+                IngestService.fromClasspath(),
+                ScorerTopologyTest.rules(),
+                () -> 0L,
+                new SimpleMeterRegistry(),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
+            config)) {
+      TestInputTopic<String, byte[]> inbound =
+          driver.createInputTopic(
+              "payments.inbound.v1", new StringSerializer(), new ByteArraySerializer());
+      TestOutputTopic<String, byte[]> decisions =
+          driver.createOutputTopic(
+              "payments.decisions.v1", new StringDeserializer(), new ByteArrayDeserializer());
+      TestOutputTopic<String, byte[]> hop1 =
+          driver.createOutputTopic(
+              "scorer.hop1.v1", new StringDeserializer(), new ByteArrayDeserializer());
+      for (ParityFixture.Case c : cases) {
+        inbound.pipeInput(new TestRecord<>(c.key(), c.xmlBytes(), null, c.eventMs()));
+        for (int tick = 0; tick < 5; tick++) {
+          driver.advanceWallClockTime(Duration.ofMillis(10));
+        }
+      }
+      long last = cases.get(cases.size() - 1).eventMs();
+      long passed = cases.stream().filter(c -> c.eventMs() < last).count();
+      assertThat(decisions.getQueueSize()).isEqualTo(passed); // only the last still waits
+      long reports = 0;
+      for (TestRecord<String, byte[]> r : hop1.readRecordsToList()) {
+        HopMessage m = JSON.readValue(r.value(), HopMessage.class);
+        if (m.kind() == HopMessage.Kind.PROGRESS && m.eventMs() > Long.MIN_VALUE) {
+          assertThat(r.key()).isEqualTo("0/1"); // task 0 of 1
+          reports++;
+        }
+      }
+      assertThat(reports)
+          .isEqualTo(cases.stream().mapToLong(ParityFixture.Case::eventMs).distinct().count());
+      driver.advanceWallClockTime(Duration.ofHours(1));
+      driver.advanceWallClockTime(Duration.ofHours(1));
+      for (byte[] value : decisions.readValuesToList()) {
+        actual.add(features(JSON.readTree(value)));
+      }
+    }
+    ParityFixture.Report report = ParityFixture.compare(SPEC, cases, actual, ALL);
+    assertThat(report.mismatchedPayments()).as(String.join("\n", report.examples())).isZero();
+  }
+
+  /**
    * Option 2's reorder buffers: the fixture arrives shuffled within blocks of 8 payments, the wall
    * clock passes the grace twice per block (once per hop), and every feature still matches.
    */
@@ -186,7 +254,8 @@ class OnlineReferenceParityTest {
                 ScorerTopologyTest.rules(),
                 () -> 0L,
                 new SimpleMeterRegistry(),
-                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1))),
+                new ModelHolder(new SimpleMeterRegistry(), Duration.ofSeconds(1)),
+                ScorerTopologyTest.ALL_READ),
             config)) {
       TestInputTopic<String, byte[]> inbound =
           driver.createInputTopic(

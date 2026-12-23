@@ -167,8 +167,8 @@ services:
       SCORER_KAFKA_BOOTSTRAPSERVERS: kafka:9092
       SCORER_STREAMS_STATEDIR: /var/lib/railguard/streams
       # G4 measurement knob: exactly-once commit interval (ADR-008).
-      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-10}
-      # How long each hop waits for earlier payments before computing features (ADR-010).
+      SCORER_STREAMS_COMMITINTERVALMS: ${SCORER_COMMIT_INTERVAL_MS:-5}
+      # How long each hop waits for a silent task that has nothing left to read (ADR-018).
       SCORER_REORDER_GRACEMS: ${SCORER_REORDER_GRACE_MS:-100}
       # The champion and shadow; with none deployed the scorer is rules only (e2e, demo-m2).
       SCORER_REGISTRY_URL: http://registry-api:8081
@@ -292,6 +292,9 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"  # or it downloads plugins that the dashboards don't use
+      # Compressing an answer takes about 5 MB, so two open dashboards broke the limit below in a minute.
+      GF_SERVER_ENABLE_GZIP: "false"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

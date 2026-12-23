@@ -20,7 +20,8 @@ meta = json.load(open('artifacts/v$version/model_meta.json'))
 print(meta['label_as_of_day'] + TIER_RULES[1].revalidate_days)")
 
 echo "-- As $dev: register fraud_gbm if needed, and submit v$version"
-if ! uv run rg-wb version list fraud_gbm > /dev/null 2>&1; then
+models=$(uv run rg-wb model list)  # on its own line, so a failure (no database, say) stops here
+if ! grep -q "^fraud_gbm  " <<< "$models"; then
   uv run rg-wb --as "$dev" model register --name fraud_gbm \
     --purpose "Hold or block suspected fraud on simulated instant payments" \
     --materiality HIGH --complexity HIGH

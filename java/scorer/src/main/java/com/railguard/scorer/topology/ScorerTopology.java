@@ -6,6 +6,7 @@ import com.railguard.scorer.features.CreditorFeatureProcessor;
 import com.railguard.scorer.features.DebtorFeatureProcessor;
 import com.railguard.scorer.features.FeatureSpec;
 import com.railguard.scorer.features.HopMessage;
+import com.railguard.scorer.features.Progress;
 import com.railguard.scorer.ingest.IngestService;
 import com.railguard.scorer.model.ModelHolder;
 import com.railguard.scorer.rules.RuleSet;
@@ -62,7 +63,8 @@ public final class ScorerTopology {
       RuleSet rules,
       LongSupplier wallClock,
       MeterRegistry meters,
-      ModelHolder holder) {
+      ModelHolder holder,
+      LongSupplier readUntil) {
     FeatureSpec spec = FeatureSpec.load();
     AtomicLong entriesKept = meters.gauge("railguard_dedupe_entries", new AtomicLong());
     Topology topology = new Topology();
@@ -76,31 +78,43 @@ public final class ScorerTopology {
         "ingest");
     topology.addStateStore(persistentStore(DEDUPE_STORE, Serdes.String(), Serdes.Long()), DEDUPE);
     // Hop 1 is keyed by creditor, hop 2 by debtor (M4 plan D1); the hop topics carry HopMessages.
-    topology.addProcessor("fan-out", HopFanOut::new, DEDUPE);
+    Progress.Partitioner toHop1 = new Progress.Partitioner();
+    Progress.Partitioner toHop2 = new Progress.Partitioner();
+    topology.addProcessor("fan-out", () -> new HopFanOut(props.reorder(), toHop1), DEDUPE);
     topology.addSink(
-        "to-hop1",
+        HopFanOut.TO_HOP1,
         props.topics().hop1(),
         new StringSerializer(),
         HopMessage.SERDE.serializer(),
+        toHop1,
+        "fan-out");
+    topology.addSink(
+        HopFanOut.TO_HOP2,
+        props.topics().hop2(),
+        new StringSerializer(),
+        HopMessage.SERDE.serializer(),
+        toHop2,
         "fan-out");
     topology.addSource(
         "from-hop1",
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop1());
-    CreditorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop1");
+    CreditorFeatureProcessor.addTo(
+        topology, spec, meters, props.reorder(), readUntil, toHop2, "from-hop1");
     topology.addSink(
-        "to-hop2",
+        "hop1-to-hop2",
         props.topics().hop2(),
         new StringSerializer(),
         HopMessage.SERDE.serializer(),
+        toHop2,
         CreditorFeatureProcessor.NAME);
     topology.addSource(
         "from-hop2",
         new StringDeserializer(),
         HopMessage.SERDE.deserializer(),
         props.topics().hop2());
-    DebtorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), "from-hop2");
+    DebtorFeatureProcessor.addTo(topology, spec, meters, props.reorder(), readUntil, "from-hop2");
     topology.addProcessor(
         "decide",
         () -> new DecisionProcessor(rules, wallClock, holder, spec, meters),

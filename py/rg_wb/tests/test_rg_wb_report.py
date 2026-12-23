@@ -100,8 +100,24 @@ def test_report_says_what_it_does_not_hold(minimal_context: Context) -> None:
     assert "validation_runs" in html and NOTE in html
     assert BANNER in html and "E-23 compliant" not in html
     assert "modelled on OSFI E-23's expectations" in html
-    # Limitations: the measured reason-code agreement and ADR-010's partition mismatch rate.
-    assert "13.9%" in html and "10 of 50,000 payments (0.02%)" in html
+    # Limitations: the measured reason-code agreement and the limit on ADR-018's partition mismatch.
+    assert "13.9%" in html and "under 0.1% had an online feature" in html
+
+
+def test_the_reason_code_limitation_gives_the_overlap_and_the_easy_answer(
+    minimal_context: Context,
+) -> None:
+    context = minimal_context() | {
+        "expl_002": 0.98,
+        "expl_002_details": {
+            "overlap": 0.865, "commonest_code": "QUIET_PAYEE", "commonest_code_agreement": 0.997,
+        },
+    }  # fmt: skip
+    html = render_html(context)
+    assert "98.0% of a payment" in html and "overlap by 86.5%" in html
+    assert "every payment QUIET_PAYEE alone would score 99.7%" in html
+    unmeasured = render_html(context | {"expl_002": None, "expl_002_details": {"reason": "x"}})
+    assert "This run didn't measure how closely" in unmeasured and "n/a of" not in unmeasured
 
 
 def test_sign_off_shows_the_decision_or_that_there_is_none(minimal_context: Context) -> None:

@@ -2,10 +2,12 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 import pytest
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
+from rg_common.drift import psi
 from rg_common.inventory import (
     AuditLog,
     DeploymentMode,
@@ -66,6 +68,13 @@ def test_top_disagreements_are_the_20_largest_gaps() -> None:
     assert len(top) == 20 and top[0]["uetr"] == "u24" and top[-1]["uetr"] == "u5"
 
 
+def test_equal_gaps_keep_the_order_of_the_records() -> None:
+    shadow = [rec(u, "2027-01-07T10:00:00Z", 0.0, "ALLOW", 1, "HOLD") for u in ("b", "a", "c")]
+    decisions = {u: dec(0.9 if u == "c" else 0.5, "HOLD") for u in ("a", "b", "c")}
+    top = summarise(shadow, decisions, [], {})["top_disagreements"]
+    assert [d["uetr"] for d in top] == ["c", "b", "a"]
+
+
 def test_shadow_records_without_a_champion_decision_are_left_out() -> None:
     shadow = [
         rec("u1", "2027-01-07T10:00:00Z", 0.9, "HOLD", 1, "HOLD"),
@@ -111,7 +120,8 @@ def test_mixed_scores_pair_rows_for_psi_and_ranking() -> None:
     }  # fmt: skip
     s = summarise(shadow, decisions, [], {})
     assert [d["uetr"] for d in s["top_disagreements"]] == ["u1", "u3"]
-    assert isinstance(s["score_psi"]["value"], float)
+    paired = psi(np.array([0.1, 0.4, 0.2]), np.array([0.9, 0.5, 0.2]), 10, 1e-4)  # u2 left out
+    assert s["score_psi"]["value"] == pytest.approx(paired) and paired > 0
 
 
 # The monitor's logs, seeded directly (synthetic data).

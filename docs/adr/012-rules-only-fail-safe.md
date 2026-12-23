@@ -33,6 +33,7 @@ The M6 plan's Review Focus pins three cases, each with a test:
 
 - Registry unavailable after startup (Review Focus 2): a scorer with a champion keeps it and its shadow while registry-api is stopped or answering errors, and never reads an error as "no champion". Test: `keepsTheChampionWhileTheRegistryIsDown` in `ModelSyncTest`.
 - A refused new champion (Review Focus 3): tampered bytes, a status that isn't approved or a failed smoke test leave the current champion serving. The refusal logs one WARN and adds 1 to `railguard_model_refused_total{reason}` once per sync, and the scorer never drops to rules-only because of it. Test: `refusedChampionLeavesTheCurrentOneServing`.
+- A refused new shadow empties the shadow slot instead. The inventory has already closed the deployment before it, so its scores would be recorded for a model nobody is comparing. Test: `refusedShadowEmptiesItsSlot`.
 - Retiring the champion with no successor (Review Focus 5): within one sync the gauge reads 1, decisions say `RULES_ONLY` and R005 holds $3,000 or more. Test: `retiringTheChampionMeansRulesOnly`. Step 8 of `make demo-m6` reaches the same state another way: it stops registry-api, restarts the scorer and replays a sim-day.
 
 ## Alternatives considered

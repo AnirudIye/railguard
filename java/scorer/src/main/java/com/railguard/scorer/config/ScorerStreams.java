@@ -27,7 +27,7 @@ public final class ScorerStreams implements SmartLifecycle {
     clientMetrics.bindTo(meters);
   }
 
-  static Properties config(ScorerProperties props) {
+  public static Properties config(ScorerProperties props) {
     Properties config = new Properties();
     config.put(StreamsConfig.APPLICATION_ID_CONFIG, props.streams().applicationId());
     config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, props.kafka().bootstrapServers());
@@ -42,6 +42,12 @@ public final class ScorerStreams implements SmartLifecycle {
     config.put(
         StreamsConfig.mainConsumerPrefix(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG),
         props.streams().fetchMaxWaitMs());
+    // While tasks move between scorers, Kafka Streams commits nothing on any of them, so decisions
+    // stop (ADR-018). Each step waits for the members' next heartbeat, by default 3 s apart.
+    config.put(StreamsConfig.mainConsumerPrefix(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG), 300);
+    // A killed scorer holds the move up this long, by default 45 s. After transaction.timeout.ms,
+    // 10 s, the broker would throw out the scorers that wait for it as well.
+    config.put(StreamsConfig.mainConsumerPrefix(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG), 10_000);
     return config;
   }
 

@@ -778,15 +778,32 @@ Notes:
 
 ### 9.5 Reason codes
 
-Exact SHAP values aren't available from an ONNX tree ensemble inside the service, so the scorer uses a documented approximation:
+Exact SHAP values aren't available from an ONNX tree ensemble inside the service, so the scorer uses a documented approximation (changed 21 Dec 2026, ADR-017; until then a feature gave its code when its value was past its 1st or 99th percentile):
 
-1. At training time, `rg-train` stores in `reason_reference` each feature's 1st, 50th and 99th percentile on legitimate training payments (sentinel values left out), its global importance (mean absolute SHAP on validation), and a reason code name and direction.
-2. At scoring time, a feature is "unusual" if it's at or above its 99th percentile and above its median (direction `up`), or at or below its 1st percentile and below its median (direction `down`). A sentinel value is never unusual. Ties count, so a flag at its maximum can fire; the median check stops a feature whose percentiles are all equal from firing on every payment. (Changed in M4, 2 Dec 2026: the earlier strict "beyond" rule meant NEW_PAYEE, NIGHT_TIME and capped features could never fire.)
-3. Reasons are the unusual features' codes, ordered by global importance, at most 3. Rules that fired add their own codes first.
+1. At training time, `rg-train` stores in `reason_reference` each feature's 1st, 50th and 99th percentile on legitimate training payments (sentinel values left out), and its global importance (mean absolute SHAP on validation).
+2. When the model holds or blocks a payment, the scorer scores it again once per feature, with that one value set to the feature's median. A feature's contribution is how much the raw score drops.
+3. The 3 features with the largest positive contributions give their codes, largest first, without repeats. `contracts/features/reason-codes.v1.yaml` says which code is true of which values. A feature with nothing true to say gives none, and the next feature doesn't take its place.
+4. Rules that fired add their own codes first, and the list stops at 3. When only rules held the payment, the model gives no codes, because its score wasn't the reason.
 
-The workbench measures how often these codes agree with exact SHAP top-3 features on held test payments (test EXPL-002). That agreement rate goes in the report and is never overstated.
+The workbench measures how often these codes agree with the codes of exact SHAP's top 3 features on held test payments (test EXPL-002). That agreement rate goes in the report and is never overstated: the report also gives the overlap of the two lists, and what one constant code would score.
 
-Reason codes: `AMOUNT_HIGH`, `AMOUNT_VS_HISTORY`, `NEW_PAYEE`, `NEW_PAYEE_HIGH_AMOUNT`, `MANY_NEW_PAYEES`, `BURST_OUTGOING`, `FAST_FORWARDING` (money in, then out quickly), `PAYEE_FAN_IN`, `YOUNG_ACCOUNT`, `YOUNG_PAYEE`, `NIGHT_TIME`, `ROUND_AMOUNT`, `REMITTANCE_KEYWORD`.
+The reason codes, and what each one claims when the model gives it. "Typical" means the median over legitimate training payments, so for a payee it's the payee of a typical payment. A few busy payees receive most payments, and by this measure an ordinary person's account is quiet.
+
+| Code | What it claims |
+| --- | --- |
+| `AMOUNT_HIGH` | $1,000 or more, and more than a typical payment |
+| `AMOUNT_LOW` | Less than a typical payment |
+| `AMOUNT_VS_HISTORY` | At least twice the payer's usual amount |
+| `NEW_PAYEE` | The payer hasn't paid this payee in the last 90 days |
+| `MANY_NEW_PAYEES` | The payer paid at least two new payees in the last 24 hours |
+| `BURST_OUTGOING` | The payer made more payments, or paid more payees, in the last 24 hours than typical, or made another payment in the last hour |
+| `FAST_FORWARDING` | Money may be passing through: the payer received some in the last 24 hours, or the payee sent some in the last hour |
+| `PAYEE_FAN_IN` | The payee receives more payments, or from more people, than typical |
+| `QUIET_PAYEE` | The payee receives fewer payments, or from fewer people, than typical |
+| `YOUNG_ACCOUNT`, `YOUNG_PAYEE` | The payer's, or the payee's, account first appeared at most 14 days ago |
+| `NIGHT_TIME`, `ROUND_AMOUNT`, `REMITTANCE_KEYWORD` | What the feature of that name says (§8.1) |
+
+A code from a rule claims what the rule says instead (§9.6). `NEW_PAYEE_HIGH_AMOUNT` comes only from a rule.
 
 ### 9.6 Rules
 
@@ -876,8 +893,11 @@ Postgres, migrations with Alembic, owned by `rg_wb`.
 ```text
 SUBMITTED → IN_VALIDATION → VALIDATED_PASS → APPROVED → DEPLOYED (shadow or champion) → RETIRED
                          ↘ VALIDATED_FAIL → (new version needed)
+                         ↘ REJECTED (no run can finish)
              APPROVED → REJECTED is not allowed; use RETIRED
 ```
+
+A run that stops on an error (changed files, a missing dataset, data the loader refuses) leaves the version `IN_VALIDATION` and writes a `validation.error` audit row. The version can be validated again, or a validator can reject it (added 21 Dec 2026; until then it stayed `IN_VALIDATION` for good).
 
 Every transition goes through one function that checks the allowed-transition table, writes the audit row, and raises on anything else. Unit-test every allowed and every forbidden transition.
 

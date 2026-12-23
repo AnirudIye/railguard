@@ -465,6 +465,17 @@
       },
       "fieldConfig": {
         "defaults": {
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "nan",
+                "result": {
+                  "text": "unknown"
+                }
+              }
+            }
+          ],
           "unit": "short"
         },
         "overrides": []
@@ -477,11 +488,15 @@
             "uid": "prometheus"
           },
           "expr": "railguard_monitor_lag_records",
+          "instant": true,
           "legendFormat": "lag"
         }
       ],
       "options": {
         "colorMode": "none",
+        "reduceOptions": {
+          "calcs": ["last"]
+        },
         "textMode": "value_and_name"
       }
     },

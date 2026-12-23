@@ -36,6 +36,10 @@ D7 gives in-service latency its own stage. §9.7's in-service span runs from the
 
 D10 records the conditions of every run. `rg-load run` refuses to start on battery unless `--allow-battery` is passed, and then records the flag. It checks the power source again before each run, records it and `pmset -g therm` before and after every run, and checks the scorer's health before each run and after it, so a dead scorer stops the sequence. A results file holds the commit and whether the tree was dirty, the hardware, the scorer's settings and the runs. It holds no hostname, user name or serial number.
 
+The load generator connects to Kafka before it sends (added 21 Dec 2026). A cold producer took about 510 ms to get its first payment acknowledged, so the first half second of a run showed latencies of 400 to 700 ms that the scorer didn't cause. In a 10-minute run at 1,000 payments a second, that's under 0.1% of the payments: it raised p99.9 and the maximum, not p99.
+
+A scorer that has just started is slow at first too, and that delay is its own. In trials on 21 Dec 2026 with the producer already connected, the first payments still had a median of about 590 ms on the dev world, which fell to normal within a second. On the full world with a model it was 1.2 to 1.4 s, and took 2 s to fall. `make load` starts with a fresh scorer, so its first run includes this.
+
 ## Alternatives considered
 
 - Subtract `decided_at_wall`, as §12.4 words it. It mixes two clocks, so any VM drift ends up in the result. M2's negative p50 shows it happening.
@@ -48,7 +52,8 @@ D10 records the conditions of every run. `rg-load run` refuses to start on batte
 ## Consequences
 
 - Every latency number in PROGRESS and `bench/README.md` names its commit, profile and hardware, and every one of them is "synthetic data, measured on one laptop".
-- The in-service target is met (0.075, 0.083 and 0.092 ms at the median runs of `steady-1000`, `steady-500` and `step`; 5 ms allowed; Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, commit 2901c1e). The end-to-end target is missed: the median `steady-1000` run's p99 was 4,240 ms, with three runs from 590 to 11,646 ms (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, `steady-1000` at commit 2901c1e, `bench/results/2026-12-10-2901c1e-steady-1000.json`). ADR-010 records what was tried and what the remaining tail is not known to be.
+- The in-service target is met (0.075, 0.083 and 0.092 ms at the median runs of `steady-1000`, `steady-500` and `step`; 5 ms allowed; Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, commit 2901c1e). The end-to-end target was missed: the median `steady-1000` run's p99 was 4,240 ms, with three runs from 590 to 11,646 ms (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, `steady-1000` at commit 2901c1e, `bench/results/2026-12-10-2901c1e-steady-1000.json`). ADR-010 records what was tried and what the remaining tail is not known to be.
 - Receipt time may over-report by a few milliseconds, and the 250 ms p99 step limit is below the p99 the two-hop reorder floor gives, 260 to 282 ms at `steady-500` (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, commit 2901c1e; ADR-010). With that limit, `step` found no knee. Anirud decided on 10 Dec 2026 to keep the spec's 250 ms limit and record "no knee" (PROGRESS Open 10).
 - The results are one laptop's. Nothing here supports a claim about other hardware or production load.
-- `make load` takes about 70 minutes as measured at 2901c1e, up to about 3 hours if the step test runs to 5,000/s, and needs the laptop plugged in and otherwise idle.
+- `make load` needs the laptop plugged in and otherwise idle. It took about 70 minutes at 2901c1e. Now that the step test climbs past 3,000 a second, it takes about 2.5 hours and 50 GB of Docker's disk (57d83b2).
+- Since ADR-018 (22 Dec 2026), the end-to-end target is met too: the median `steady-1000` run's p99 is 75 ms at 57d83b2. Payments no longer wait out two graces, so `step` finds a knee under the same 250 ms limit: 3,250 a second in two runs (57d83b2) and 3,000 in the third (295fb0c).

@@ -132,6 +132,22 @@ class RegistryClientTest {
   }
 
   @Test
+  void anAnswerAboutAnotherModelOrVersionIsUnavailable() {
+    String other = DEPLOYMENT.replace("fraud_gbm", "credit_default");
+    String meta = DEPLOYMENT.replace("}", ",\"meta\":{}}"); // of version 3
+    serve("/models/fraud_gbm/champion", 200, other);
+    serve("/models/fraud_gbm/versions/3/meta", 200, other.replace("}", ",\"meta\":{}}"));
+    serve("/models/fraud_gbm/versions/4/meta", 200, meta);
+    assertThatThrownBy(() -> client.champion())
+        .isInstanceOf(RegistryUnavailableException.class)
+        .hasMessageContaining("credit_default");
+    assertThatThrownBy(() -> client.meta(3)).isInstanceOf(RegistryUnavailableException.class);
+    assertThatThrownBy(() -> client.meta(4))
+        .isInstanceOf(RegistryUnavailableException.class)
+        .hasMessageContaining("v3");
+  }
+
+  @Test
   void aServerErrorIsUnavailable() {
     serve("/models/fraud_gbm/champion", 500, "boom");
     assertThatThrownBy(() -> client.champion()).isInstanceOf(RegistryUnavailableException.class);

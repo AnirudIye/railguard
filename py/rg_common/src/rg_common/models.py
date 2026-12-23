@@ -29,6 +29,8 @@ ReasonCode = Literal[
     "NIGHT_TIME",
     "ROUND_AMOUNT",
     "REMITTANCE_KEYWORD",
+    "AMOUNT_LOW",
+    "QUIET_PAYEE",
     "FAIL_SAFE_REVIEW",
 ]
 ErrorCode = Literal[

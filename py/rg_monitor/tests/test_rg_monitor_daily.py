@@ -1,10 +1,13 @@
 """The daily job against a Postgres testcontainer: logs seeded directly, synthetic data."""
 
+import math
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from confluent_kafka import OFFSET_INVALID, KafkaError, KafkaException, TopicPartition
 from prometheus_client import REGISTRY
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
@@ -292,3 +295,53 @@ def test_refresh_gauges_exports_hold_recall_and_test_recall(
     assert gauge("score_psi") == 0.3
     assert gauge("csi", "a") == 0.4
     assert gauge("early_recall") is None  # NA stays absent, never 0
+
+
+def test_serve_outlives_a_broker_error_in_the_lag_gauge(monkeypatch: pytest.MonkeyPatch) -> None:
+    def lag() -> float:
+        value = REGISTRY.get_sample_value("railguard_monitor_lag_records")
+        assert value is not None
+        return value
+
+    def one_turn(*args: object) -> list[object]:
+        assert math.isnan(lag())  # unknown until the first refresh, where a new gauge says 0
+        service.LAG.set(7)  # from before the broker went away
+        consumer.consume.side_effect = KeyboardInterrupt  # stops the loop at its next turn
+        return []
+
+    consumer = MagicMock()
+    consumer.consume.side_effect = one_turn
+    consumer.committed.return_value = [TopicPartition("payments.decisions.v1", 0)]
+    consumer.position.return_value = [TopicPartition("payments.decisions.v1", 0)]
+    consumer.get_watermark_offsets.side_effect = KafkaException(
+        KafkaError(KafkaError.NOT_LEADER_FOR_PARTITION)
+    )
+    monkeypatch.setattr(service, "Consumer", lambda conf: consumer)
+    refresh = MagicMock(return_value=set())
+    monkeypatch.setattr(service, "refresh_gauges", refresh)
+    for name in ("start_http_server", "make_engine", "wait_for_schema", "seed_partition_max"):
+        monkeypatch.setattr(service, name, MagicMock())
+    service.LAG.set(0)  # what a new gauge says
+    with pytest.raises(KeyboardInterrupt):
+        service.serve(MagicMock(run_start_ms=0), close_hook=lambda day: None)
+    assert math.isnan(lag())  # unknown, so the panel doesn't show the old 7
+    refresh.assert_called_once()  # the gauges from Postgres don't wait for Kafka
+    consumer.assignment.return_value = []  # after 45 s the client gives its partitions up
+    assert math.isnan(service._lag(consumer))
+
+
+def test_the_lag_counts_from_the_last_offset_read() -> None:
+    def at(*offsets: int) -> list[TopicPartition]:
+        return [TopicPartition("payments.decisions.v1", p, o) for p, o in enumerate(offsets)]
+
+    consumer = MagicMock()
+    # restarted at 90 with nothing new; read on to 97, past an aborted transaction, with no record
+    # to commit; nothing committed yet; stopped at 2 before retention deleted 2 to 4; and at 300
+    # before Kafka was emptied
+    consumer.committed.return_value = at(90, 90, OFFSET_INVALID, 2, 300)
+    consumer.position.return_value = at(OFFSET_INVALID, 97, OFFSET_INVALID, OFFSET_INVALID, 300)
+    consumer.get_watermark_offsets.return_value = (5, 100)
+    assert service._lag(consumer) == 10 + 3 + 95 + 95 + 0
+    # without a limit, the loop would hang for as long as Kafka is away
+    for call in (*consumer.committed.mock_calls, *consumer.get_watermark_offsets.mock_calls):
+        assert call.kwargs["timeout"] > 0

@@ -33,6 +33,16 @@ class ModelHolderTest {
   }
 
   @Test
+  void aSyncThatFinishesDuringShutdownSwapsWithoutAnError() throws Exception {
+    ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofMillis(50));
+    holder.swapChampion(LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC));
+    LoadedModel next = LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC);
+    holder.close();
+    holder.swapChampion(next);
+    assertThat(holder.champion()).containsSame(next);
+  }
+
+  @Test
   void theSameModelInBothSlotsIsNotClosedWhenOneSlotMovesOn() throws Exception {
     ModelHolder holder = new ModelHolder(new SimpleMeterRegistry(), Duration.ofMillis(50));
     LoadedModel model = LoadedModel.load(LoadedModelTest.TEST_MODEL, SPEC);

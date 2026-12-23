@@ -169,11 +169,28 @@ def test_dataset_hash_is_canonical(dev_run: Path, tmp_path: Path) -> None:
     assert dataset_sha256(pl.read_parquet(tmp_path / "d.parquet")) == base
     flipped = f.with_columns(is_fraud=pl.int_range(pl.len()).eq(7) ^ pl.col("is_fraud"))
     assert dataset_sha256(flipped) != base
-    nudged = f["amount_log"].to_numpy().copy()
+    nudged = f["dbt_age_days"].to_numpy().copy()
     nudged[11] = np.nextafter(nudged[11], np.inf)
-    assert dataset_sha256(f.with_columns(amount_log=nudged)) != base
+    assert dataset_sha256(f.with_columns(dbt_age_days=nudged)) != base
     swapped = pl.concat([f.slice(1, 1), f.slice(0, 1), f.slice(2)])
     assert dataset_sha256(swapped) != base
+
+
+@pytest.mark.parametrize("name", ["amount_log", "dbt_out_sum_log_24h", "dbt_in_sum_log_1h"])
+def test_dataset_hash_leaves_out_a_logs_last_bit(dev_run: Path, name: str) -> None:
+    """It depends on the platform (Open 24), so a dataset rebuilt on another one would differ."""
+    f = build_dataset(dev_run, as_of_day=60).frame.head(50_000)
+    base, raw = dataset_sha256(f), dataset_sha256(f, raw_logs=True)
+    value = f[name].to_numpy()
+    for direction in (-np.inf, np.inf):
+        # log1p(0) is exactly 0 everywhere
+        off = np.where(value > 0, np.nextafter(value, direction), value)
+        nudged = f.with_columns(pl.Series(name, off))
+        assert dataset_sha256(nudged) == base
+        assert dataset_sha256(nudged, raw_logs=True) != raw  # as before 22 Dec 2026
+    cent = value.copy()
+    cent[value.argmax()] = np.log1p(np.expm1(value.max()) + 0.01)
+    assert dataset_sha256(f.with_columns(pl.Series(name, cent))) != base
 
 
 def test_build_dataset_ignores_gt_columns(dev_run: Path, tmp_path: Path) -> None:
@@ -295,7 +312,6 @@ def test_recent_negatives_join_train_only_at_weight_1(tmp_path: Path) -> None:
 def test_default_build_hash_unchanged(dev_run: Path, tmp_path: Path) -> None:
     data = build_dataset(dev_run, as_of_day=60)
     # All weights 1.0, so the hash is G6's v1 hash (UETRs, features, labels) with no weight term.
-    # Not a pinned value: log1p's last bit differs between macOS arm64 and x86_64 glibc (CI).
     assert data.frame.height == 308_209
     assert data.sha256 == dataset_sha256(data.frame.drop("weight"))
     assert (data.frame["weight"] == 1.0).all() and not data.frame["recent"].any()

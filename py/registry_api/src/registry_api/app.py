@@ -6,7 +6,6 @@ A database or object store that can't answer, or a schema that isn't migrated ye
 scorer reads "registry unavailable", never "no champion" (plan D9).
 """
 
-import os
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any
@@ -19,6 +18,7 @@ from prometheus_client.registry import Collector
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from registry_api.publisher import Publisher
@@ -80,7 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        publisher = Publisher(settings) if os.environ.get("RG_PUBLISHER") == "1" else None
+        publisher = Publisher(settings) if settings.rg_publisher else None
         if publisher:
             publisher.start()
         yield
@@ -94,15 +94,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             with Session(engine) as session:
                 yield session
-        except DBAPIError as e:
-            raise HTTPException(503, f"inventory unavailable: {type(e.orig).__name__}") from e
+        except (DBAPIError, PoolTimeout) as e:
+            cause = type(getattr(e, "orig", e)).__name__
+            raise HTTPException(503, f"inventory unavailable: {cause}") from e
 
     def version_row(session: Session, name: str, version: int) -> ModelVersion:
-        row = session.scalars(
-            select(ModelVersion)
-            .join(Model, Model.id == ModelVersion.model_id)
-            .where(Model.name == name, ModelVersion.version == version)
-        ).first()
+        row = None
+        if 0 < version < 2**31:  # past int4 Postgres raises, which would read as unavailable
+            row = session.scalars(
+                select(ModelVersion)
+                .join(Model, Model.id == ModelVersion.model_id)
+                .where(Model.name == name, ModelVersion.version == version)
+            ).first()
         if row is None:
             raise HTTPException(404, f"no version {version} of {name}")
         return row
@@ -112,9 +115,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             row = session.execute(
                 select(ModelVersion, Deployment.started_at)
                 .join(Deployment, Deployment.version_id == ModelVersion.id)
-                .join(Model, Model.id == ModelVersion.model_id)
+                .join(Model, Model.id == Deployment.model_id)
                 .where(Model.name == name, Deployment.mode == mode, Deployment.ended_at.is_(None))
-            ).first()
+            ).one_or_none()  # uq_deployments_one_open
             if row is None:
                 raise HTTPException(404, f"no {mode.value.lower()} for {name}")
             mv, started_at = row
@@ -161,7 +164,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def artifact(name: str, version: int) -> Response:
         with db() as session:
             uri = version_row(session, name, version).artifact_uri
-        bucket, key = parse_s3_uri(uri)
+        try:
+            bucket, key = parse_s3_uri(uri)
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
         try:
             body = s3_client(settings).get_object(Bucket=bucket, Key=key)["Body"].read()
         except ClientError as e:

@@ -6,6 +6,7 @@ import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.ingest.PaymentEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -15,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.TestInputTopic;
@@ -76,6 +79,8 @@ class CreditorFeatureProcessorTest {
         FeatureSpec.load(),
         new SimpleMeterRegistry(),
         new ScorerProperties.Reorder(0, 10),
+        () -> Long.MAX_VALUE,
+        new Progress.Partitioner(),
         "in");
     topology.addSink(
         "out",
@@ -136,8 +141,13 @@ class CreditorFeatureProcessorTest {
 
   /** Hop 1 alone with no reorder buffer, so tests can feed it out of order. */
   private static TopologyTestDriver hop1(Path stateDir) {
+    return hop1(stateDir, new ScorerProperties.Reorder(0, 10), () -> Long.MAX_VALUE);
+  }
+
+  private static TopologyTestDriver hop1(
+      Path stateDir, ScorerProperties.Reorder reorder, LongSupplier readUntil) {
     Properties config = new Properties();
-    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "hop1-order");
+    config.put(StreamsConfig.APPLICATION_ID_CONFIG, "hop1-alone");
     config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "unused:9092");
     config.put(StreamsConfig.STATE_DIR_CONFIG, stateDir.toString());
     Topology topology = new Topology();
@@ -147,7 +157,9 @@ class CreditorFeatureProcessorTest {
         topology,
         FeatureSpec.load(),
         new SimpleMeterRegistry(),
-        new ScorerProperties.Reorder(0, 10),
+        reorder,
+        readUntil,
+        new Progress.Partitioner(),
         "in");
     topology.addSink(
         "out",
@@ -156,6 +168,27 @@ class CreditorFeatureProcessorTest {
         HopMessage.SERDE.serializer(),
         CreditorFeatureProcessor.NAME);
     return new TopologyTestDriver(topology, config);
+  }
+
+  /** The grace says nothing about a fan-out task that may only be late (ADR-018). */
+  @Test
+  void theGraceDoesNotCountWhileSomethingOlderIsUnread() {
+    String c = "CA-911-000000000777";
+    AtomicLong readUntil = new AtomicLong(Long.MIN_VALUE);
+    try (TopologyTestDriver driver =
+        hop1(stateDir, new ScorerProperties.Reorder(100, 10), readUntil::get)) {
+      TestOutputTopic<String, HopMessage> out =
+          driver.createOutputTopic(
+              "hop2", Serdes.String().deserializer(), HopMessage.SERDE.deserializer());
+      driver
+          .createInputTopic("hop1", Serdes.String().serializer(), HopMessage.SERDE.serializer())
+          .pipeInput(c, HopMessage.payment(payment(1, T0, "CA-905-000000000001", c, 100)), T0);
+      driver.advanceWallClockTime(Duration.ofSeconds(1));
+      assertThat(out.readValuesToList()).noneMatch(m -> m.kind() == HopMessage.Kind.PAYMENT);
+      readUntil.set(Long.MAX_VALUE);
+      driver.advanceWallClockTime(Duration.ofMillis(10));
+      assertThat(out.readValuesToList()).hasSize(1);
+    }
   }
 
   @Test

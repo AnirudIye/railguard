@@ -1,7 +1,8 @@
-"""EXPL-001 and EXPL-002 (spec 9.5, 10.6; plan D5, D9): exact SHAP values from the saved
+"""EXPL-001 and EXPL-002 (spec 9.5, 10.6; plan D5, D9; ADR-017): exact SHAP values from the saved
 scikit-learn model, as global importance and as the yardstick for the scorer's own reason codes."""
 
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -10,8 +11,8 @@ import numpy.typing as npt
 import polars as pl
 import shap
 
-from rg_common.features import load_feature_spec
 from rg_common.inventory import TestStatus
+from rg_train.codes import top_codes
 from rg_wb import scorer_jar
 from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
@@ -50,17 +51,21 @@ def agreement(r: Sequence[Sequence[str]], s: Sequence[Sequence[str]]) -> float:
     )
 
 
-def shap_codes(row: npt.NDArray[np.float64], codes: Sequence[str | None]) -> list[str]:
-    """S (D9, Ruling R12): the 3 features with the largest positive SHAP values among all 25, then
-    their codes, a feature with no code dropped rather than replaced, so S is never padded."""
-    top = sorted((i for i in range(len(row)) if row[i] > 0), key=lambda i: -row[i])[:3]
-    return [code for i in top if (code := codes[i]) is not None]
+def overlap(r: Sequence[Sequence[str]], s: Sequence[Sequence[str]]) -> float:
+    """The mean over payments of |R ∩ S| / |R ∪ S|: unlike agreement, it also counts the codes in S
+    that R leaves out. A payment with no codes at all scores 0."""
+    return float(
+        np.mean([len(set(a) & set(b)) / max(1, len({*a, *b})) for a, b in zip(r, s, strict=True)])
+    )
 
 
 @suite_test("EXPL-002")
 def expl_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
-    """R is the scorer's model reason codes (scorer.jar parity), S is shap_codes, on up to
-    max_payments held test payments."""
+    """R is the scorer's model reason codes (scorer.jar parity) and S the codes of the 3 features
+    with the largest positive SHAP values, on up to max_payments held test payments. Both name a
+    feature's value with the same table, so the test compares which features each picks. A model
+    that holds payments for one main reason makes agreement easy, so the details also carry the
+    overlap, and the agreement of giving every payment S's commonest code."""
     if ev.domain == "credit":
         return Outcome(TestStatus.NA, details={"reason": scorer_jar.BATCH_ONLY})
     cfg = thresholds["EXPL-002"]
@@ -80,12 +85,18 @@ def expl_002(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
             )
         )
         lines, _ = scorer_jar.parity(ev.scorer_cmd, onnx, meta, fixture=fixture)
-    r = [line["reasons"] for line in lines]  # in fixture order
-    codes = [f.reason_code for f in load_feature_spec().features]
-    s = [shap_codes(row, codes) for row in _shap(ev.artifacts.model, x)]
+    if [line["uetr"] for line in lines] != uetrs:
+        raise scorer_jar.ScorerJarError("parity returned other payments than it was given")
+    r = [line["reasons"] for line in lines]
+    reference, spec = ev.artifacts.meta["reason_reference"], ev.dataset.spec
+    shap_rows = _shap(ev.artifacts.model, x)
+    s = [top_codes(a, v, reference, spec) for a, v in zip(shap_rows, x, strict=True)]
     value = agreement(r, s)
     status = TestStatus.WARN if not value >= cfg["warn_below"] else TestStatus.PASS
+    commonest = Counter(code for codes in s for code in codes).most_common(1)
+    code, n = commonest[0] if commonest else (None, 0)
     return Outcome(
         status, value, threshold,
-        {"payments": int(rows.size), "without_reasons": sum(not a for a in r)},
+        {"payments": int(rows.size), "without_reasons": sum(not a for a in r),
+         "overlap": overlap(r, s), "commonest_code": code, "commonest_code_agreement": n / len(s)},
     )  # fmt: skip

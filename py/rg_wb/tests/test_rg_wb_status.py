@@ -16,6 +16,7 @@ from rg_common.inventory import (
     TransitionError,
     transition,
 )
+from rg_wb.suite import CATALOGUE
 from rg_wb.tiers import TIER_RULES, required, tier_for
 
 PAIRS = [(a, b) for a in Status for b in Status]
@@ -50,7 +51,8 @@ def test_audit_row_carries_from_to_and_payload(
 
 
 def test_allowed_table_is_d3() -> None:
-    assert sum(len(t) for t in ALLOWED.values()) == 9
+    assert sum(len(t) for t in ALLOWED.values()) == 10
+    assert Status.REJECTED in ALLOWED[Status.IN_VALIDATION]  # one that can't be validated
     assert Status.REJECTED not in ALLOWED[Status.APPROVED]
 
 
@@ -95,3 +97,14 @@ def test_tier_test_selection() -> None:
     assert [TIER_RULES[t].revalidate_days for t in (2, 3)] == [180, 365]
     assert [TIER_RULES[t].shadow_days for t in (2, 3)] == [1, 0]
     assert [TIER_RULES[t].monitoring for t in (1, 2, 3)] == ["daily", "weekly", "monthly"]
+    assert [t for t in CATALOGUE if not required(t, 1)] == []
+    assert [t for t in CATALOGUE if not required(t, 2)] == ["ROB-001", "ROB-002", "OPS-001"]
+    assert [t for t in CATALOGUE if required(t, 3)] == [
+        "DATA-001", "DATA-002", "DATA-003", "DATA-004", "DATA-005",
+        "PERF-001", "CAL-001", "PAR-001",
+    ]  # fmt: skip
+
+
+def test_the_tier_rules_cannot_be_changed() -> None:
+    with pytest.raises(TypeError):
+        TIER_RULES[1] = TIER_RULES[3]  # type: ignore[index]

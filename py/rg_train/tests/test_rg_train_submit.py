@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,29 @@ def test_submit_refuses_a_second_copy(
         submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
 
 
+def test_two_submits_of_a_version_at_once_keep_the_first_ones_files(
+    session: Session, s3: Any, registered: Model, small_artifacts: Path, tmp_path: Path,
+    race: Callable[..., Any],
+) -> None:  # fmt: skip
+    session.commit()
+    second = shutil.copytree(small_artifacts, tmp_path / "v1")
+    (second / "eval.json").write_text("{}")
+    submit(small_artifacts, session, s3, "railguard", developer="anirud.dev")
+    with pytest.raises(SubmitError, match="version 1 .* exists"):
+        race(lambda other: submit(second, other, s3, "railguard", developer="anirud.dev"))
+    stored = s3.get_object(Bucket="railguard", Key="models/fraud_gbm/1/eval.json")["Body"].read()
+    assert stored == (small_artifacts / "eval.json").read_bytes()
+
+
+def test_submit_refuses_a_folder_named_for_another_version(
+    session: Session, s3: Any, registered: Model, small_artifacts: Path, tmp_path: Path
+) -> None:
+    renamed = shutil.copytree(small_artifacts, tmp_path / "v2")
+    with pytest.raises(SubmitError, match="v2 holds version 1"):
+        submit(renamed, session, s3, "railguard", developer="anirud.dev")
+    assert "Contents" not in s3.list_objects_v2(Bucket="railguard")
+
+
 def test_submit_refuses_an_unregistered_model(
     session: Session, s3: Any, small_artifacts: Path
 ) -> None:
@@ -77,14 +101,18 @@ def test_submit_refuses_a_folder_without_model_joblib(
         submit(old, session, s3, "railguard", developer="anirud.dev")
 
 
-def test_submit_refuses_a_changed_onnx(
-    session: Session, s3: Any, registered: Model, small_artifacts: Path, tmp_path: Path
-) -> None:
+@pytest.mark.parametrize(
+    ("name", "field"), [("model.onnx", "onnx_sha256"), ("model.joblib", "sklearn_sha256")]
+)
+def test_submit_refuses_a_changed_model(
+    session: Session, s3: Any, registered: Model, small_artifacts: Path, tmp_path: Path,
+    name: str, field: str,
+) -> None:  # fmt: skip
     changed = tmp_path / "v1"
     shutil.copytree(small_artifacts, changed)
-    with (changed / "model.onnx").open("ab") as f:
+    with (changed / name).open("ab") as f:
         f.write(b"x")
-    with pytest.raises(SubmitError, match="model.onnx does not match onnx_sha256"):
+    with pytest.raises(SubmitError, match=f"{name} does not match {field}"):
         submit(changed, session, s3, "railguard", developer="anirud.dev")
     assert "Contents" not in s3.list_objects_v2(Bucket="railguard")
     assert session.scalars(select(ModelVersion)).first() is None

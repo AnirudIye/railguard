@@ -191,6 +191,9 @@ class Sender:
                 "linger.ms": 5,
             }
         )
+        # Connects now: a cold idempotent producer took half a second to get its first payment
+        # acknowledged, which a load run would count as the scorer's latency (ADR-013).
+        self._producer.list_topics(INBOUND_TOPIC, timeout=30)
         self._run_id = run_id.encode()
         self.delivered: Counter[str] = Counter()
         self.failed = 0

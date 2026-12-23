@@ -9,10 +9,12 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from psycopg.errors import UniqueViolation
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Connection,
     DateTime,
@@ -31,6 +33,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -120,6 +123,7 @@ class Base(DeclarativeBase):
 
 class Model(Base):
     __tablename__ = "models"
+    __table_args__ = (CheckConstraint("risk_tier BETWEEN 1 AND 3", name="ck_models_risk_tier"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String, unique=True)
@@ -238,8 +242,18 @@ class AuditLog(Base):
 
 class Deployment(Base):
     __tablename__ = "deployments"
+    __table_args__ = (
+        Index(
+            "uq_deployments_one_open",
+            "model_id",
+            "mode",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))  # the version's, for the index
     version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
     mode: Mapped[DeploymentMode] = mapped_column(_enum(DeploymentMode))
     started_at: Mapped[datetime] = mapped_column(_TS, server_default=func.now())
@@ -251,6 +265,12 @@ class LifecycleEvent(Base):
     """The outbox: registry-api publishes unpublished rows in id order, then sets published_at."""
 
     __tablename__ = "lifecycle_events"
+    # The message key. A row without one could never be sent, and would block every later row.
+    __table_args__ = (
+        CheckConstraint(
+            "event ->> 'model_name' IS NOT NULL", name="ck_lifecycle_events_model_name"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     event: Mapped[dict[str, Any]] = mapped_column(_JSONB)
@@ -380,7 +400,7 @@ def ensure_partition(conn: Connection, sim_day: int) -> None:
 
 
 def make_engine(url: str) -> Engine:
-    return create_engine(url)
+    return create_engine(url, pool_pre_ping=True)  # a Postgres restart costs no request
 
 
 def audit(
@@ -397,9 +417,25 @@ def audit(
     )
 
 
+def add_unique(session: Session, row: Base) -> bool:
+    """Add a row and flush it. False, with the session still usable, when its unique key is taken,
+    including by a transaction that commits while this one waits for the key."""
+    try:
+        with session.begin_nested():
+            session.add(row)
+    except IntegrityError as e:
+        if not isinstance(e.orig, UniqueViolation):
+            raise
+        return False
+    return True
+
+
 ALLOWED: Mapping[Status, frozenset[Status]] = {
     Status.SUBMITTED: frozenset({Status.IN_VALIDATION}),
-    Status.IN_VALIDATION: frozenset({Status.VALIDATED_PASS, Status.VALIDATED_FAIL}),
+    # REJECTED: a version whose files or world make every validate run stop
+    Status.IN_VALIDATION: frozenset(
+        {Status.VALIDATED_PASS, Status.VALIDATED_FAIL, Status.REJECTED}
+    ),
     Status.VALIDATED_PASS: frozenset({Status.APPROVED, Status.REJECTED}),
     Status.VALIDATED_FAIL: frozenset({Status.REJECTED}),
     Status.APPROVED: frozenset({Status.DEPLOYED, Status.RETIRED}),

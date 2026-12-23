@@ -26,4 +26,9 @@ Payments Canada's Real-Time Rail usage guide for pacs.008 (RTR_Exchange_UG2025_v
 
 ## Licence
 
-iso20022.org's intellectual property page says: "the contributing organisation grants third parties a non-exclusive, royalty-free license to use the published information." That covers using the schema here. It doesn't explicitly cover redistribution, so check this before the repository is made public with the file committed.
+SWIFT submitted this message to ISO 20022, and [its licence](https://www.iso20022.org/sites/default/files/documents/D7/SWIFTStandards_LIC_OUT_V5_.pdf) (September 2005, linked from iso20022.org's intellectual property page) is worldwide and royalty-free. In short:
+
+- Anyone can use the message definitions, build software with them and pass the same rights on, free of charge (section 4).
+- Nobody can sell the definitions, or change them and keep the name (section 3).
+
+The file here is unchanged, and `.gitattributes` keeps it that way, so a public repository looks covered. That's a reading of the text and not legal advice: check it before you make the repository public.

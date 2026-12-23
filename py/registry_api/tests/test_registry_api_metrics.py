@@ -76,8 +76,8 @@ def test_metrics_count_unpublished_outbox_rows(
     api: TestClient,
     session: Session,
 ) -> None:
-    session.add(LifecycleEvent(event={}))
-    session.add(LifecycleEvent(event={}, published_at=datetime.now(UTC)))
+    session.add(LifecycleEvent(event={"model_name": "m"}))
+    session.add(LifecycleEvent(event={"model_name": "m"}, published_at=datetime.now(UTC)))
     session.commit()
     assert "railguard_lifecycle_outbox_pending 1.0" in api.get("/metrics").text
 

@@ -4,6 +4,10 @@
 # Override to run the wrapper elsewhere, e.g. inside a JDK container when no JDK is installed.
 GRADLE ?= ./gradlew
 COMPOSE = docker compose --env-file .env -f deploy/compose/docker-compose.yml
+# COMPOSE_PROJECT_NAME=other make up runs a second stack with volumes of its own, one at a time:
+# both use the same ports. The recipe's shell works out the name, because $(shell) in make 3.81
+# misses one given after make.
+PROJECT = $$($(COMPOSE) config | sed -n 's/^name: //p' | tr -d '"')
 
 # WeasyPrint (PDF validation reports) loads pango from Homebrew (`brew install pango`). macOS drops
 # DYLD_* variables when /bin/sh or caffeinate starts, so uv sets the path for Python itself.
@@ -54,17 +58,17 @@ reset:
 # scorer and registry-api go too, so neither keeps a champion or a connection from the old
 # inventory. Run make up after it.
 inventory-reset:
-	@echo "Deleting the inventory: the Postgres and object-store volumes of compose project railguard, shared by every clone on this machine."
-	$(COMPOSE) rm --stop --force postgres objectstore objectstore-init registry-api scorer
-	docker volume rm --force railguard_postgres-data railguard_objectstore-data
+	@echo "Deleting the inventory: the Postgres and object-store volumes of compose project $(PROJECT), shared by every clone on this machine."
+	$(COMPOSE) rm --stop --force -v postgres objectstore objectstore-init registry-api scorer
+	docker volume rm --force $(PROJECT)_postgres-data $(PROJECT)_objectstore-data
 
 # Empties Kafka and the scorer's state (M7 plan D4): deletes only the Kafka and scorer-state volumes,
 # synthetic stream data that a replay regenerates. The inventory (Postgres and the object store)
 # stays, so the champion does too. Run make up after it.
 kafka-reset:
-	@echo "Deleting Kafka's topics and the scorer's state: the kafka-data and scorer-state volumes of compose project railguard, shared by every clone on this machine. The inventory stays."
-	$(COMPOSE) rm --stop --force kafka kafka-init scorer
-	docker volume rm --force railguard_kafka-data railguard_scorer-state
+	@echo "Deleting Kafka's topics and the scorer's state: the kafka-data and scorer-state volumes of compose project $(PROJECT), shared by every clone on this machine. The inventory stays."
+	$(COMPOSE) rm --stop --force -v kafka kafka-init scorer
+	docker volume rm --force $(PROJECT)_kafka-data $(PROJECT)_scorer-state
 
 demo-m0: up
 	scripts/demo-m0.sh
@@ -106,16 +110,19 @@ demo-m4:
 
 # The workbench as the validator (spec 10.1), whose identity Settings reads from the environment or
 # .env. For example: make validate VERSION=6, then make approve VERSION=6 CONDITIONS="...".
-MODEL ?= fraud_gbm
+MODEL := fraud_gbm
 VALIDATOR = uv run python -c "from rg_common.settings import Settings; print(Settings().rg_validator_identity)"
 
 validate:
 	$(if $(VERSION),,$(error set VERSION, for example make validate VERSION=6))
 	uv run rg-wb --as "$$($(VALIDATOR))" validate $(MODEL) $(VERSION)
 
+# Through the environment, so a quote or a $ in CONDITIONS reaches rg-wb as typed.
+approve: export APPROVE_CONDITIONS = $(value CONDITIONS)
 approve:
 	$(if $(VERSION),,$(error set VERSION, for example make approve VERSION=6 CONDITIONS="..."))
-	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$(CONDITIONS)"
+	$(if $(strip $(value CONDITIONS)),,$(error set CONDITIONS, for example CONDITIONS="Daily monitoring"))
+	uv run rg-wb --as "$$($(VALIDATOR))" approve $(MODEL) $(VERSION) --conditions "$$APPROVE_CONDITIONS"
 
 # Also as the validator (M6 plan D7): make promote VERSION=6 MODE=shadow, then MODE=champion once a
 # shadow comparison covers the tier's shadow days. make retire VERSION=6 ends its deployment.
@@ -146,9 +153,9 @@ demo: inventory-reset kafka-reset up
 demo-smoke: inventory-reset kafka-reset up
 	caffeinate -i uv run python scripts/demo.py --config sim/configs/dev.yaml --smoke
 
-# The logged load runs (M7 plan D4, D5): about 70 minutes as measured at 2901c1e, up to about 3 hours
-# if the step test runs to 5,000/s. Plug the laptop in, close other work and run
-# it as caffeinate -i make load; rg-load run refuses to start on battery.
+# The logged load runs (M7 plan D4, D5): about 2.5 hours, and 55 GB of Docker's disk free (57d83b2).
+# Plug the laptop in, close other work and run it as caffeinate -i make load; rg-load run refuses to
+# start on battery.
 load: kafka-reset up
 	[ -f data/runs/full/manifest.json ] || uv run rg-sim generate --config sim/configs/full.yaml --out data/runs/full
 	uv run rg-load run --world data/runs/full --profile steady-500 --profile steady-1000 --profile step

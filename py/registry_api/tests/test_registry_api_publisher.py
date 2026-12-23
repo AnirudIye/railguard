@@ -89,8 +89,10 @@ class FakeProducer:
     """confluent_kafka.Producer for the publisher thread: flush reports each message's delivery,
     failed with `error` if one is given."""
 
-    def __init__(self, error: KafkaError | None = None) -> None:
+    def __init__(self, error: KafkaError | None = None, stuck: int = 0) -> None:
         self.error = error
+        self.stuck = stuck  # messages flush gives up on
+        self.config: dict[str, Any] = {}
         self.sent: list[tuple[str, Any]] = []
         self._callbacks: list[Callable[[KafkaError | None, object], None]] = []
 
@@ -105,14 +107,19 @@ class FakeProducer:
         for callback in self._callbacks:
             callback(self.error, None)
         self._callbacks.clear()
-        return 0
+        return self.stuck
 
 
 @pytest.fixture
 def producer(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeProducer]:
-    def install(error: KafkaError | None = None) -> FakeProducer:
-        fake = FakeProducer(error)
-        monkeypatch.setattr(publisher, "Producer", lambda config: fake)
+    def install(error: KafkaError | None = None, stuck: int = 0) -> FakeProducer:
+        fake = FakeProducer(error, stuck)
+
+        def make(config: dict[str, Any]) -> FakeProducer:
+            fake.config = config
+            return fake
+
+        monkeypatch.setattr(publisher, "Producer", make)
         return fake
 
     return install
@@ -158,12 +165,44 @@ def test_publisher_thread_retries_a_failed_delivery_without_marking(
     assert "lifecycle publish failed" in caplog.text
 
 
-def test_the_app_runs_the_publisher_when_rg_publisher_is_1(
+def test_a_flush_that_times_out_marks_nothing(
+    settings: Settings, session: Session, one_event: None, producer: Callable[..., FakeProducer]
+) -> None:
+    fake = producer(stuck=1)
+    thread = Publisher(settings, interval_s=0.01)
+    thread.start()
+    try:
+        _until(lambda: len(fake.sent) >= 2)
+    finally:
+        thread.stop()
+    assert _marked(session) == [False]
+    # Kafka gives a message up before the flush does, so none is left queued to arrive twice.
+    assert fake.config["message.timeout.ms"] < 1000 * publisher.FLUSH_S
+
+
+def test_repeated_failures_back_off_and_log_one_traceback(
     settings: Settings, session: Session, one_event: None,
+    producer: Callable[..., FakeProducer], caplog: pytest.LogCaptureFixture,
+) -> None:  # fmt: skip
+    fake = producer(KafkaError(KafkaError._TRANSPORT))
+    thread = Publisher(settings, interval_s=0.01)
+    thread.start()
+    try:
+        _until(lambda: len(fake.sent) >= 4)
+    finally:
+        thread.stop()
+    failures = [r for r in caplog.records if "lifecycle publish failed" in r.message]
+    assert [bool(r.exc_info) for r in failures[:4]] == [True, False, False, False]
+    assert [r.args[0] for r in failures[:4]] == [0.01, 0.02, 0.04, 0.08]  # type: ignore[index]
+
+
+def test_the_app_runs_the_publisher_when_rg_publisher_is_1(
+    settings: Settings, session: Session, one_event: None, no_dotenv: None,
     producer: Callable[..., FakeProducer], monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     fake = producer()
     monkeypatch.setenv("RG_PUBLISHER", "1")
-    with TestClient(create_app(settings)):  # entering runs the lifespan, leaving stops it
+    asked = settings.model_copy(update={"rg_publisher": Settings(_env_file=None).rg_publisher})  # type: ignore[call-arg]
+    with TestClient(create_app(asked)):  # entering runs the lifespan, leaving stops it
         _until(lambda: fake.sent)
     assert _marked(session) == [True]

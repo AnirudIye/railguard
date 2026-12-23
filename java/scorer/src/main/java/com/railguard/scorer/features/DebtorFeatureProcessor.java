@@ -13,9 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Bytes;
 import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.processor.Cancellable;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -52,7 +54,9 @@ public final class DebtorFeatureProcessor
 
   private final FeatureSpec spec;
   private final ScorerProperties.Reorder reorder;
+  private final LongSupplier readUntil;
   private ReorderBuffer buffer;
+  private Cancellable tick;
   private final Counter late;
   private ProcessorContext<String, FeaturedPayment> context;
   private WindowedRole roles;
@@ -60,8 +64,13 @@ public final class DebtorFeatureProcessor
   private KeyValueStore<Bytes, byte[]> pairs;
   private long pairWindowMs;
 
-  DebtorFeatureProcessor(FeatureSpec spec, MeterRegistry meters, ScorerProperties.Reorder reorder) {
+  DebtorFeatureProcessor(
+      FeatureSpec spec,
+      MeterRegistry meters,
+      ScorerProperties.Reorder reorder,
+      LongSupplier readUntil) {
     this.reorder = reorder;
+    this.readUntil = readUntil;
     this.stageTimer = StageTimers.timer(meters, "hop2");
     this.spec = spec;
     this.late = meters.counter("railguard_feature_late_events", "hop", "2");
@@ -73,8 +82,10 @@ public final class DebtorFeatureProcessor
       FeatureSpec spec,
       MeterRegistry meters,
       ScorerProperties.Reorder reorder,
+      LongSupplier readUntil,
       String parent) {
-    topology.addProcessor(NAME, () -> new DebtorFeatureProcessor(spec, meters, reorder), parent);
+    topology.addProcessor(
+        NAME, () -> new DebtorFeatureProcessor(spec, meters, reorder, readUntil), parent);
     for (String store : STORES) {
       topology.addStateStore(
           ScorerTopology.persistentStore(store, Serdes.Bytes(), Serdes.ByteArray()), NAME);
@@ -97,16 +108,27 @@ public final class DebtorFeatureProcessor
     this.pairWindowMs = spec.windowMs("90d");
     this.buffer = new ReorderBuffer(context.getStateStore(REORDER));
     if (reorder.graceMs() > 0) {
-      context.schedule(
-          Duration.ofMillis(reorder.tickMs()),
-          PunctuationType.WALL_CLOCK_TIME,
-          now -> buffer.drain(now, reorder.graceMs(), this::handle));
+      tick =
+          context.schedule(
+              Duration.ofMillis(reorder.tickMs()),
+              PunctuationType.WALL_CLOCK_TIME,
+              now -> buffer.drain(now, reorder.graceMs(), readUntil, this::handle));
+    }
+  }
+
+  /** Kafka Streams may call init on this processor again, and never drops the old tick itself. */
+  @Override
+  public void close() {
+    if (tick != null) {
+      tick.cancel();
     }
   }
 
   @Override
   public void process(Record<String, HopMessage> record) {
-    if (reorder.graceMs() > 0) {
+    if (record.value().kind() == HopMessage.Kind.PROGRESS) {
+      buffer.progress(record.key(), record.value().eventMs());
+    } else if (reorder.graceMs() > 0) {
       buffer.add(record, context.currentSystemTimeMs());
     } else {
       handle(record);
@@ -128,7 +150,9 @@ public final class DebtorFeatureProcessor
           PaymentEvent e = m.payment();
           context.forward(record.withValue(new FeaturedPayment(e, features(e, m, t))));
         }
-        case OUTFLOW -> throw new IllegalStateException("hop 2 never receives OUTFLOW records");
+        case EXPECTED -> {} // only a buffer needs to know
+        case OUTFLOW, PROGRESS ->
+            throw new IllegalStateException("hop 2 has no feature work for " + m.kind());
       }
     } finally {
       stageTimer.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
@@ -175,8 +199,9 @@ public final class DebtorFeatureProcessor
     return new FeatureVector(spec, v);
   }
 
+  /** Seconds since last, or -1 for never. A late payment can precede last: it gets 0. */
   private static double since(long t, long last, double capSeconds) {
-    return last == AccountState.NONE ? -1.0 : Math.min((t - last) / 1000.0, capSeconds);
+    return last == AccountState.NONE ? -1.0 : Math.clamp((t - last) / 1000.0, 0.0, capSeconds);
   }
 
   private AccountState account(String id, long t) {

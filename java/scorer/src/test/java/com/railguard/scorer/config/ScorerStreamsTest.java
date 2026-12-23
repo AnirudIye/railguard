@@ -2,10 +2,13 @@ package com.railguard.scorer.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.railguard.scorer.features.ReorderBuffer;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.time.Duration;
+import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.Topology;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,23 @@ class ScorerStreamsTest {
             ScorerStreams.config(props())
                 .get(StreamsConfig.mainConsumerPrefix(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG)))
         .isEqualTo(500);
+  }
+
+  /**
+   * No scorer decides anything while tasks move between them (ADR-018). A move that outlasts the
+   * producers' transactions also costs the healthy scorers their tasks, and payments mustn't give
+   * up on a killed scorer's tasks before another scorer has loaded them.
+   */
+  @Test
+  void tasksMoveQuicklyBetweenScorers() {
+    StreamsConfig config = new StreamsConfig(ScorerStreams.config(props()));
+    Map<String, Object> consumer = config.getMainConsumerConfigs("group", "client", 1);
+    assertThat(consumer).containsEntry(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, 300);
+    assertThat((Integer) consumer.get(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG))
+        .isLessThanOrEqualTo(
+            (Integer)
+                config.getProducerConfigs("client").get(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG))
+        .isLessThan((int) ReorderBuffer.LIMIT_MS / 4);
   }
 
   @Test

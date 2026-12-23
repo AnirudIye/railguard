@@ -1,6 +1,6 @@
 # ADR-010: Two-hop topology for creditor features, and putting each hop back in event-time order
 
-Status: accepted, 2 Dec 2026 (M4)
+Status: accepted, 2 Dec 2026 (M4). ADR-018 (22 Dec 2026) changed how long a payment waits: most payments leave a hop as soon as the fan-out has passed them, and the grace now only covers a task that has nothing to send. INFLOW records now go straight from the fan-out to hop 2, and with a grace of 0 the features are no longer exact, even on one partition. The latencies here are from before that change, and so are the defaults of a 10 ms commit and tick. ADR-018 meets the latency target that this one reports as missed.
 
 ## Context
 
@@ -103,7 +103,7 @@ What was measured, exactly: graces of 0, 20, 30, 50, 75 and 100 ms at a 10 ms co
 - **A against F:** F's p99 (268 ms, d2faa87) is inside A's own range (265 to 279 ms). Its p99.9 (643 ms) and max (816 ms) were worse than any run of A, so F wouldn't have replaced A. A 50 ms fetch wait at any other grace or commit wasn't measured.
 - Each results file's `chosen` field applies the rule within that file alone: F at d2faa87, G at d0e6dcb, A at f2f6ace.
 
-**§9.7's latency target is still missed.** With the defaults, p99 was 265 to 279 ms over A's three runs in the `sweep` profile (d2faa87, d0e6dcb, f2f6ace), against a target of 100 ms. No measured setting reaches 100 ms while keeping the mismatch under 0.1%. Only E, with no grace at all, came under 100 ms (56 ms with 12.2% of payments off, d2faa87). The closest of the rest was D, at 108 ms with 0.404% off (d2faa87). These weren't measured:
+**§9.7's latency target was still missed, and ADR-018 has met it since.** With the defaults, p99 was 265 to 279 ms over A's three runs in the `sweep` profile (d2faa87, d0e6dcb, f2f6ace), against a target of 100 ms. No measured setting reaches 100 ms while keeping the mismatch under 0.1%. Only E, with no grace at all, came under 100 ms (56 ms with 12.2% of payments off, d2faa87). The closest of the rest was D, at 108 ms with 0.404% off (d2faa87). These weren't measured:
 - graces between 50 and 100 ms other than 75;
 - graces under 50 ms at commit intervals other than 5 and 10 ms;
 - a 5 ms commit at graces other than 30 and 50 ms;
@@ -141,7 +141,7 @@ The drain calls each released record's hop logic inside the punctuation, so the 
 
 **The fix removes the tail (2525c17).** `WindowedRole.advance` now skips a window's range when the window holds no events (`count1h` or `count24h` is 0). Every stored event in a window is counted, so an empty window has nothing to evict and no feature changes. A new test, `anEmptyWindowIsNotScanned`, failed before the change with two range calls; after it `make java-test` passed (203 tests, the online-reference parity tests included), and the 50,000-payment slice left 22 payments off at 1,000 a second (0.044%, creditor counts only, as before). A 30-minute soak on fresh state with v7 as champion, three steady-1000 runs on AC under `caffeinate -i`, gave p50 241, 243 and 244 ms, p99 278, 324 and 344 ms, p99.9 568, 862 and 754 ms and a maximum of 1,445 ms, with 0 lost and 0 duplicates in 1.8 million payments and consumer lag up to 6, 11 and 3 records. Against soak3 at 796af88 (p99 491, 2,172 and 620 ms) and 2901c1e's logged runs (4,240, 590 and 11,646 ms), the tail and most of the spread between runs are gone. hop 1's stage p99 fell to 0.19 to 0.25 ms from 2.3 to 7.0 ms, its share of calls over 1 ms stayed at or under 0.17%, the punctuation ratio stayed at or under 0.17 and the punctuation maximum at or under 78 ms. Container anonymous memory peaked at 990 MiB (974 to 990 MiB from minute 15). `make load` at 97cb5df, which includes the fix, logged `steady-1000` p99s of 314, 341 and 353 ms and `steady-500` p99s of 260, 261 and 265 ms, with 0 lost and 0 duplicates in all nine runs (`bench/README.md`).
 
-Memory is now bounded, but §9.7's end-to-end p99 target of 100 ms is still missed. Until 2525c17 the tail at 1,000 a second on the full world was far above the sweeps'; the hop 1 seek above caused it, and after the fix p99 sits 35 to 100 ms above a p50 of about 243 ms, which the two 100 ms graces set. These are laptop numbers on synthetic data and are not extrapolated.
+Memory is now bounded, but §9.7's end-to-end p99 target of 100 ms was still missed until ADR-018. Until 2525c17 the tail at 1,000 a second on the full world was far above the sweeps'; the hop 1 seek above caused it, and after the fix p99 sits 35 to 100 ms above a p50 of about 243 ms, which the two 100 ms graces set. These are laptop numbers on synthetic data and are not extrapolated.
 
 ## Alternatives considered
 
@@ -151,6 +151,6 @@ Memory is now bounded, but §9.7's end-to-end p99 target of 100 ms is still miss
 
 ## Consequences
 
-- Each hop adds up to its grace (plus a punctuation tick) to every payment's latency, on top of the exactly-once commit intervals. The grace and the commit interval are set together: the buffer must outwait the commit that makes an upstream record visible.
+- Until ADR-018, each hop added up to its grace (plus a punctuation tick) to every payment's latency, on top of the exactly-once commit intervals. The grace and the commit interval are set together: the buffer must outwait the commit that makes an upstream record visible.
 - A scorer started on a world partway through sees every account as new (gap G1). The live demo therefore replays from day 1, and decisions on early days hold more than a warm scorer would.
 - The late-event metric is the live signal that the grace is too short for the load. M7's monitor can alert on it.

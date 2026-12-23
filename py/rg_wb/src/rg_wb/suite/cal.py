@@ -14,13 +14,14 @@ def cal_001(ev: Evidence, thresholds: Mapping[str, Any]) -> Outcome:
     cfg = thresholds["CAL-001"]
     slope = ev.recomputed["champion"].get("calibration_slope")
     intercept = ev.recomputed["champion"].get("calibration_intercept")
-    if slope is None or intercept is None:
-        return Outcome(TestStatus.FAIL, details={"reason": "calibration line undefined"})
     low, high = cfg["slope"]
+    threshold = f"slope in [{low}, {high}] and |intercept| <= {cfg['intercept_abs_max']}"
+    if slope is None or intercept is None:
+        reason = "calibration line undefined"
+        return Outcome(TestStatus.FAIL, None, threshold, {"reason": reason})
     ok = low <= slope <= high and abs(intercept) <= cfg["intercept_abs_max"]
     return Outcome(
-        TestStatus.PASS if ok else TestStatus.FAIL, slope,
-        f"slope in [{low}, {high}] and |intercept| <= {cfg['intercept_abs_max']}",
+        TestStatus.PASS if ok else TestStatus.FAIL, slope, threshold,
         {"slope": slope, "intercept": intercept},
     )  # fmt: skip
 
@@ -30,6 +31,7 @@ def cal_002(ev: Evidence, _: Mapping[str, Any]) -> Outcome:
     brier = ev.recomputed["champion"].get("brier")
     baseline = ev.recomputed["logistic_regression"].get("brier")
     if brier is None or baseline is None:
-        return Outcome(TestStatus.FAIL, details={"reason": "Brier score undefined"})
+        reason = "Brier score undefined"
+        return Outcome(TestStatus.FAIL, None, "<= logistic Brier", {"reason": reason})
     status = TestStatus.WARN if brier > baseline else TestStatus.PASS
     return Outcome(status, brier, f"<= logistic Brier {baseline:.6g}", {"baseline": baseline})

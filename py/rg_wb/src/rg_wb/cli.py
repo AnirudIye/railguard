@@ -91,15 +91,8 @@ def _model(session: Session, name: str) -> Model:
 
 
 def _version(session: Session, name: str, number: int) -> ModelVersion:
-    model = _model(session, name)
-    mv = session.scalar(
-        select(ModelVersion).where(
-            ModelVersion.model_id == model.id, ModelVersion.version == number
-        )
-    )
-    if mv is None:
-        raise actions.ActionError(f"{name} has no version {number}")
-    return mv
+    _model(session, name)  # says so when it's the model that doesn't exist
+    return actions.find_version(session, name, number)[1]
 
 
 def _batch_only(session: Session, name: str, number: int) -> bool:
@@ -252,7 +245,8 @@ def approve_cmd(
 def reject_cmd(
     ctx: typer.Context, name: str, version: int, reason: Annotated[str, typer.Option()]
 ) -> None:
-    """Reject a validated version, not as its developer; signs the report."""
+    """Reject a validated version, or one that can't be validated, not as its developer. Signs the
+    report, if a run finished."""
     settings = Settings()  # type: ignore[call-arg]
     with _work(ctx, write=True) as (session, actor):
         actions.reject(session, s3_client(settings), settings, name=name, version=version,

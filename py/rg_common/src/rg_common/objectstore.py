@@ -42,4 +42,6 @@ def s3_uri(bucket: str, key: str) -> str:
 
 def parse_s3_uri(uri: str) -> tuple[str, str]:
     bucket, _, key = uri.removeprefix("s3://").partition("/")
+    if not (uri.startswith("s3://") and bucket and key):
+        raise ValueError(f"not an s3://bucket/key URI: {uri!r}")
     return bucket, key

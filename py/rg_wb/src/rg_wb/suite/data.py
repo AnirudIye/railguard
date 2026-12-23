@@ -1,6 +1,7 @@
 """DATA-001 to DATA-005 (spec 10.6). Each takes the pieces it checks, so a fixture can call it
 without a full Evidence; the registered wrapper pulls them from the Evidence."""
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -17,9 +18,9 @@ from rg_train.labels import DAY_MS, epoch_ms, run_start_ms
 from rg_wb.evidence import Evidence
 from rg_wb.suite.registry import Outcome, suite_test
 
-GROUND_TRUTH_PREFIX = "gt_"
-# Named on purpose: honesty computes the ground-truth numbers and checks names the prefix to
-# reject it; neither is reached from training.
+GROUND_TRUTH = re.compile(r"\bgt_")  # as in the isolation test (test_rg_common_gt_isolation.py)
+# Named on purpose, by path in the package: honesty computes the ground-truth numbers and checks
+# names the prefix to reject it; neither is reached from training.
 TRAINING_CODE_EXEMPT = {"honesty.py", "checks.py"}
 
 
@@ -27,17 +28,16 @@ def _verdict(failed: bool, value: float | None, threshold: str, **details: Any) 
     return Outcome(TestStatus.FAIL if failed else TestStatus.PASS, value, threshold, details)
 
 
+def _no_rows(threshold: str) -> Outcome:
+    """FAIL, not NA: an empty dataset is a data defect, and NA would open no finding."""
+    return Outcome(TestStatus.FAIL, None, threshold, {"reason": "dataset has no rows"})
+
+
 def data_001(frame: pl.DataFrame, spec: FeatureSpec) -> Outcome:
     """Null share at most null_rate_max; for a feature with a declared sentinel_rate, the share
     of rows at missing_value inside that range."""
     if frame.height == 0:
-        # FAIL, not NA: an empty dataset is a data defect, and NA would open no finding.
-        return Outcome(
-            TestStatus.FAIL,
-            None,
-            "every rate in its declared range",
-            {"reason": "dataset has no rows"},
-        )
+        return _no_rows("every rate in its declared range")
     out_of_range: dict[str, str] = {}
     for f in spec.features:
         col = frame[f.name].cast(pl.Float64)
@@ -126,6 +126,8 @@ def data_002(
     """allowed: the A3 rows (a3_rows) when the version's training rule declares them; negatives:
     the A8 rows (recent_negative_rows) when it declares those too. Any other row created after
     as-of minus maturity still fails."""
+    if frame.height == 0:
+        return _no_rows("no row created after as-of minus maturity")
     cutoff = as_of_ms - maturity_days * DAY_MS
     late = frame.filter(pl.col("event_ms") > cutoff)
     ok, clause, details = _allowance(late, allowed, negatives)
@@ -143,6 +145,8 @@ def data_003(
     """Windows run warm-up, train, valid, test with no overlap, every row sits inside its split's
     days, and every row has a known split. allowed and negatives: the A3 and A8 rows (as in
     data_002), which sit in train after its last day and are left out of the day check only."""
+    if frame.height == 0:
+        return _no_rows("windows disjoint and in time order")
     ok, clause, details = _allowance(frame, allowed, negatives)
     ranges = {"train": splits.train, "valid": splits.valid, "test": splits.test}
     problems = []
@@ -168,6 +172,8 @@ def data_003(
 
 
 def data_004(frame: pl.DataFrame, noun: str = "UETR") -> Outcome:
+    if frame.height == 0:
+        return _no_rows(f"no duplicate {noun}")
     surplus = frame.height - frame["uetr"].n_unique()  # rows beyond the first of each UETR
     return _verdict(surplus > 0, surplus, f"no duplicate {noun}", surplus_rows=surplus)
 
@@ -183,11 +189,11 @@ def data_005(
     code = [
         f"{path.relative_to(root).as_posix()}:{n}"
         for path in sorted(root.rglob("*.py"))
-        if path.name not in TRAINING_CODE_EXEMPT
+        if path.relative_to(root).as_posix() not in TRAINING_CODE_EXEMPT
         for n, line in enumerate(path.read_text().splitlines(), start=1)
-        if GROUND_TRUTH_PREFIX in line
+        if GROUND_TRUTH.search(line)
     ]
-    columns = [c for c in frame.columns if c.startswith(GROUND_TRUTH_PREFIX)]
+    columns = [c for c in frame.columns if GROUND_TRUTH.match(c)]
     return _verdict(
         bool(code or columns), len(code) + len(columns), "no ground-truth reference",
         code=code, columns=columns, scanned=str(root), version_git_commit=git_commit,

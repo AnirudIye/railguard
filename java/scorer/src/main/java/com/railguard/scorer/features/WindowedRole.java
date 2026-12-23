@@ -194,11 +194,11 @@ public final class WindowedRole {
   /** The events with lo <= time < hi, read fully before the caller changes the store. */
   private List<KeyValue<Bytes, byte[]>> between(byte[] prefix, long lo, long hi) {
     List<KeyValue<Bytes, byte[]>> out = new ArrayList<>();
+    lo = Math.max(lo, 0); // no event is older than 1970, and a negative time sorts last
     if (hi <= lo) {
       return out;
     }
-    Bytes from =
-        Bytes.wrap(concat(prefix, ByteBuffer.allocate(8).putLong(Math.max(lo, 0)).array()));
+    Bytes from = Bytes.wrap(concat(prefix, ByteBuffer.allocate(8).putLong(lo).array()));
     Bytes to =
         Bytes.wrap(concat(prefix, ByteBuffer.allocate(9).putLong(hi - 1).put((byte) 0xFF).array()));
     try (KeyValueIterator<Bytes, byte[]> it = events.range(from, to)) {
