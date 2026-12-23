@@ -5,7 +5,7 @@ Synthetic data only. Railguard is a portfolio project, not a real bank model.
 `make demo` tells the story in spec section 11.5 on the full world (`sim/configs/full.yaml`, seed
 20270104, 130 days, structuring drift from sim-day 100 with `extra_proceeds_per_day: 16`). It
 starts from an empty inventory and empty Kafka, runs for hours unattended, and needs the laptop
-plugged in. `make demo-smoke` runs the same script on a smaller world in 35 to 45 minutes, to
+plugged in. `make demo-smoke` runs the same script on a smaller world in about 35 minutes, to
 check the wiring before a full run.
 
 Both targets run `make inventory-reset kafka-reset up`, then `scripts/demo.py` under

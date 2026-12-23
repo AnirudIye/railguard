@@ -146,7 +146,7 @@ demo-m7: up
 
 # The drift demo (spec 11.5, M8): from an empty inventory and empty Kafka, one sim day at a time on
 # the full world. Hours, unattended: plug the laptop in. demo-smoke tells the same story on a
-# 111-day world twice dev.yaml's size in 35 to 45 minutes (docs/demo-script.md).
+# 111-day world twice dev.yaml's size in about 35 minutes (docs/demo-script.md).
 demo: inventory-reset kafka-reset up
 	caffeinate -i uv run python scripts/demo.py --config sim/configs/full.yaml
 
