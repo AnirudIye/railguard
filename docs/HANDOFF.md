@@ -13,24 +13,21 @@ A portfolio project: a simulated real-time fraud scorer for Canadian instant pay
 
 Layout: `java/scorer` (Spring Boot, Kafka Streams, ONNX), `py/` (uv workspace: `rg_common`, `rg_sim`, `rg_features`, `rg_train`, `rg_credit`, `rg_wb`, `rg_monitor`, `registry_api`), `deploy/compose`, `scripts/`, `sim/configs`, `contracts/`, `bench/`.
 
-## Where things stand (updated 22 Dec 2026)
+## Where things stand (updated 23 Dec 2026)
 
 - M9 is done and merged: Tasks 1 to 10 and the final review's fixes. `make demo-smoke` passes on the doubled smoke world (Open 25 closed), and `make k8s-demo` passed after the chart changes.
 - M10 is built, independently reviewed and merged into `main` (5d977c4). The workbench part works; both final credit models failed validation and were rejected (PROGRESS, "M10 Credit default model"; Open 26).
-- Branch `open-items` fixes most of the open items, among them the p99 latency (9), the reason codes (13) and the dataset hash (24). It isn't merged or pushed, and both need Anirud's yes. PROGRESS's Open list says what each item's state is.
+- Branch `open-items` is finished. It fixes most of the open items, among them the p99 latency (9), the scorer's limit (10), the reason codes (13) and the dataset hash (24), and it has the finished README. PROGRESS's 22 Dec 2026 entry has the results, and its Open list says what each item's state is.
 
-What's left on `open-items`, in order:
+What's left on `open-items`:
 
-1. Four independent reviews cover every code change on the branch, up to 723b221, and everything they found is fixed or written down. The third led to 38e62e2: hop 2 now knows which payments hop 1 still has, and a hop releases at most 1,000 records a tick (ADR-018). The fourth led to d8c75fa and 723b221: hop 2 waits 10 minutes for a payment it expects, and a payment dated far ahead gets its decision within 12.
-2. Every check passed at 723b221, the last commit that changes what the scorer does: `make check`, `make py-test`, `make java-test`, `make parity`, `make e2e`, `make e2e-kill` and `make k8s-demo`. After another code change, run them again. Give the compose ones a second stack (runbook, "Use a separate stack") so that the main inventory stays.
-3. The logged latency sweeps are done and support the new defaults (100 ms grace, 5 ms commit, 5 ms tick): a p99 of 72 and 74 ms at 1,000 payments a second, with no wrong feature (ADR-018). `make load` is left. It needs AC power and a laptop with nothing else running, because an Android emulator spoiled one sweep. The stack `railguard-lab` already has the main model deployed for it. Then update ADR-013 and 018, `bench/README.md` and `docs/experience-points.md`.
-4. On AC power, run the full demo again from a clean clone on a second stack. The recorded demo numbers came from a scorer that got features wrong whenever payments queued up (ADR-018). Then update `docs/demo-script.md`.
-5. Finish the README from `data/open-items/README.draft.md`: fill its `@@` placeholders, copy it over `README.md`, and commit it with `docs/images/validation-report.png`.
-6. Write the PROGRESS entry and its Final summary, then ask Anirud about the merge. Name what changes the spec or behaviour: reason codes (§9.5); rejecting a version that can't be validated (§10.4); a refused shadow model empties its slot; new records from the fan-out to both hops, with the new timings; a hop that waits up to 60 seconds for tasks with unread payments, and hop 2 up to 10 minutes for a payment it expects; a heartbeat of 300 ms and a session timeout of 10 seconds, so that a killed scorer holds up the others for 10 to 13 seconds; payments dated outside the years 1970 to 9999 go to the DLQ; and migration 0004, after which an older checkout can't open the inventory. The monitor has to be upgraded before the scorer, which `make up` does together. Before the upgrade, stop the replay and wait until every payment has a decision.
+1. The merge into `main` and the push. Both need Anirud's yes. When you ask, name what changes the spec or behaviour: reason codes (§9.5); rejecting a version that can't be validated (§10.4); a refused shadow model empties its slot; new records from the fan-out to both hops, with the new timings; a hop that waits up to 60 seconds for tasks with unread payments, and hop 2 up to 10 minutes for a payment it expects; a heartbeat of 300 ms and a session timeout of 10 seconds, so that a killed scorer holds up the others for 10 to 20 seconds; payments dated outside the years 1970 to 9999 go to the DLQ; and migration 0004, after which an older checkout can't open the inventory. The monitor has to be upgraded before the scorer, which `make up` does together. Before the upgrade, stop the replay and wait until every payment has a decision.
+2. After any more code changes, run the checks again: `make check`, `make py-test`, `make java-test`, `make parity`, `make e2e`, `make e2e-kill` and `make k8s-demo`. They all passed at 723b221, the last commit that changes what the scorer does. Give the compose ones a second stack (runbook, "Use a separate stack") so that the main inventory stays.
+3. `make load` and `make demo` take 2.5 and 2.9 hours. They need AC power, a laptop with nothing else running (an Android emulator spoiled one sweep) and 55 to 70 GB of Docker's disk free (runbook).
 
-The drafts of ADR-018 and the PROGRESS entry, and the scripts for these runs, are in `data/open-items/` on Anirud's laptop (git-ignored).
+Anirud also decides whether EXPL-002 needs a bound on the overlap, because answering one code every time scores 99.5% on the main model (v8's) and 99.95% on v9. What happens to a payment with a wild date or amount is Open 27. Before the repository goes public, it needs a licence and a decision on Open 3.
 
-Anirud decides whether EXPL-002 also needs a bound on the overlap, because answering one code every time scores 99.5% on the main model (v8's) and 99.95% on v9. What happens to a payment with a wild date or amount is Open 27.
+The logs of the long runs, the reviews and the scripts are in `data/open-items/` on Anirud's laptop (git-ignored).
 
 ## Rules that bind every agent
 
