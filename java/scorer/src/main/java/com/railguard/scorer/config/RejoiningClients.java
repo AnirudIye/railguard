@@ -19,10 +19,10 @@ import org.apache.kafka.streams.processor.internals.DefaultKafkaClientSupplier;
  * Kafka Streams' own clients, except that a thread whose commit fails leaves the group and joins it
  * again, with a new producer. Kafka Streams 4.4.0 would stop the scorer.
  *
- * <p>The thread does the same when Kafka Streams has rebuilt its tasks after a timeout. That's a
- * guard, because nothing the scorer sends times out ({@link ScorerStreams#config}). Kafka Streams
- * would ask for a rebalance, and a rebuilt task that the rebalance replaces before it has started
- * doesn't go back to the last commit, so payments it had read are never decided.
+ * <p>The thread does the same when Kafka Streams has rebuilt its tasks. It does that after a crash,
+ * and after a timeout, though nothing the scorer sends times out ({@link ScorerStreams#config}).
+ * Kafka Streams would ask for a rebalance, and a rebuilt task that the rebalance replaces before it
+ * has started doesn't go back to the last commit, so payments it had read are never decided.
  */
 public final class RejoiningClients extends DefaultKafkaClientSupplier {
 
@@ -72,13 +72,14 @@ public final class RejoiningClients extends DefaultKafkaClientSupplier {
         try {
           super.commitTransaction();
         } catch (KafkaException e) {
-          throw new ProducerFencedException("the commit failed: " + e);
+          ProducerFencedException fenced = new ProducerFencedException("the commit failed: " + e);
+          fenced.initCause(e);
+          throw fenced;
         }
       }
 
-      // Kafka's own close() waits until the broker answers. After a commit failed it can go on
-      // waiting even then, and the thread with it. The next producer has the same transactional ID,
-      // so it ends whatever this one leaves open.
+      // Kafka's own close() waits until the broker answers, and the thread with it. The next producer
+      // has the same transactional ID, so it ends whatever this one leaves open.
       @Override
       public void close() {
         close(Duration.ofSeconds(5));
