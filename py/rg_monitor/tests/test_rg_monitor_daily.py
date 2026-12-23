@@ -2,9 +2,11 @@
 
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from confluent_kafka import KafkaError, KafkaException, TopicPartition
 from prometheus_client import REGISTRY
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
@@ -292,3 +294,18 @@ def test_refresh_gauges_exports_hold_recall_and_test_recall(
     assert gauge("score_psi") == 0.3
     assert gauge("csi", "a") == 0.4
     assert gauge("early_recall") is None  # NA stays absent, never 0
+
+
+def test_serve_outlives_a_broker_error_in_the_lag_gauge(monkeypatch: pytest.MonkeyPatch) -> None:
+    consumer = MagicMock()
+    consumer.consume.side_effect = [[], KeyboardInterrupt]  # one turn of the loop, then a stop
+    consumer.position.return_value = [TopicPartition("payments.decisions.v1", 0)]
+    consumer.get_watermark_offsets.side_effect = KafkaException(
+        KafkaError(KafkaError.NOT_LEADER_FOR_PARTITION)
+    )
+    monkeypatch.setattr(service, "Consumer", lambda conf: consumer)
+    for name in ("start_http_server", "make_engine", "wait_for_schema", "seed_partition_max"):
+        monkeypatch.setattr(service, name, MagicMock())
+    with pytest.raises(KeyboardInterrupt):
+        service.serve(MagicMock(run_start_ms=0), close_hook=lambda day: None)
+    consumer.get_watermark_offsets.assert_called_once()

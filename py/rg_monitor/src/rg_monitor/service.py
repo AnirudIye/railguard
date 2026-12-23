@@ -11,7 +11,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from confluent_kafka import Consumer
+from confluent_kafka import Consumer, KafkaException
 from prometheus_client import Counter, Gauge, start_http_server
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -218,10 +218,10 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
                 if time.monotonic() < next_refresh:
                     continue
                 next_refresh = time.monotonic() + REFRESH_S
-                LAG.set(_lag(consumer))
                 try:
+                    LAG.set(_lag(consumer))
                     done = refresh_gauges(engine)
-                except SQLAlchemyError:
+                except (KafkaException, SQLAlchemyError):
                     log.exception("gauge refresh failed; retrying in %.0f s", REFRESH_S)
                     continue
                 through = closed_through(
