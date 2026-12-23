@@ -488,6 +488,7 @@
             "uid": "prometheus"
           },
           "expr": "railguard_monitor_lag_records",
+          "instant": true,
           "legendFormat": "lag"
         }
       ],

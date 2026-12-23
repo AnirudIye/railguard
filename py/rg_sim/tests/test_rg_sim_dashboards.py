@@ -108,3 +108,14 @@ def test_hold_rate_counts_block_as_held() -> None:
     (panel,) = [p for p in panels("railguard-model-health") if p["title"] == "Hold rate"]
     (target,) = panel["targets"]
     assert target["expr"].startswith('sum(rate(railguard_decisions_total{outcome=~"HOLD|BLOCK"}')
+
+
+def test_the_lag_panel_never_shows_an_old_number() -> None:
+    (panel,) = [
+        p for p in panels("railguard-model-health") if p["title"] == "Monitor lag (records)"
+    ]
+    (target,) = panel["targets"]
+    assert target["instant"] is True  # a stopped monitor: "No data", not its last number
+    assert panel["options"]["reduceOptions"]["calcs"] == ["last"]  # the default skips NaN
+    (unknown,) = panel["fieldConfig"]["defaults"]["mappings"]
+    assert unknown["options"] == {"match": "nan", "result": {"text": "unknown"}}

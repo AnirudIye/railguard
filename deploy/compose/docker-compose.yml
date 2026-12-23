@@ -292,6 +292,7 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"  # or it downloads plugins that the dashboards don't use
       # Compressing an answer takes about 5 MB, so two open dashboards broke the limit below in a minute.
       GF_SERVER_ENABLE_GZIP: "false"
     volumes:
