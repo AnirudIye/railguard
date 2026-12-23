@@ -47,7 +47,10 @@ DECISIONS = Counter(
     ["outcome", "mode", "model_version"],
 )
 LABELS = Counter("railguard_monitor_labels", "Fraud labels logged.")
-LAG = Gauge("railguard_monitor_lag_records", "Records on the monitor's topics not yet consumed.")
+LAG = Gauge(
+    "railguard_monitor_lag_records",
+    "Offsets on the monitor's topics it hasn't read yet; NaN when unknown.",
+)
 LATEST_CLOSED = Gauge(
     "railguard_monitor_latest_closed_day", "Latest sim day with a monitoring run."
 )
@@ -155,10 +158,12 @@ def _lag(consumer: Consumer) -> float:
     if not assigned:
         return math.nan  # not joined yet, or Kafka gone for longer than the session timeout
     total = 0
-    # not position(): that's unknown after a restart until the next record comes
-    for tp in consumer.committed(assigned, timeout=5):
+    # position() is unknown after a restart until the next record comes. The committed offset stays
+    # behind at a topic's end that has no record to commit, such as an aborted transaction.
+    committed = consumer.committed(assigned, timeout=5)
+    for tp, read in zip(committed, consumer.position(assigned), strict=True):
         low, high = consumer.get_watermark_offsets(tp, timeout=5)
-        total += high - max(tp.offset, low)  # low: nothing committed, or retention passed it
+        total += high - max(tp.offset, read.offset, low)  # low: retention passed the other two
     return total
 
 
@@ -183,6 +188,7 @@ def close_days(days: list[int], close_hook: CloseHook, closed: set[int]) -> None
 
 
 def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> None:
+    LAG.set(math.nan)  # unknown until the first refresh; a new gauge says 0
     start_http_server(settings.rg_monitor_port)  # answers every path, /healthz included
     engine = make_engine(settings.database_url)
     wait_for_schema(engine)
@@ -194,6 +200,9 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
             "auto.offset.reset": "earliest",
             "isolation.level": "read_committed",
             "enable.auto.commit": False,
+            # The lag's 16 requests each wait for the open fetch, and the loop waits for them: 8 s
+            # in all on quiet topics with the default of 500 ms.
+            "fetch.wait.max.ms": 50,
         }
     )
     consumer.subscribe(list(TOPICS))
@@ -225,7 +234,7 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
                 try:
                     LAG.set(_lag(consumer))
                 except KafkaException:
-                    LAG.set(math.nan)  # unknown: a gap on the panel, not the last number
+                    LAG.set(math.nan)  # so the panel says unknown, not the last number
                     log.exception("lag unknown; retrying in %.0f s", REFRESH_S)
                 try:
                     done = refresh_gauges(engine)
