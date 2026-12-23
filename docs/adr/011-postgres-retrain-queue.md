@@ -25,7 +25,7 @@ The queue is the `retrain_requests` table in the inventory (migration 0003), and
 
 ### Decisions Anirud made for the plan (13 Dec 2026)
 
-- A1. The structuring drift may be strengthened in `full.yaml` (PROGRESS Open 4). Task 4 measured eight settings and chose `extra_proceeds_per_day: 16`.
+- A1. The structuring drift may be strengthened in `full.yaml` (PROGRESS Open 4). Task 4 measured eight settings and chose `extra_proceeds_per_day: 16`, the smallest with which the monitor caught the drift by sim-day 110 in a dry run.
 - A2. `make demo` uses the full world, warm from day 1. It takes hours, unattended, plugged in.
 - A3. The challenger trains on matured payments as §8.4 says, plus immature payments that already have a fraud label, as extra positives in the train split only. Validation and test stay matured-only. This deviates from §11.3's "the section 8.4 procedure", and the eval report records it.
 - A4. If the story doesn't fit in 120 days, raise `days`. Task 4 raised it to 130; drift stays at day 100 and live replay starts at day 85.

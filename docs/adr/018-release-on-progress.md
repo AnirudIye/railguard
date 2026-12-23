@@ -78,11 +78,11 @@ Two sweeps sent 1,000 payments a second for 3 minutes with each setting, the sec
 | 10 ms and 5 ms | 57 and 57 ms | 82 and 82 ms | 148 and 145 ms |
 | 5 ms and 5 ms, the new defaults | 46 and 46 ms | 72 and 74 ms | 173 and 171 ms |
 
-`make load` then ran on the full world with the main model deciding (57d83b2). Three 10-minute runs at 1,000 payments a second gave p99s of 72, 75 and 77 ms, so spec §9.7's target of 100 ms is met. At 500 a second they were 106, 107 and 111 ms. The step test found the scorer's limit for the first time: 3,250 a second in two runs, and 3,000 in the third (295fb0c). Its two-minute steps vary more than the long runs, with p99s of 72 to 113 ms at 1,000 a second. Nothing was lost or repeated in 11,733,216 payments.
+`make load` then ran on the full world with a promoted features.v1 model deciding (57d83b2). Three 10-minute runs at 1,000 payments a second gave p99s of 72, 75 and 77 ms, so spec §9.7's target of 100 ms is met. At 500 a second they were 106, 107 and 111 ms, and the step test's first two minutes, at 250 a second, gave 135, 145 and 147 ms. The step test has a knee for the first time: p99 stayed within 250 ms up to 3,250 a second in two runs, and up to 3,000 in the third (295fb0c). The scorer still kept up there, and no payment waited longer than 0.71 s. The two-minute steps vary more than the long runs, with p99s of 72 to 113 ms at 1,000 a second. Nothing was lost or repeated in 11,733,216 payments.
 
 With the old release rule and the old defaults, the sweeps gave p99s of 265 to 279 ms (ADR-010), although those runs decided by rules only and these had a model deciding. In a 60-second run on the same evening and the same stack, `main` (0aafc92) gave 259 ms.
 
-Latency falls as the rate rises, because every partition has something new to report more often. When a partition is quiet, a payment waits out one grace. Before, it waited out one at each hop.
+Up to about 2,000 a second, latency falls as the rate rises, because every partition has something new to report more often. When a partition is quiet, a payment waits out one grace. Before, it waited out one at each hop.
 
 Each run also compares the same 50,000 payments, sent over six partitions, with the Python reference. None of these six comparisons found a wrong feature. Three with the old rule found 4, 6 and 20 payments with one (ADR-010).
 

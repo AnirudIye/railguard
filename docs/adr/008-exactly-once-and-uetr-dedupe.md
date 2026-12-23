@@ -77,7 +77,7 @@ The UETR stays the same for a payment's whole life (spec §3.2), so it is the na
 | 10 | 50 ms | 143 ms | 570 ms | 1,179 ms | 1,386 ms |
 | 10 | 100 ms | 245 ms | 686 ms | 1,317 ms | 1,503 ms |
 
-  The scorer has defaulted to 10 ms since M4, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms was missed at every setting then. ADR-018 later lowered the default to 5 ms and met the target (75 ms at 57d83b2).
+  The scorer has defaulted to 10 ms since M4, because shorter commits keep the hops' input closer to event-time order (ADR-010). The §9.7 p99 target of 100 ms was missed at every setting then. ADR-018 later lowered the default to 5 ms and met the target (75 ms at the median `steady-1000` run on the same laptop, 57d83b2).
 
   M7's latency sweeps (ADR-010) measured a 10 ms commit at commits d2faa87 (9 Dec 2026), d0e6dcb and f2f6ace (both 10 Dec 2026). They measured a 5 ms commit at graces of 30 and 50 ms (d0e6dcb), with the 50 ms grace repeated at f2f6ace, and a 2 ms commit at a 50 ms grace only (d0e6dcb). All used synthetic data on the same laptop (Apple M5 Pro laptop, Colima 8 CPUs, 10 GiB, Docker sees 9.7 GiB), the `sweep` profile (1,000 payments a second for 180 s) and rules-only decisions.
 
