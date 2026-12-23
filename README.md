@@ -232,4 +232,4 @@ Comments in the code cite design notes by number, such as ADR-018. Those notes a
 
 ## Licence and data
 
-No licence has been chosen for the code yet, so all rights are reserved. The pacs.008 schema is SWIFT's and has its own [terms](contracts/iso20022/README.md#licence). The repository holds no loan data and no model trained on it.
+The code is under the [MIT licence](LICENSE), except for what others made: SWIFT's pacs.008 schema has its own [terms](contracts/iso20022/README.md#licence), and the Gradle wrapper is under the Apache License 2.0. The repository holds no loan data and no model trained on it.
