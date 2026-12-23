@@ -78,8 +78,8 @@ public final class RejoiningClients extends DefaultKafkaClientSupplier {
         }
       }
 
-      // Kafka's own close() waits until the broker answers, and the thread with it. The next producer
-      // has the same transactional ID, so it ends whatever this one leaves open.
+      // Kafka's own close() waits until the broker answers, and the thread with it. The next
+      // producer has the same transactional ID, so it ends whatever this one leaves open.
       @Override
       public void close() {
         close(Duration.ofSeconds(5));
