@@ -78,7 +78,9 @@ Two sweeps sent 1,000 payments a second for 3 minutes with each setting, the sec
 | 10 ms and 5 ms | 57 and 57 ms | 82 and 82 ms | 148 and 145 ms |
 | 5 ms and 5 ms, the new defaults | 46 and 46 ms | 72 and 74 ms | 173 and 171 ms |
 
-With the old release rule and the old defaults, the same test gave p99s of 265 to 279 ms (ADR-010), although those runs decided by rules only and these had a model deciding. In a 60-second run on the same evening and the same stack, `main` (0aafc92) gave 259 ms.
+`make load` then ran on the full world with the main model deciding (57d83b2). Three 10-minute runs at 1,000 payments a second gave p99s of 72, 75 and 77 ms, so spec §9.7's target of 100 ms is met. At 500 a second they were 106, 107 and 111 ms. The step test found the scorer's limit for the first time: 3,250 a second in two runs, and 3,000 in the third (295fb0c). Its two-minute steps vary more than the long runs, with p99s of 72 to 113 ms at 1,000 a second. Nothing was lost or repeated in 11,733,216 payments.
+
+With the old release rule and the old defaults, the sweeps gave p99s of 265 to 279 ms (ADR-010), although those runs decided by rules only and these had a model deciding. In a 60-second run on the same evening and the same stack, `main` (0aafc92) gave 259 ms.
 
 Latency falls as the rate rises, because every partition has something new to report more often. When a partition is quiet, a payment waits out one grace. Before, it waited out one at each hop.
 

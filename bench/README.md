@@ -18,7 +18,7 @@ The targets from spec 9.7 are an in-service p99 of 5 ms or less, an end-to-end p
 
 ## Running the logged benchmarks
 
-Plug the laptop in, close other work and run `caffeinate -i make load`, which takes about 70 minutes as measured at 2901c1e, up to about 3 hours if the step test runs to 5,000/s. The target empties Kafka and the scorer's state with `make kafka-reset` but keeps the inventory, so the champion model stays deployed. It generates `data/runs/full` if that world is missing, runs `steady-500`, `steady-1000` and `step` three times each, and then writes the table below with `rg-load summary`.
+Plug the laptop in, close other work and run `caffeinate -i make load`, which takes about 2.5 hours and uses about 50 GB of Docker's disk (57d83b2). The target empties Kafka and the scorer's state with `make kafka-reset` but keeps the inventory, so the champion model stays deployed. It generates `data/runs/full` if that world is missing, runs `steady-500`, `steady-1000` and `step` three times each, and then writes the table below with `rg-load summary`.
 
 `rg-load run` refuses to start on battery power and checks again before each run, so unplugging the laptop partway through stops the benchmark before its next run. `--allow-battery` overrides the refusal for trial runs, and the results file records the flag; logged results never use it.
 
@@ -48,7 +48,7 @@ These come from spec 15.2 and bind anything written from this folder:
 
 - A latency or throughput number says it was measured on one laptop, names the profile and the commit, and is never extrapolated to production scale.
 - Detection numbers are out-of-time test numbers on synthetic data; none appear here.
-- A missed target is reported with its real number. Against spec 9.7, the in-service p99 target (5 ms) is met, the end-to-end p99 target (100 ms at 1,000/s for 10 minutes) is missed, and zero lost and zero duplicate decisions held in every logged profile run (9 runs at 2901c1e and 9 at 97cb5df; PROGRESS, the M7 entry and the 11 Dec 2026 entry).
+- A missed target is reported with its real number. Against spec 9.7, the in-service p99 target (5 ms) and the end-to-end p99 target (100 ms at 1,000/s for 10 minutes) are met at 57d83b2, and zero lost and zero duplicate decisions held in every logged profile run (9 runs at 2901c1e, 9 at 97cb5df, and 9 at 57d83b2 and 295fb0c).
 - Nobody writes "real-time fraud prevention" without "simulated".
 
 ## Trying the harness
@@ -74,8 +74,12 @@ Synthetic data. Measured on one laptop; not a production claim. Each row is a pr
 | steady-1000 | 2026-12-10 | 97cb5df | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 600,000 | 0 | 0 | 0 | 0 of 3 | 242 | 262 | 341 | 769 | 1,466 | 0.085 | 1,000 | n/a | end | 0.004 | 0 of 3 | 0 of 3 |
 | steady-500 | 2026-12-10 | 97cb5df | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 239 | 253 | 261 | 487 | 1,066 | 0.087 | 500 | n/a | end | 0.001 | 0 of 3 | 0 of 3 |
 | step | 2026-12-10 | 97cb5df | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 30,208 | 0 | 0 | 0 | 0 of 3 | 237 | 253 | 341 | 1,123 | 1,300 | 0.100 | 251 | n/a | p99 | 0.002 | 0 of 3 | 0 of 3 |
+| steady-1000 | 2026-12-22 | 57d83b2 | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 600,000 | 0 | 0 | 0 | 0 of 3 | 45 | 61 | 75 | 176 | 372 | 0.203 | 1,000 | n/a | end | 0.003 | 0 of 3 | 0 of 3 |
+| steady-500 | 2026-12-22 | 57d83b2 | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 3 | 300,000 | 0 | 0 | 0 | 0 of 3 | 57 | 85 | 107 | 155 | 244 | 0.216 | 500 | n/a | end | 0.002 | 0 of 3 | 0 of 3 |
+| step | 2026-12-22 | 57d83b2 | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 2 | 3,151,104 | 0 | 0 | 0 | 0 of 2 | 47 | 87 | 191 | 530 | 710 | 0.105 | 1,875 | 3,250 | p99 | 0.195 | 0 of 2 | 0 of 2 |
+| step | 2026-12-23 | 295fb0c | Apple M5 Pro; Docker 8 CPUs, 9.7 GiB | 1 | 2,731,008 | 0 | 0 | 0 | 0 of 1 | 47 | 80 | 163 | 343 | 559 | 0.207 | 1,750 | 3,000 | p99 | 0.007 | 0 of 1 | 0 of 1 |
 <!-- results:end -->
 
-The `step` row's p99 (440 ms) is the whole run's p99. The judged first step's own p99s were 436, 425 and 417 ms across the three runs (`steps[0].p99`). At 97cb5df they were 303, 343 and 302 ms: lower, but still over the 250 ms stop limit, because the two 100 ms reorder graces keep p50 near 237 ms, so the step test still finds no knee (PROGRESS Open 10).
+A `step` row's p99 covers its whole run, so read its knee instead. At 2901c1e and 97cb5df the first step was already over the 250 ms stop limit, because two reorder graces of 100 ms kept p50 near 237 ms, and those runs found no knee. Payments now leave a hop as soon as nothing earlier can arrive (ADR-018), and the knee is 3,250 a second in two runs and 3,000 in the third. The third run has a file of its own (295fb0c). At 57d83b2 it was stopped about two minutes before its end, when Docker's disk was down to 4 GB.
 
-At 2901c1e `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread. Hop 1's RocksDB seeks over deleted keys caused that tail, and 2525c17 fixed it (ADR-010, "Scorer memory"); at 97cb5df the three runs gave 314, 341 and 353 ms. The 100 ms target is still missed (PROGRESS Open 9).
+At 2901c1e `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread. Hop 1's RocksDB seeks over deleted keys caused that tail, and 2525c17 fixed it (ADR-010, "Scorer memory"); at 97cb5df the three runs gave 314, 341 and 353 ms. At 57d83b2 they gave 72, 75 and 77 ms, which meets the 100 ms target.

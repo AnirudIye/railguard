@@ -1,6 +1,6 @@
 # ADR-010: Two-hop topology for creditor features, and putting each hop back in event-time order
 
-Status: accepted, 2 Dec 2026 (M4). ADR-018 (22 Dec 2026) changed how long a payment waits: most payments leave a hop as soon as the fan-out has passed them, and the grace now only covers a task that has nothing to send. INFLOW records now go straight from the fan-out to hop 2, and with a grace of 0 the features are no longer exact, even on one partition. The latencies here are from before that change, and so are the defaults of a 10 ms commit and tick.
+Status: accepted, 2 Dec 2026 (M4). ADR-018 (22 Dec 2026) changed how long a payment waits: most payments leave a hop as soon as the fan-out has passed them, and the grace now only covers a task that has nothing to send. INFLOW records now go straight from the fan-out to hop 2, and with a grace of 0 the features are no longer exact, even on one partition. The latencies here are from before that change, and so are the defaults of a 10 ms commit and tick. ADR-018 meets the latency target that this one reports as missed.
 
 ## Context
 

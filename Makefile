@@ -153,9 +153,9 @@ demo: inventory-reset kafka-reset up
 demo-smoke: inventory-reset kafka-reset up
 	caffeinate -i uv run python scripts/demo.py --config sim/configs/dev.yaml --smoke
 
-# The logged load runs (M7 plan D4, D5): about 70 minutes as measured at 2901c1e, up to about 3 hours
-# if the step test runs to 5,000/s. Plug the laptop in, close other work and run
-# it as caffeinate -i make load; rg-load run refuses to start on battery.
+# The logged load runs (M7 plan D4, D5): about 2.5 hours, and 55 GB of Docker's disk free (57d83b2).
+# Plug the laptop in, close other work and run it as caffeinate -i make load; rg-load run refuses to
+# start on battery.
 load: kafka-reset up
 	[ -f data/runs/full/manifest.json ] || uv run rg-sim generate --config sim/configs/full.yaml --out data/runs/full
 	uv run rg-load run --world data/runs/full --profile steady-500 --profile steady-1000 --profile step
