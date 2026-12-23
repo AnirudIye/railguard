@@ -2,7 +2,7 @@
 
 This document covers the eight threats Railguard defends against: the seven in spec §12.6 and the Kubernetes Secret that M9 added. For each one it names the control, the tests that prove the control works, and the risk that remains. The last section covers the loan files that M10 added. Every test named here exists in the repo at the commit that adds this file; a control with no automated test says so.
 
-Railguard is a portfolio project that runs on one laptop. Its payments are synthetic, and its only real data is Freddie Mac's public loan sample, which names no borrower. Its controls are modelled on what a bank would need, but nothing here has faced a real attacker, and no one has run a penetration test. Every service listens on `127.0.0.1` or inside the Docker or kind network, and none of them authenticates its callers. The residual risks below assume an attacker who can reach those ports or the files on the laptop.
+Railguard is a portfolio project that runs on one laptop. Its payments are synthetic, and its only real data is Freddie Mac's public loan sample, which names no borrower. Its controls are modelled on what a bank would need, but nothing here has faced a real attacker, and no one has run a penetration test. Every service listens on `127.0.0.1` or inside the Docker or kind network. Postgres, the object store and Grafana ask for the passwords in `.env`, and the other services accept any caller. The residual risks below assume an attacker who can reach those ports or the files on the laptop.
 
 ## A tampered model artifact
 

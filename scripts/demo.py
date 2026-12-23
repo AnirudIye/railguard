@@ -2,7 +2,7 @@
 structuring drift to challenger v2 as champion. Synthetic data only, measured on one laptop.
 
     make demo                 # the full world (sim/configs/full.yaml); hours, unattended
-    make demo-smoke           # 111 days at twice dev.yaml's size; about 35 minutes
+    make demo-smoke           # 111 days at twice dev.yaml's size; 35 to 45 minutes
 
 Both targets first empty the inventory and Kafka and start the stack (make inventory-reset
 kafka-reset up). The script then:

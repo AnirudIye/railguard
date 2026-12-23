@@ -40,7 +40,7 @@ When the replayer can't hold a step's rate, the step test reports the driver as 
 
 ## Hardware
 
-Every number here was measured on one Apple M5 Pro laptop (15 cores, 24 GB, macOS 27.2.1) running Colima with 8 CPUs and 10 GiB, of which Docker sees 9.7 GiB. The scorer runs in a container limited to 2 GiB, with RocksDB held to a 512 MiB shared cache and a 256 MiB write budget (ADR-010, "Scorer memory"). Each results file records its own hardware, so a row names the machine that produced it.
+Every number here was measured on one Apple M5 Pro laptop (15 cores, 24 GB, macOS 27.2.1, and 27.3 from 22 Dec 2026) running Colima with 8 CPUs and 10 GiB, of which Docker sees 9.7 GiB. The scorer runs in a container limited to 2 GiB, with RocksDB held to a 512 MiB shared cache and a 256 MiB write budget (ADR-010, "Scorer memory"). Each results file records its own hardware, so a row names the machine that produced it.
 
 ## Claim rules
 
@@ -78,5 +78,4 @@ Synthetic data. Measured on one laptop; not a production claim. Each row is a pr
 
 The `step` row's p99 (440 ms) is the whole run's p99. The judged first step's own p99s were 436, 425 and 417 ms across the three runs (`steps[0].p99`). At 97cb5df they were 303, 343 and 302 ms: lower, but still over the 250 ms stop limit, because the two 100 ms reorder graces keep p50 near 237 ms, so the step test still finds no knee (PROGRESS Open 10).
 
-
-The table shows each profile's median run. At 2901c1e `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread. Hop 1's RocksDB seeks over deleted keys caused that tail, and 2525c17 fixed it (ADR-010, "Scorer memory"); at 97cb5df the three runs gave 314, 341 and 353 ms. The 100 ms target is still missed (PROGRESS Open 9).
+At 2901c1e `steady-1000`'s three runs gave p99s from 590 to 11,646 ms, so its median hides a wide spread. Hop 1's RocksDB seeks over deleted keys caused that tail, and 2525c17 fixed it (ADR-010, "Scorer memory"); at 97cb5df the three runs gave 314, 341 and 353 ms. The 100 ms target is still missed (PROGRESS Open 9).

@@ -44,7 +44,7 @@ Most of the demos replay at full speed, including every day of the full drift de
 - A payment dated far ahead is never the next one in the order while others arrive, so on `main` it got no decision until they stopped. Each hop now looks through everything it holds once a minute, and releases what has waited 10 minutes if nothing from before it is still unread. Without that condition, a queue so long that ordinary payments wait 10 minutes would leave out of order. Both limits start again when the hop's task does.
 - Each task sends one record to every partition of the next hop when it starts. A crash can leave a partition ending in records from an aborted transaction, and a task commits past those only after it reads something newer. Until then the partition looks unread, and a payment on a quiet system would wait out the 60 seconds.
 
-A queue of 600,000 payments is about what one step of the drift demo's warm-up sends. With every partition busy, they were all decided after 101 s. With one partition quiet, hop 1 lets nothing go until the queue has been read or the 60 seconds are up, and the last decision came after 115 s. Nothing was released out of order in either run (3 CPUs and a 512 MB heap, one run each). Before the limit of 1,000 a tick, the second case never finished: Kafka cancelled the transaction, and the scorer tried the same release again.
+A queue of 600,000 payments is about what one step of the drift demo's warm-up sends. With every partition busy, they were all decided after 101 s. With one partition quiet, hop 1 lets nothing go until the queue has been read or the 60 seconds are up, and the last decision came after 115 s. Nothing was released out of order in either run (38e62e2, 3 CPUs and a 512 MB heap, one run each). Before the limit of 1,000 a tick, the second case never finished: Kafka cancelled the transaction, and the scorer tried the same release again.
 
 ## Moving tasks between scorers
 
@@ -78,7 +78,7 @@ Two sweeps sent 1,000 payments a second for 3 minutes with each setting, the sec
 | 10 ms and 5 ms | 57 and 57 ms | 82 and 82 ms | 148 and 145 ms |
 | 5 ms and 5 ms, the new defaults | 46 and 46 ms | 72 and 74 ms | 173 and 171 ms |
 
-With the old release rule and the old defaults, the same test gave p99s of 265 to 279 ms (ADR-010).
+With the old release rule and the old defaults, the same test gave p99s of 265 to 279 ms (ADR-010), although those runs decided by rules only and these had a model deciding. In a 60-second run on the same evening and the same stack, `main` (0aafc92) gave 259 ms.
 
 Latency falls as the rate rises, because every partition has something new to report more often. When a partition is quiet, a payment waits out one grace. Before, it waited out one at each hop.
 
@@ -86,7 +86,7 @@ Each run also compares the same 50,000 payments, sent over six partitions, with 
 
 Two tests use graces of ten minutes and an hour, so that only reports can release a payment: every feature is still exact, on one partition and on three.
 
-The reports and the EXPECTED records have a cost. While 60,000 payments went through in a minute, the scorer used 68 CPU seconds instead of 53, and Kafka used 57 instead of 48. The hop topics took in 895,582 records and transaction markers instead of 330,726 (723b221 with its defaults against 0aafc92, one run each). A queue also clears more slowly: 600,000 payments with every partition busy took 101 s, against 83 s for the version without EXPECTED records (c94186f, one run each).
+The reports and the EXPECTED records have a cost. While 60,000 payments went through in a minute, the scorer used 68 CPU seconds instead of 53, and Kafka used 57 instead of 48. The hop topics took in 895,582 records and transaction markers instead of 330,726 (723b221 with its defaults against 0aafc92, one run each). A queue also clears more slowly: 600,000 payments with every partition busy took 101 s (38e62e2), against 83 s for the version without EXPECTED records (c94186f), in one run each.
 
 ## Alternatives
 
