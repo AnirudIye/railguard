@@ -20,7 +20,7 @@ secret:
 images:
   kafka:
     repository: apache/kafka
-    tag: 4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    tag: 4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69
   postgres:
     repository: postgres
     tag: 17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9

@@ -29,7 +29,10 @@ public final class RejoiningClients extends DefaultKafkaClientSupplier {
   /** What Kafka Streams calls it. A test forces this case, so a new name can't go unnoticed. */
   private static final String REBUILT = "Active tasks corrupted";
 
-  /** The one answer from a broker that is still loading its groups that stops Kafka's consumer. */
+  /**
+   * The one answer from a broker that is still loading its groups that stops Kafka's consumer. No
+   * test forces it, so check this text when kafka-clients changes.
+   */
   private static final String STILL_LOADING =
       "Unexpected error from SyncGroup: " + Errors.COORDINATOR_LOAD_IN_PROGRESS.message();
 
