@@ -2,7 +2,9 @@ package com.railguard.scorer.topology;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import com.railguard.scorer.config.RejoiningClients;
 import com.railguard.scorer.config.ScorerConfig;
 import com.railguard.scorer.config.ScorerProperties;
 import com.railguard.scorer.config.ScorerStreams;
@@ -16,6 +18,8 @@ import com.railguard.scorer.ingest.PaymentEvent;
 import com.railguard.scorer.model.ModelHolder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.RecordsToDelete;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -45,7 +50,9 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.streams.KafkaClientSupplier;
 import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.Topology;
 import org.apache.kafka.streams.processor.internals.DefaultKafkaClientSupplier;
 import org.awaitility.core.ConditionFactory;
@@ -163,9 +170,40 @@ class ScorerKafkaIntegrationTest {
         backlog);
   }
 
-  /** Kafka clients whose next commit times out when told to, as after a minute with no broker. */
+  /**
+   * The scorer's Kafka clients, whose next commit times out when told to, as after a minute with no
+   * broker. The poll after a request to rebalance lasts until that is over, as on a busy machine.
+   */
   private static final class CommitTimesOut extends DefaultKafkaClientSupplier {
     final AtomicBoolean next = new AtomicBoolean();
+    private final KafkaClientSupplier shipped;
+
+    CommitTimesOut(Properties config) {
+      shipped = new StreamsConfig(config).getKafkaClientSupplier();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Consumer<byte[], byte[]> getConsumer(Map<String, Object> config) {
+      Consumer<byte[], byte[]> consumer = shipped.getConsumer(config);
+      AtomicBoolean rebalancing = new AtomicBoolean();
+      return (Consumer<byte[], byte[]>)
+          Proxy.newProxyInstance(
+              getClass().getClassLoader(),
+              new Class<?>[] {Consumer.class},
+              (proxy, method, args) -> {
+                if (method.getName().equals("enforceRebalance")) {
+                  rebalancing.set(true);
+                } else if (method.getName().equals("poll") && rebalancing.getAndSet(false)) {
+                  args[0] = Duration.ofSeconds(1);
+                }
+                try {
+                  return method.invoke(consumer, args);
+                } catch (InvocationTargetException e) {
+                  throw e.getCause();
+                }
+              });
+    }
 
     @Override
     public Producer<byte[], byte[]> getProducer(Map<String, Object> config) {
@@ -340,9 +378,31 @@ class ScorerKafkaIntegrationTest {
     }
   }
 
+  /** Kafka's own close() would wait until the broker answers, and the scorer's thread with it. */
+  @Test
+  void closingAProducerGivesUpOnASilentBroker() throws Exception {
+    Producer<byte[], byte[]> producer =
+        new RejoiningClients()
+            .getProducer(
+                Map.of(
+                    ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                    KAFKA.getBootstrapServers(),
+                    ProducerConfig.TRANSACTIONAL_ID_CONFIG,
+                    "it-close-" + UUID.randomUUID()));
+    producer.initTransactions();
+    producer.beginTransaction();
+    producer.send(new ProducerRecord<>(createTopics(1).decisions(), new byte[1])).get();
+    KAFKA.getDockerClient().pauseContainerCmd(KAFKA.getContainerId()).exec();
+    try {
+      assertTimeoutPreemptively(Duration.ofSeconds(20), () -> producer.close());
+    } finally {
+      KAFKA.getDockerClient().unpauseContainerCmd(KAFKA.getContainerId()).exec();
+    }
+  }
+
   /**
-   * When a commit times out, Kafka Streams closes the thread's tasks and starts the same processors
-   * again. No payment may be lost or decided twice, and the features must stay exact.
+   * When a commit times out, the thread's tasks start again from the last commit. No payment they
+   * had read may be lost or decided twice, and the features must stay exact.
    */
   @Test
   void aCommitThatTimesOutChangesNothing() throws Exception {
@@ -351,7 +411,7 @@ class ScorerKafkaIntegrationTest {
     int half = cases.size() / 2;
     ScorerProperties props =
         properties(topics, "it-timeout-" + UUID.randomUUID(), tmp.resolve("state"), 1, SHIPPED);
-    CommitTimesOut clients = new CommitTimesOut();
+    CommitTimesOut clients = new CommitTimesOut(ScorerStreams.config(props));
     try (KafkaProducer<String, byte[]> producer = producer();
         Reader decisions = new Reader(topics.decisions());
         KafkaStreams scorer =
@@ -363,8 +423,9 @@ class ScorerKafkaIntegrationTest {
       scorer.start();
       send(producer, topics.inbound(), cases.subList(0, half));
       soon.until(() -> decisions.poll() >= half);
-      clients.next.set(true);
       send(producer, topics.inbound(), cases.subList(half, cases.size()));
+      soon.until(() -> decisions.poll() >= half + 200); // the scorer has read far more than that
+      clients.next.set(true);
       soon.until(() -> decisions.poll() >= cases.size());
       assertThat(clients.next).isFalse();
       Thread.sleep(2_000); // a second decision for a payment would arrive by now
