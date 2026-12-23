@@ -163,7 +163,8 @@ def _lag(consumer: Consumer) -> float:
     committed = consumer.committed(assigned, timeout=5)
     for tp, read in zip(committed, consumer.position(assigned), strict=True):
         low, high = consumer.get_watermark_offsets(tp, timeout=5)
-        total += high - max(tp.offset, read.offset, low)  # low: retention passed the other two
+        # low: retention passed the other two; 0: Kafka was emptied, and they're from before
+        total += max(0, high - max(tp.offset, read.offset, low))
     return total
 
 

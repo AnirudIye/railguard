@@ -336,11 +336,12 @@ def test_the_lag_counts_from_the_last_offset_read() -> None:
 
     consumer = MagicMock()
     # restarted at 90 with nothing new; read on to 97, past an aborted transaction, with no record
-    # to commit; nothing committed yet; and stopped at 2 before retention deleted 2 to 4
-    consumer.committed.return_value = at(90, 90, OFFSET_INVALID, 2)
-    consumer.position.return_value = at(OFFSET_INVALID, 97, OFFSET_INVALID, OFFSET_INVALID)
+    # to commit; nothing committed yet; stopped at 2 before retention deleted 2 to 4; and at 300
+    # before Kafka was emptied
+    consumer.committed.return_value = at(90, 90, OFFSET_INVALID, 2, 300)
+    consumer.position.return_value = at(OFFSET_INVALID, 97, OFFSET_INVALID, OFFSET_INVALID, 300)
     consumer.get_watermark_offsets.return_value = (5, 100)
-    assert service._lag(consumer) == 10 + 3 + 95 + 95
+    assert service._lag(consumer) == 10 + 3 + 95 + 95 + 0
     # without a limit, the loop would hang for as long as Kafka is away
     for call in (*consumer.committed.mock_calls, *consumer.get_watermark_offsets.mock_calls):
         assert call.kwargs["timeout"] > 0
