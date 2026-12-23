@@ -170,10 +170,16 @@ already there, and `.env` had `SIM_TOPIC_RETENTION_BYTES=536870912`, half the de
   the monitor, the comparison and the promotion ran.
 - Early recall rose from 0.172 (v1, sim-day 119, 723 labels) to 0.985 (v2, sim-day 130, 337
   labels). The ground-truth structuring recall, information a real bank would not have, rose from
-  0.200 (2,143 of 10,724, days 100 to 119) to 0.982 (5,292 of 5,391, days 120 to 130).
+  0.200 (2,143 of 10,724, days 100 to 119) to 0.982 (5,292 of 5,391, days 120 to 130). v2 learned
+  from 1,380 reported payments of the same two rings, and the same 10 accounts received the money
+  before and after the switch, so this isn't a test on new rings.
 - Share of payments held or blocked, rules included, from the decision log: 0.753% on days 85
   to 99, 1.135% on days 100 to 119 (v1, drift) and 0.900% on days 120 to 130 (v2). The
   champion's score PSI never passed its limit. The highest was 0.007, on sim-day 125.
+- The check on the features (CSI) passed its limit on all 35 of v1's live days, 15 of them before the
+  drift. Both account ages and `pair_count_90d` grow with the world's age, and four or five more
+  features differ at weekends. v2 passed the limit on days 120, 121, 125 and 126. These findings are
+  MEDIUM, and they don't start a retraining.
 - On the three shadow days both models held about the same number of legitimate payments (v1 5,445 and
   v2 5,426). v2 held 1,467 structuring payments and v1 held 118. The live share fell after the swap
   because R002 holds salaries on the big paydays, and days 100 to 119 had five of those against one
@@ -183,8 +189,8 @@ already there, and `.env` had `SIM_TOPIC_RETENTION_BYTES=536870912`, half the de
 - Peak memory: 8.95 GB for the largest host process (`/usr/bin/time -l`). The demo used 47 GiB of
   Docker's disk, sampled every minute.
 
-A first try at the same commit was stopped on sim-day 58, because it started with 50 GiB of Docker's
-disk free and Kafka's default size limit.
+A first try at the same commit was stopped after sim-day 60's payments, because it started with 50
+GiB of Docker's disk free and Kafka's default size limit.
 
 ### Full run, features.v2 challenger
 

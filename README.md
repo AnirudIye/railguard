@@ -133,7 +133,7 @@ The simulator also knows about the 327 fraud payments of that week that nobody h
 | Kind of fraud | Payments | Ever reported |
 | --- | --- | --- |
 | Structuring, from day 100 | 16,115 | 50.2% |
-| Mule rings, up to day 100 | 13,473 | 49.6% |
+| Mule rings, up to day 101 | 13,473 | 49.6% |
 | Account takeover | 710 | 91.1% |
 | Authorized push payment scams | 340 | 71.8% |
 
@@ -148,15 +148,15 @@ On day 100, two new mule rings take over from the simulator's old ones. They use
 | 116 | Enough fraud reports have arrived, so a second model is trained, passes validation, and goes into shadow mode. |
 | 119 | The second model replaces the first. No decision is lost or repeated across the switch. |
 
-The scorer caught 20.0% of the structuring payments from day 100 to day 119, and 98.2% from day 120 to day 130. Those figures count every such payment, reported or not. A bank could count only reported fraud. Over reported fraud of every type, on payments 7 to 13 days old, the monitor saw 17.2% on the first model's last day and 98.5% on day 130.
+The scorer caught 20.0% of the structuring payments from day 100 to day 119, and 98.2% from day 120 to day 130. Those figures count every such payment, reported or not. A bank could count only reported fraud. Over reported fraud of every type, on payments 7 to 13 days old that the model itself decided, the monitor saw 17.2% for the first model on its last day and 98.5% for the second on day 130.
 
 On the three shadow days, the second model would have held or blocked 1.32% of payments, rules included, and the first model held 1.06%. The difference is the new pattern. Both stopped almost the same number of legitimate payments (5,426 and 5,445), but the second model caught 1,467 structuring payments and the first caught 118.
 
-The share held or blocked then fell from 1.13% on days 100 to 119 to 0.90% after the switch, because the rules hold thousands of salaries on big paydays. Days 100 to 119 had five of those, and days 120 to 130 had one. The second model also blocked 3,631 payments outright, all of them fraud. The first model never reached the precision that blocking needs.
+The share held or blocked then fell from 1.13% on days 100 to 119 to 0.90% after the switch, because the rules hold thousands of salaries on big paydays. Days 100 to 119 had five of those, and days 120 to 130 had one. Without them, the share rose from 0.59% to 0.78%. The second model also blocked 3,631 payments outright, all of them fraud. The first model never reached the precision that blocking needs.
 
-The world was tuned for this demo. Its new rings carry the smallest of the volumes tried that the monitor caught by day 110 in a dry run ([ADR-011](docs/adr/011-postgres-retrain-queue.md)), so the demo shows that the loop works, not how soon it would notice a real change. A script plays the validator, and it promotes the second model whatever the comparison shows.
+The world was tuned for this demo. Its new rings carry the smallest of the volumes tried that the monitor caught by day 110 in a dry run ([ADR-011](docs/adr/011-postgres-retrain-queue.md)), so the demo shows that the loop works, not how soon it would notice a real change. The second model also learned from reported payments of the same two rings, so the 98.2% doesn't say how it would do on new ones. A script plays the validator, and it promotes the second model whatever the comparison shows.
 
-Retraining alone wasn't enough. The first model uses the project's first set of features, and in an earlier run that retrained on the same set, recall on structuring only rose from 15.7% to 18.8% (commit 0729937). The second model now uses a revised set that caps account ages, as `make demo-m3` does ([ADR-014](docs/adr/014-stationary-account-age.md)).
+Retraining alone wasn't enough. The first model uses the project's first set of features, and in an earlier run that retrained on the same set, recall on structuring only rose from 15.7% to 18.8% (commit 0729937). Its training also had to treat every recent unreported payment as legitimate, thousands of structuring payments among them. The second model now uses a revised set that caps account ages, as `make demo-m3` does, and no longer needs that rule ([ADR-014](docs/adr/014-stationary-account-age.md)).
 
 ### Latency and throughput
 
@@ -190,7 +190,7 @@ To explain a held payment, the scorer scores it again with one feature at a time
 - The simulator's fraud is simpler than real fraud, so none of the detection results predict how a model would do at a bank.
 - About one in 23 payments that the model holds is reported fraud. The rest would be reviews of legitimate payments, or of fraud that nobody reported.
 - The model passed validation with two warnings still open ([PROGRESS.md](PROGRESS.md), Open 13). A risky word in a payment's message raises its score sharply. Adding one to every test payment would change nearly 15 times as many decisions as there were holds, though only about two payments in 100,000 have one. And for four features, the score moves on average the opposite way from what was expected. Two of them matter most to the model: how many people paid the payee that day, and the amount.
-- The monitor asks for a new model only once fraud reports show the loss. In the drift demo that took 10 simulated days, and the new model took over after 19. The monitor's check on the model's scores never reached its limit there.
+- The monitor asks for a new model only once fraud reports show the loss. In the drift demo that took 10 simulated days, and the new model took over after 19. The monitor's check on the model's scores never reached its limit there. Its check on the features was over its limit on every live day before the new fraud began, because some features grow with the age of the simulated world and others differ at weekends. Those findings don't start a retraining.
 - The scorer expects each Kafka partition's payments in time order, as the simulator sends them. With several senders, a late payment could get wrong features ([ADR-018](docs/adr/018-release-on-progress.md)).
 - The latency target is met over 10 minutes at 1,000 payments a second, but not everywhere. The step test's two-minute stretches at that rate gave 72 to 113 ms. At 500 a second the 99th percentile was 107 ms, and in the step test's two minutes at 250, the slowest rate measured, it was 135 to 147 ms, because a payment waits until all of the scorer's tasks have read past it, and that takes longer when payments are further apart. A busy laptop is worse: with an Android emulator running beside the scorer, it once reached 15 seconds (commit e964ec3).
 - When a scorer dies, payments wait 10 to 20 seconds for a decision, which is long for an instant payment, and nothing decides them in the meantime.
@@ -200,7 +200,7 @@ To explain a held payment, the scorer scores it again with one feature at a time
 
 ## A second model, on real loan data
 
-The workbench also validates `credit_default`, a mortgage default model at a lower risk tier. It never scores live. It's trained on Freddie Mac's public loan sample, the only real data in the project ([ADR-016](docs/adr/016-credit-default-model.md)), and you have to download the files yourself, because Freddie Mac asks for a sign-in and for its terms to be accepted. Then `make demo-m10` trains and validates the model. Those terms also limit how results can be published, so this README has none, not even whether the model passed. [PROGRESS.md](PROGRESS.md) has the outcome.
+The workbench also validates `credit_default`, a mortgage default model at a lower risk tier. It never scores live. It's trained on Freddie Mac's public loan sample, the only real data in the project ([ADR-016](docs/adr/016-credit-default-model.md)), and you have to download the files yourself, because Freddie Mac asks for a sign-in and for its terms to be accepted. Then `make demo-m10` trains and validates the model. This README leaves out its results, including whether the model passed. [PROGRESS.md](PROGRESS.md) has them.
 
 ## Repository layout
 
