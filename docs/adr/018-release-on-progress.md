@@ -1,6 +1,6 @@
 # ADR-018: Payments leave a hop when every task before it has passed them
 
-Status: accepted on the `open-items` branch, 22 Dec 2026. It adds two kinds of record to the hop topics and changes four defaults, so it needs Anirud's yes before the merge.
+Status: accepted, 22 Dec 2026. It adds two kinds of record to the hop topics and changes four defaults, which Anirud approved on 23 Dec 2026.
 
 ## Problem
 

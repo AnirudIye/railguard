@@ -1,6 +1,6 @@
 # ADR-017: Reason codes by swapping one value at a time
 
-Status: accepted on the `open-items` branch, 21 Dec 2026. It changes spec §9.5, so it needs Anirud's yes before the merge.
+Status: accepted, 21 Dec 2026. It changes spec §9.5, which Anirud approved on 23 Dec 2026.
 
 ## Problem
 
