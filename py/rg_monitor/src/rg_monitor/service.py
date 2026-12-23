@@ -150,10 +150,12 @@ def refresh_gauges(engine: Engine) -> set[int]:
     return days
 
 
-def _lag(consumer: Consumer) -> int:
+def _lag(consumer: Consumer) -> float:
     assigned = consumer.assignment()
+    if not assigned:
+        return math.nan  # not joined yet, or Kafka gone for longer than the session timeout
     total = 0
-    for tp in consumer.position(assigned) if assigned else []:
+    for tp in consumer.position(assigned):
         low, high = consumer.get_watermark_offsets(tp, timeout=5)
         total += high - (tp.offset if tp.offset >= 0 else low)
     return total

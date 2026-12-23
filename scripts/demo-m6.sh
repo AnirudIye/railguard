@@ -58,7 +58,7 @@ refused() {
     END {print v + 0}'
 }
 rules_only() { prometheus | awk '/^railguard_rules_only / {print $2 + 0}'; }
-monitor_lag() { curl -sf 127.0.0.1:9102/metrics | awk '/^railguard_monitor_lag_records / {print $2 + 0}'; }
+monitor_lag() { curl -sf 127.0.0.1:9102/metrics | awk '/^railguard_monitor_lag_records / {print ($2 == "NaN" ? $2 : $2 + 0)}'; }
 # Waits up to $1 s for the monitor to have consumed everything on its topics. The gauge refreshes
 # every 15 s, so the first 16 s pass before any reading counts.
 await_monitor() {

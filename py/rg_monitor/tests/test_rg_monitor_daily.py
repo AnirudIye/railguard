@@ -315,3 +315,5 @@ def test_serve_outlives_a_broker_error_in_the_lag_gauge(monkeypatch: pytest.Monk
     lag = REGISTRY.get_sample_value("railguard_monitor_lag_records")
     assert lag is not None and math.isnan(lag)  # unknown, so the panel doesn't show the old 7
     refresh.assert_called_once()  # the gauges from Postgres don't wait for Kafka
+    consumer.assignment.return_value = []  # after 45 s the client gives its partitions up
+    assert math.isnan(service._lag(consumer))
