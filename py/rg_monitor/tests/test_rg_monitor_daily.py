@@ -1,5 +1,6 @@
 """The daily job against a Postgres testcontainer: logs seeded directly, synthetic data."""
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
@@ -304,8 +305,13 @@ def test_serve_outlives_a_broker_error_in_the_lag_gauge(monkeypatch: pytest.Monk
         KafkaError(KafkaError.NOT_LEADER_FOR_PARTITION)
     )
     monkeypatch.setattr(service, "Consumer", lambda conf: consumer)
+    refresh = MagicMock(return_value=set())
+    monkeypatch.setattr(service, "refresh_gauges", refresh)
     for name in ("start_http_server", "make_engine", "wait_for_schema", "seed_partition_max"):
         monkeypatch.setattr(service, name, MagicMock())
+    service.LAG.set(7)  # from before the broker went away
     with pytest.raises(KeyboardInterrupt):
         service.serve(MagicMock(run_start_ms=0), close_hook=lambda day: None)
-    consumer.get_watermark_offsets.assert_called_once()
+    lag = REGISTRY.get_sample_value("railguard_monitor_lag_records")
+    assert lag is not None and math.isnan(lag)  # unknown, so the panel doesn't show the old 7
+    refresh.assert_called_once()  # the gauges from Postgres don't wait for Kafka

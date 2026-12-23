@@ -8,6 +8,7 @@ and calls the close hook (close_day by default) for closed live days that have n
 """
 
 import logging
+import math
 import time
 from collections.abc import Callable
 
@@ -220,8 +221,12 @@ def serve(settings: MonitorSettings, close_hook: CloseHook | None = None) -> Non
                 next_refresh = time.monotonic() + REFRESH_S
                 try:
                     LAG.set(_lag(consumer))
+                except KafkaException:
+                    LAG.set(math.nan)  # unknown: a gap on the panel, not the last number
+                    log.exception("lag unknown; retrying in %.0f s", REFRESH_S)
+                try:
                     done = refresh_gauges(engine)
-                except (KafkaException, SQLAlchemyError):
+                except SQLAlchemyError:
                     log.exception("gauge refresh failed; retrying in %.0f s", REFRESH_S)
                     continue
                 through = closed_through(
