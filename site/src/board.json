@@ -1,0 +1,65 @@
+{
+ "source": "make demo at commit a5e0e99, days 121 to 128, second model. Each run is seven payments in a row by time, picked because it holds a block and a hold. Over days 121 to 130 the scorer held or blocked 0.94% of 1,902,215 payments.",
+ "runs": [
+  {
+   "day": 121,
+   "rows": [
+    ["08:12:38", "Merchant 99131", "Merchant 98802", "$1,612.68", "ALLOW", ""],
+    ["08:13:00", "Person 52507", "Merchant 97092", "$26.16", "ALLOW", ""],
+    ["08:13:01", "Person 66081", "Person 103805", "$4,781.21", "HOLD", "Score 0.42"],
+    ["08:13:03", "Merchant 95614", "Merchant 90513", "$749.41", "ALLOW", ""],
+    ["08:13:05", "Person 103825", "Person 103687", "$4,518.66", "BLOCK", "Score 1.00"],
+    ["08:13:07", "Person 32137", "Person 61472", "$76.67", "ALLOW", ""],
+    ["08:13:14", "Person 29486", "Person 103825", "$4,633.91", "HOLD", "Score 0.004"]
+   ]
+  },
+  {
+   "day": 124,
+   "rows": [
+    ["14:57:30", "Merchant 97228", "Merchant 93936", "$1,460.85", "ALLOW", ""],
+    ["14:57:31", "Person 3526", "Merchant 97981", "$83.17", "ALLOW", ""],
+    ["14:57:31", "Merchant 94299", "Person 73764", "$1,505.49", "HOLD", "Rule: many new payees"],
+    ["14:57:32", "Merchant 97439", "Merchant 95401", "$2,868.40", "ALLOW", ""],
+    ["14:57:32", "Person 103907", "Person 103825", "$4,558.21", "BLOCK", "Score 1.00"],
+    ["14:57:32", "Merchant 97768", "Merchant 94464", "$2,359.22", "ALLOW", ""],
+    ["14:57:32", "Person 81049", "Merchant 92699", "$164.59", "HOLD", "Score 0.04"]
+   ]
+  },
+  {
+   "day": 123,
+   "rows": [
+    ["05:35:58", "Merchant 95164", "Merchant 92947", "$1,897.31", "ALLOW", ""],
+    ["05:36:06", "Person 103805", "Person 103894", "$4,515.24", "BLOCK", "Score 1.00"],
+    ["05:36:08", "Person 55542", "Person 103805", "$4,743.78", "HOLD", "Score 0.79"],
+    ["05:36:12", "Merchant 99779", "Merchant 98399", "$12,245.01", "ALLOW", ""],
+    ["05:36:14", "Person 15222", "Person 41818", "$27.39", "ALLOW", ""],
+    ["05:36:15", "Person 100194", "Merchant 93765", "$52.45", "ALLOW", ""],
+    ["05:36:16", "Person 84445", "Person 103825", "$4,665.44", "HOLD", "Score 0.79"]
+   ]
+  },
+  {
+   "day": 128,
+   "rows": [
+    ["11:19:26", "Person 52456", "Person 54100", "$159.65", "ALLOW", ""],
+    ["11:19:26", "Person 54814", "Merchant 92145", "$47.65", "ALLOW", ""],
+    ["11:19:27", "Person 89345", "Person 103907", "$4,863.02", "HOLD", "Score 0.07"],
+    ["11:19:28", "Merchant 93765", "Person 24869", "$3,100.59", "HOLD", "Rule: many new payees"],
+    ["11:19:28", "Person 103687", "Person 103825", "$4,580.48", "BLOCK", "Score 1.00"],
+    ["11:19:29", "Person 84287", "Merchant 93401", "$18.53", "ALLOW", ""],
+    ["11:19:29", "Merchant 93021", "Merchant 92292", "$2,890.18", "ALLOW", ""]
+   ]
+  },
+  {
+   "day": 121,
+   "rows": [
+    ["08:34:00", "Person 63771", "Merchant 91081", "$34.68", "ALLOW", ""],
+    ["08:34:15", "Person 103907", "Person 74424", "$4,506.30", "BLOCK", "Score 1.00"],
+    ["08:34:18", "Person 16225", "Person 103687", "$4,609.02", "HOLD", "Score 0.002"],
+    ["08:34:20", "Merchant 93396", "Merchant 98798", "$2,447.26", "ALLOW", ""],
+    ["08:34:27", "Person 103894", "Person 103896", "$4,591.35", "BLOCK", "Score 1.00"],
+    ["08:34:34", "Person 60109", "Person 48347", "$38.82", "ALLOW", ""],
+    ["08:34:39", "Person 16225", "Person 103841", "$4,812.65", "HOLD", "Score 0.004"]
+   ]
+  }
+ ]
+}

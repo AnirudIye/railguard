@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Railguard: no fraud model goes live until someone else approves it</title>
+<meta name="description" content="Railguard scores simulated Canadian instant payments for fraud in real time, and it won't load a model until someone other than its developer has approved it.">
+<meta name="theme-color" content="#23284F">
+<link rel="icon" type="image/svg+xml" href="./src/favicon.svg">
+<link rel="stylesheet" href="./src/style.css">
+<noscript><style>#tracks { background-image: var(--still) } #rows .plate { animation: none }</style></noscript>
+</head>
+<body>
+<a class="skip" href="#scorecard">Skip to the results</a>
+
+<header class="hero">
+  <div class="tracks" id="tracks" aria-hidden="true"></div>
+  <div class="board">
+    <div class="sign">
+      <p class="name">Railguard</p>
+      <p id="when"><!--board:when--></p>
+      <a href="https://github.com/AnirudIye/railguard">GitHub</a>
+    </div>
+    <table role="table" aria-labelledby="board-n">
+      <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Time</th><th role="columnheader" scope="col">From</th><th role="columnheader" scope="col">To</th><th role="columnheader" scope="col">Amount</th><th role="columnheader" scope="col">Decision</th><th role="columnheader" scope="col">Why</th></tr></thead>
+      <tbody role="rowgroup" id="rows"><!--board:rows--></tbody>
+    </table>
+    <div class="foot">
+      <p id="board-n">Payments in a row from the last full demo, picked because one of them is blocked. The scorer held or blocked fewer than 1 payment in 100.</p>
+      <div id="next"></div>
+    </div>
+  </div>
+</header>
+
+<nav class="line" aria-label="Sections">
+  <ol>
+    <li><a href="#scorecard">Scorecard</a></li>
+    <li><a href="#drift">Drift</a></li>
+    <li><a href="#gate">Gate</a></li>
+    <li><a href="#results">Results</a></li>
+    <li><a href="#lessons">Lessons</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<section class="peach platform">
+  <h1>Railguard scores simulated instant payments for fraud in real time</h1>
+  <p>It reads each payment as an ISO 20022 message, and allows it, holds it or blocks it. It won't load a model until someone other than the model's developer has approved it.</p>
+  <p class="note">A score is the model's estimate of the chance that a payment is fraud. Fraud is so rare here that the scorer holds a payment from a score of 0.0006.</p>
+</section>
+
+<section id="scorecard" class="peach" aria-labelledby="scorecard-h">
+  <h2 id="scorecard-h">How much of the reported fraud each method catches</h2>
+  <p class="note" id="scorecard-n">One simulated week: 1,388,624 payments, 234 of them reported as fraud.</p>
+  <table role="table" class="score" aria-labelledby="scorecard-h" aria-describedby="scorecard-n">
+    <thead role="rowgroup"><tr role="row"><td role="cell"></td><th role="columnheader" scope="col">Reported fraud caught</th><th role="columnheader" scope="col">All payments held</th><th role="columnheader" scope="col">Held payments that were reported fraud</th></tr></thead>
+    <tbody role="rowgroup">
+      <tr role="row"><th role="rowheader" scope="row">Model</th><td role="cell" class="caught" style="--v:1"><b>100%</b></td><td role="cell" data-l="All payments held">0.39%</td><td role="cell" data-l="Held payments that were reported fraud">4.4%</td></tr>
+      <tr role="row"><th role="rowheader" scope="row">Logistic regression</th><td role="cell" class="caught" style="--v:.756"><b>75.6%</b></td><td role="cell" data-l="All payments held">0.20%</td><td role="cell" data-l="Held payments that were reported fraud">6.5%</td></tr>
+      <tr role="row"><th role="rowheader" scope="row">Fraud rules</th><td role="cell" class="caught" style="--v:.184"><b>18.4%</b></td><td role="cell" data-l="All payments held">0.83%</td><td role="cell" data-l="Held payments that were reported fraud">0.4%</td></tr>
+    </tbody>
+  </table>
+  <div class="cols2">
+    <p>The model is a set of gradient-boosted trees. When logistic regression holds as many payments as the rules do, it catches 87.6%.</p>
+    <p>That 100% is 234 of 234 in one simulated week, with one random seed. With the next seed the model caught 98.7%, with a 95% interval of 97.7% to 100%. The fraud follows rules written for this project, so these figures show that the pipeline works. They don't say how a model would do at a bank.</p>
+  </div>
+  <p class="links"><a href="https://github.com/AnirudIye/railguard">Read the code on GitHub</a> <a href="https://github.com/AnirudIye/railguard#results">The full results and their conditions</a></p>
+</section>
+
+<section id="drift" class="night" aria-labelledby="drift-h">
+  <h2 id="drift-h">On day 100, the fraud changes</h2>
+  <p class="lead">Two new mule rings start splitting money into payments just under the amount that a rule would hold. The first model has never seen that. This is one run of the full demo, start to finish without help, over 25 million synthetic payments.</p>
+
+<div id="story" class="story">
+      <ol class="days">
+        <li><b>Day 100</b> The new fraud starts.</li>
+        <li><b>Day 110</b> The monitor opens a finding of high severity and asks for a new model.</li>
+        <li><b>Day 116</b> A second model is trained, passes validation, and starts scoring in shadow, without deciding anything.</li>
+        <li><b>Day 120</b> The second model decides now. Its first reports arrive on day 127.</li>
+      </ol>
+    </div>
+
+    <figure class="chart">
+    <figcaption>Share of reported fraud that the live model caught, by simulated day <span class="key k1">first model</span> <span class="key k2">second model</span> <span class="key k0">no reports yet</span></figcaption>
+    <div class="plot">
+      <div class="axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div class="route" id="route" aria-hidden="true"><!--drift:route--></div>
+      <div id="slider" class="slider"></div>
+      <div class="ticks" aria-hidden="true">
+        <span style="--d:0">Day 85</span><span style="--d:15">100</span><span style="--d:25">110</span><span style="--d:35">120</span><span style="--d:45" class="end">130</span>
+      </div>
+    </div>
+  </figure>
+
+  <details class="asTable">
+      <summary>All 46 days as a table</summary>
+      <div class="scroll" tabindex="0" role="region" aria-label="All 46 days as a table">
+      <table>
+        <thead><tr><th scope="col">Day</th><th scope="col">Live model</th><th scope="col">Caught</th><th scope="col">Reported payments</th></tr></thead>
+        <tbody><!--drift:rows--></tbody>
+      </table>
+      </div>
+    </details>
+
+    <div class="cols2">
+      <p>Reports take time to arrive, so each day's point covers payments that are 7 to 13 days old, and only those that the live model itself decided. That's why the line is dashed from day 120 to day 126: the second model had no payments that old yet.</p>
+      <p>A bank could only count reported fraud, as the line does. The simulator knows all of it: of the new kind, the first model caught 20.0% and the second 98.2%. The world was tuned for this demo, so it shows that the loop works, and not how soon it would notice a real change.</p>
+    </div>
+  </div>
+</section>
+
+<div class="edge to-light" aria-hidden="true"></div>
+
+<section id="gate" class="mauve" aria-labelledby="gate-h">
+  <h2 id="gate-h">No one approves their own model</h2>
+  <ol class="stops">
+    <li><h3>Submit</h3><p>The developer trains a model and adds it to the inventory, with the figures it reached.</p></li>
+    <li><h3>Validate</h3><p>The validator's run rebuilds the data, recomputes every figure, runs 22 tests and writes a report.</p></li>
+    <li class="gated"><h3>Approve</h3><p>Someone other than the developer approves the version or rejects it, and the decision goes into an append-only log.</p></li>
+    <li><h3>Shadow</h3><p>For three simulated days the model scores live payments without deciding any. A first model skips this step, because there's nothing to compare it with.</p></li>
+    <li><h3>Promote</h3><p>The validator compares it with the current model. The scorer then checks the file's hash and 100 known scores, and switches models without stopping.</p></li>
+  </ol>
+  <div class="try">
+    <div id="approve">
+      <pre class="term"><code><span>$ rg-wb --as anirud.dev approve fraud_gbm 1</span><b>cannot approve: anirud.dev developed this version; approval must be independent (spec 10.1)</b>
+
+<span>$ rg-wb --as anirud.validator approve fraud_gbm 1</span><b>approved fraud_gbm v1; revalidate by sim-day 175</b></code></pre>
+    </div>
+    <p class="note">The replies are the workbench's own, from <code>make demo-m5</code>. An identity here is a name on the command line. Nothing checks who typed it, which a bank would need.</p>
+  </div>
+</section>
+
+<section id="results" class="rose" aria-labelledby="results-h">
+  <h2 id="results-h">99 payments in 100 decided within 75 ms</h2>
+  <p class="note" id="results-n">1,000 payments a second for 10 minutes, on one Apple M5 Pro laptop with one Kafka broker. Commit 57d83b2.</p>
+  <figure class="range">
+    <figcaption>99th percentile of each run, against the 100 ms target</figcaption>
+    <div class="lanes">
+      <div class="lane"><span>1,000 a second, before</span><p><i style="--x:341"></i><em style="--x:341">341 ms</em></p></div>
+      <div class="lane"><span>1,000 a second, now</span><p><i style="--x:72"></i><i style="--x:75"></i><i style="--x:77"></i><em class="l" style="--x:72">72 to 77 ms</em></p></div>
+      <div class="lane"><span>500 a second, now</span><p><i style="--x:106"></i><i style="--x:107"></i><i style="--x:111"></i><em style="--x:111">106 to 111 ms</em></p></div>
+      <div class="lane scale" aria-hidden="true"><span></span><p><u style="--x:0">0</u><u style="--x:100">100 ms target</u><u style="--x:350">350</u></p></div>
+    </div>
+  </figure>
+  <div class="scroll" tabindex="0" role="region" aria-labelledby="results-h">
+  <table class="lat" aria-describedby="results-n">
+    <thead><tr><th scope="col">Payments a second</th><th scope="col">Median</th><th scope="col">95th percentile</th><th scope="col">99th percentile</th><th scope="col">Lost or repeated</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">1,000</th><td>45 ms</td><td>61 ms</td><td>75 ms</td><td>0 of 1,800,000</td></tr>
+      <tr><th scope="row">500</th><td>57 ms</td><td>85 ms</td><td>107 ms</td><td>0 of 900,000</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Each rate ran three times, and the table shows the middle run. At 500 a second the target is missed by a few milliseconds: a payment waits until the scorer knows that nothing earlier can still arrive, and that takes longer when payments are further apart.</p>
+  <div class="fact">
+    <p class="figure">0 of 56,708</p>
+    <p>decisions lost or repeated when the scorer was killed partway through and started again five seconds later. Decisions paused for 17 to 20 seconds, because Kafka waits 10 seconds before it gives up on a missing scorer.</p>
+  </div>
+</section>
+
+<section id="testing" class="peach" aria-labelledby="testing-h">
+  <h2 id="testing-h">Broken on purpose</h2>
+  <div class="fact">
+    <p class="figure">0 of 50,000</p>
+    <p>payments on which the scorer's features differ from a second implementation. The scorer computes 25 of them in Java. A separate Python version computes them again, and the two have to agree on every value.</p>
+  </div>
+  <div class="cols2">
+    <div>
+      <h3>A frozen Kafka</h3>
+      <p>In 54 runs, Kafka was frozen for up to five and a half minutes, or killed and started again, while the scorer was busy. Every payment still got one decision, with the right features.</p>
+    </div>
+    <div>
+      <h3>A tampered model</h3>
+      <p>If a model's file changes after its approval, its hash no longer matches the inventory, and the scorer refuses to load it. It refuses a model that nobody approved too.</p>
+    </div>
+  </div>
+</section>
+
+<section id="lessons" class="peach" aria-labelledby="lessons-h">
+  <h2 id="lessons-h">What took the longest to get right</h2>
+  <div class="lessons">
+    <div><h3>Retraining wasn't enough</h3><p>The first full run found the change, trained a second model, and caught 18.8% of the new fraud instead of 15.7%. Account ages grew with the simulated calendar, so training had to count thousands of unreported fraud payments as legitimate. The features now cap the ages, and training can leave those payments out.</p></div>
+    <div><h3>Waiting for stragglers</h3><p>Each payment used to wait 100 ms at two points, in case an earlier one was still on its way. The 99th percentile was 341 ms. Now each part of the scorer reports how far it has read, and a payment leaves as soon as nothing earlier can arrive.</p></div>
+    <div><h3>When Kafka stops answering</h3><p>One test failed once, on GitHub's machines. Behind it were real faults: after a long outage the scorer could stop, or skip payments it had already read. It now waits, and starts again from the last commit. Then a freeze hit a known bug in Kafka 4.4 itself, so the project went back to 4.2.</p></div>
+    <div><h3>The alarm that stayed quiet</h3><p>The usual check for drift looks at how a model's scores are spread. It never reached its limit. Recall on the fraud that people reported did, 10 days after the change.</p></div>
+    <div><h3>Reasons that explained nothing</h3><p>Half of the held payments came without a reason, and the commonest cause, a payee that few people pay, had no name. The scorer now scores a held payment again with one value at a time set to normal, and names what raised the score most.</p></div>
+    <div><h3>Order in a queue</h3><p>When payments piled up, the scorer could take them out of order. After one kill, 16,606 of 50,000 payments had a wrong feature. It now waits for the queue to clear, and nine comparisons of 50,000 payments found none.</p></div>
+  </div>
+</section>
+
+<section id="stack" class="peach" aria-labelledby="stack-h">
+  <h2 id="stack-h">What it's built with</h2>
+  <ul class="stack">
+    <li>Java 21 with Kafka Streams and ONNX Runtime, for the scorer.</li>
+    <li>Python 3.12 with scikit-learn, FastAPI and Postgres, for training, the workbench and the monitor.</li>
+    <li>950 tests in Python and 295 in Java, all of which run on GitHub for every push.</li>
+    <li>Docker Compose on one laptop, and a Helm chart that replaces the scorers one at a time without losing a decision.</li>
+  </ul>
+  <p>It's a portfolio project. The workflow is modelled on guideline E-23, in which OSFI, Canada's banking regulator, says what it expects of model risk management. No bank or regulator has reviewed it.</p>
+</section>
+
+</main>
+
+<footer class="night">
+  <p class="terminus">Every payment here is synthetic.</p>
+  <p><a href="https://github.com/AnirudIye/railguard">github.com/AnirudIye/railguard</a></p>
+  <p class="note">Figures as of December 2026. The tracks, the flaps, the day slider and the slide control come from <a href="https://reactbits.dev">React Bits</a>.</p>
+</footer>
+
+<script type="module" src="./src/main.tsx"></script>
+</body>
+</html>
