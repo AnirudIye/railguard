@@ -155,9 +155,10 @@ def _lag(consumer: Consumer) -> float:
     if not assigned:
         return math.nan  # not joined yet, or Kafka gone for longer than the session timeout
     total = 0
-    for tp in consumer.position(assigned):
+    # not position(): that's unknown after a restart until the next record comes
+    for tp in consumer.committed(assigned, timeout=5):
         low, high = consumer.get_watermark_offsets(tp, timeout=5)
-        total += high - (tp.offset if tp.offset >= 0 else low)
+        total += high - max(tp.offset, low)  # low: nothing committed, or retention passed it
     return total
 
 

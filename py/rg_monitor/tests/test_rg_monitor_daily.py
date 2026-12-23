@@ -300,7 +300,7 @@ def test_refresh_gauges_exports_hold_recall_and_test_recall(
 def test_serve_outlives_a_broker_error_in_the_lag_gauge(monkeypatch: pytest.MonkeyPatch) -> None:
     consumer = MagicMock()
     consumer.consume.side_effect = [[], KeyboardInterrupt]  # one turn of the loop, then a stop
-    consumer.position.return_value = [TopicPartition("payments.decisions.v1", 0)]
+    consumer.committed.return_value = [TopicPartition("payments.decisions.v1", 0)]
     consumer.get_watermark_offsets.side_effect = KafkaException(
         KafkaError(KafkaError.NOT_LEADER_FOR_PARTITION)
     )
@@ -317,3 +317,17 @@ def test_serve_outlives_a_broker_error_in_the_lag_gauge(monkeypatch: pytest.Monk
     refresh.assert_called_once()  # the gauges from Postgres don't wait for Kafka
     consumer.assignment.return_value = []  # after 45 s the client gives its partitions up
     assert math.isnan(service._lag(consumer))
+
+
+def test_the_lag_counts_from_the_committed_offsets() -> None:
+    parts = [TopicPartition("payments.decisions.v1", p) for p in range(3)]
+    consumer = MagicMock()
+    consumer.position.return_value = parts  # no position until this process has read a record
+    # read up to 90, nothing committed yet, and committed at 2 before retention deleted 2 to 4
+    consumer.committed.return_value = [
+        TopicPartition(parts[0].topic, 0, 90),
+        parts[1],
+        TopicPartition(parts[2].topic, 2, 2),
+    ]
+    consumer.get_watermark_offsets.return_value = (5, 100)
+    assert service._lag(consumer) == 10 + 95 + 95
