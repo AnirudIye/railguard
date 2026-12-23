@@ -66,7 +66,7 @@ The two stacks still share the folders `artifacts/`, `data/runs/` and `reports/`
 | `caffeinate -i make load` | about 2.5 hours at 57d83b2 | The logged load profiles; refuses to start on battery, and needs 55 GB of Docker's disk free ([bench/README.md](../bench/README.md)) |
 | `make demo-m10` | about 5 minutes (Apple M5 Pro) | The batch credit model at Tier 2; needs the Freddie Mac files in `data/freddie/raw/` and deletes nothing |
 | `make demo-smoke` | 35 to 45 minutes (2,090 s at 1239d35, 2,538 s at 0ee7649) | The drift story on a small world |
-| `caffeinate -is make demo` | 3 hours 16 minutes from a clean clone at 9141cf0 | The full drift story; Docker volumes peaked at 61.4 GB ([demo-script.md](demo-script.md)) |
+| `caffeinate -is make demo` | 2 hours 53 minutes at a5e0e99 | The full drift story; needs 70 GB of Docker's disk free, or 55 GB with half of Kafka's default limit ("The disk fills with changelogs", below) ([demo-script.md](demo-script.md)) |
 
 ## Kind
 
@@ -158,7 +158,7 @@ Each failure below happened at least once on this laptop, except the inotify one
 
 - Symptom: Kafka stops with "No space left on device".
 - Cause: Kafka never compacts the segment it's writing. At Kafka's default 1 GiB segment, most changelog partitions were one uncompacted segment, and a full replay's changelogs took about 40 GB of Colima's 98 GB disk.
-- Fix: the scorer's changelogs now use 64 MiB segments and 1-hour tombstone retention (`ScorerTopology.CHANGELOG_CONFIG`), but Streams applies those settings only when it creates a changelog. On a stack older than that change, run `make kafka-reset`, then `make up`. A full demo needs about 61 GB of Docker volume.
+- Fix: the scorer's changelogs now use 64 MiB segments and 1-hour tombstone retention (`ScorerTopology.CHANGELOG_CONFIG`), but Streams applies those settings only when it creates a changelog. On a stack older than that change, run `make kafka-reset`, then `make up`. A full demo needs about 61 GB of Docker volume. With `SIM_TOPIC_RETENTION_BYTES=536870912` in `.env` before `make up`, half the default, it used about 50 GB (a5e0e99). Don't go much lower: Kafka deletes payments that the scorer hasn't read once a partition holds more than the limit, and three days of the full world take about 170 MB of a hop partition.
 - Reference: PROGRESS Open 22, [ADR-002](adr/002-json-on-kafka.md).
 
 ### The laptop sleeps on battery
