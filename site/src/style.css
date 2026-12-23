@@ -211,11 +211,12 @@ figcaption { color: var(--ink-2); font-size: 1rem; margin-bottom: 1.75rem; }
 .range { margin-block: clamp(2.5rem, 5vw, 4rem) 0; }
 .lane { display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: center; }
 .lane > span { font: 600 1.25rem/1.2 var(--sign); }
-.lane p { position: relative; height: 4rem; margin-right: 4rem; background: linear-gradient(var(--rule), var(--rule)) 0 50% / 100% 6px no-repeat; }
+.lane p { position: relative; height: 4rem; margin-right: 1.25rem; background: linear-gradient(var(--rule), var(--rule)) 0 50% / 100% 6px no-repeat; }
 .lane p::before { content: ""; position: absolute; left: calc(100 / 350 * 100%); top: 0; bottom: 0; width: 2px; background: var(--night); }
 .lane i { position: absolute; left: calc(var(--x) / 350 * 100%); top: 50%; width: 20px; height: 20px; margin: -10px; border-radius: 50%; border: 5px solid var(--night); background: var(--rose); }
-.lane em { position: absolute; left: calc(var(--x) / 350 * 100% + 1.1rem); top: 50%; translate: 0 -50%; padding: 0 0.4rem; background: var(--rose); font: 600 1.25rem/1.2 var(--sign); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lane .l { left: calc(var(--x) / 350 * 100% - 1.1rem); translate: -100% -50%; }
+.lane em { position: absolute; left: calc(var(--x) / 350 * 100% + 1.1rem); top: 50%; translate: 0 -50%; padding: 0 0.4rem; background: var(--rose); font: 600 1.25rem/1.2 var(--sign); font-variant-numeric: tabular-nums; }
+.lane .l { left: calc(100 / 350 * 100% + 0.5rem); }
+.lane .e { left: auto; right: calc((1 - var(--x) / 350) * 100% + 1.1rem); }
 .scale p { height: 1.75rem; background: none; font-size: 1rem; line-height: 1.75rem; }
 .scale p::before { bottom: auto; height: 6px; }
 .scale u { position: absolute; left: calc(var(--x) / 350 * 100%); translate: -50% 6px; text-decoration: none; white-space: nowrap; }
@@ -309,8 +310,7 @@ footer .note a { display: inline; padding: 0; }
   .gated h3::after { top: 12px; }
 
   .lane > span { margin-top: 1rem; }
-  .lane p { height: 3rem; margin-right: 5.95rem; }
-  .lane .l { left: calc(100 / 350 * 100% + 0.5rem); translate: 0 -50%; }
+  .lane p { height: 3rem; }
   .scale > span { display: none; }
 }
 
