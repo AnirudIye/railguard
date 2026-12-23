@@ -8,6 +8,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.protocol.Errors;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -15,11 +16,13 @@ import org.apache.kafka.streams.errors.TaskMigratedException;
 import org.apache.kafka.streams.processor.internals.DefaultKafkaClientSupplier;
 
 /**
- * Kafka Streams' own clients, except that a thread leaves the group and joins it again, with a new
- * producer, after a commit or a send timed out. Kafka Streams 4.4.0 would rebuild the thread's
- * tasks and ask for a rebalance instead. A rebuilt task that the rebalance replaces before it has
- * started doesn't go back to the last commit, so payments it had read are never decided. The old
- * producer can also refuse the next record, which stops the scorer.
+ * Kafka Streams' own clients, except that a thread whose commit fails leaves the group and joins it
+ * again, with a new producer. Kafka Streams 4.4.0 would stop the scorer.
+ *
+ * <p>The thread does the same when Kafka Streams has rebuilt its tasks after a timeout. That's a
+ * guard, because nothing the scorer sends times out ({@link ScorerStreams#config}). Kafka Streams
+ * would ask for a rebalance, and a rebuilt task that the rebalance replaces before it has started
+ * doesn't go back to the last commit, so payments it had read are never decided.
  */
 public final class RejoiningClients extends DefaultKafkaClientSupplier {
 
@@ -55,14 +58,24 @@ public final class RejoiningClients extends DefaultKafkaClientSupplier {
     };
   }
 
-  /**
-   * Kafka's own close() waits until the broker answers. After a commit timed out it can go on
-   * waiting even then, and the thread with it. The next producer has the same transactional ID, so
-   * it ends whatever this one leaves open.
-   */
   @Override
   public Producer<byte[], byte[]> getProducer(Map<String, Object> config) {
     return new KafkaProducer<>(config, new ByteArraySerializer(), new ByteArraySerializer()) {
+      // Whatever goes wrong with a commit, the thread can start again from the last one. Kafka
+      // Streams has it do that for a fenced producer, but stops at most other errors. After an
+      // outage they only mean that Kafka has given up the transaction, or is about to.
+      @Override
+      public void commitTransaction() {
+        try {
+          super.commitTransaction();
+        } catch (KafkaException e) {
+          throw new ProducerFencedException("the commit failed: " + e);
+        }
+      }
+
+      // Kafka's own close() waits until the broker answers. After a commit failed it can go on
+      // waiting even then, and the thread with it. The next producer has the same transactional ID,
+      // so it ends whatever this one leaves open.
       @Override
       public void close() {
         close(Duration.ofSeconds(5));

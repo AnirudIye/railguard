@@ -32,9 +32,11 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.RecordsToDelete;
+import org.apache.kafka.clients.admin.TransactionState;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -60,6 +62,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -170,52 +173,84 @@ class ScorerKafkaIntegrationTest {
         backlog);
   }
 
+  /** Two ways a commit can fail after an outage. */
+  enum Commit {
+    TIMES_OUT,
+    /** Kafka has already aborted the transaction, because it was open for too long. */
+    COMES_TOO_LATE
+  }
+
   /**
-   * The scorer's Kafka clients, whose next commit times out when told to, as after a minute with no
-   * broker. The poll after a request to rebalance lasts until that is over, as on a busy machine.
+   * The scorer's Kafka clients, whose next commit fails when told to. The poll after a request to
+   * rebalance lasts until that is over, as on a busy machine.
    */
-  private static final class CommitTimesOut extends DefaultKafkaClientSupplier {
+  private static final class CommitFails extends DefaultKafkaClientSupplier {
     final AtomicBoolean next = new AtomicBoolean();
+    private final Commit how;
     private final KafkaClientSupplier shipped;
 
-    CommitTimesOut(Properties config) {
+    CommitFails(Commit how, Properties config) {
+      this.how = how;
       shipped = new StreamsConfig(config).getKafkaClientSupplier();
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public Consumer<byte[], byte[]> getConsumer(Map<String, Object> config) {
-      Consumer<byte[], byte[]> consumer = shipped.getConsumer(config);
       AtomicBoolean rebalancing = new AtomicBoolean();
-      return (Consumer<byte[], byte[]>)
-          Proxy.newProxyInstance(
-              getClass().getClassLoader(),
-              new Class<?>[] {Consumer.class},
-              (proxy, method, args) -> {
-                if (method.getName().equals("enforceRebalance")) {
-                  rebalancing.set(true);
-                } else if (method.getName().equals("poll") && rebalancing.getAndSet(false)) {
-                  args[0] = Duration.ofSeconds(1);
-                }
-                try {
-                  return method.invoke(consumer, args);
-                } catch (InvocationTargetException e) {
-                  throw e.getCause();
-                }
-              });
+      return before(
+          Consumer.class,
+          shipped.getConsumer(config),
+          (method, args) -> {
+            if (method.equals("enforceRebalance")) {
+              rebalancing.set(true);
+            } else if (method.equals("poll") && rebalancing.getAndSet(false)) {
+              args[0] = Duration.ofSeconds(1);
+            }
+          });
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public Producer<byte[], byte[]> getProducer(Map<String, Object> config) {
-      return new KafkaProducer<>(config, new ByteArraySerializer(), new ByteArraySerializer()) {
-        @Override
-        public void commitTransaction() {
-          if (next.compareAndSet(true, false)) {
-            throw new TimeoutException("the commit timed out");
-          }
-          super.commitTransaction();
-        }
-      };
+      String id = (String) config.get(ProducerConfig.TRANSACTIONAL_ID_CONFIG);
+      return before(
+          Producer.class,
+          shipped.getProducer(config),
+          (method, args) -> {
+            if (method.equals("commitTransaction") && next.compareAndSet(true, false)) {
+              if (how == Commit.TIMES_OUT) {
+                throw new TimeoutException("the commit timed out");
+              }
+              awaitAbort(id);
+            }
+          });
+    }
+
+    private static void awaitAbort(String id) {
+      try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
+        await()
+            .atMost(Duration.ofSeconds(30)) // Kafka looks for such transactions every 10 s
+            .until(() ->
+                admin.describeTransactions(List.of(id)).description(id).get().state()
+                    == TransactionState.COMPLETE_ABORT);
+      }
+    }
+
+    /** The client, with something to do before each call. */
+    private static <T> T before(Class<T> type, T client, BiConsumer<String, Object[]> first) {
+      return type.cast(
+          Proxy.newProxyInstance(
+              type.getClassLoader(),
+              new Class<?>[] {type},
+              (proxy, method, args) -> {
+                first.accept(method.getName(), args);
+                try {
+                  return method.invoke(client, args);
+                } catch (InvocationTargetException e) {
+                  throw e.getCause();
+                }
+              }));
     }
   }
 
@@ -401,17 +436,18 @@ class ScorerKafkaIntegrationTest {
   }
 
   /**
-   * When a commit times out, the thread's tasks start again from the last commit. No payment they
-   * had read may be lost or decided twice, and the features must stay exact.
+   * When a commit fails, the thread's tasks start again from the last one. No payment they had read
+   * may be lost or decided twice, and the features must stay exact.
    */
-  @Test
-  void aCommitThatTimesOutChangesNothing() throws Exception {
+  @ParameterizedTest
+  @EnumSource(Commit.class)
+  void aCommitThatFailsChangesNothing(Commit how) throws Exception {
     Topics topics = createTopics(1);
     List<ParityFixture.Case> cases = ParityFixture.load(ParityFixture.SMALL);
     int half = cases.size() / 2;
     ScorerProperties props =
-        properties(topics, "it-timeout-" + UUID.randomUUID(), tmp.resolve("state"), 1, SHIPPED);
-    CommitTimesOut clients = new CommitTimesOut(ScorerStreams.config(props));
+        properties(topics, "it-commit-" + UUID.randomUUID(), tmp.resolve("state"), 1, SHIPPED);
+    CommitFails clients = new CommitFails(how, ScorerStreams.config(props));
     try (KafkaProducer<String, byte[]> producer = producer();
         Reader decisions = new Reader(topics.decisions());
         KafkaStreams scorer =

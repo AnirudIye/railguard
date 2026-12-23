@@ -52,6 +52,17 @@ class ScorerStreamsTest {
         .isLessThan((int) ReorderBuffer.LIMIT_MS / 4);
   }
 
+  /**
+   * Kafka Streams has sends wait out an outage. A commit that gave up would need a new producer,
+   * and there can't be one while Kafka's name doesn't resolve.
+   */
+  @Test
+  void commitsWaitOutAnOutageAsSendsDo() {
+    assertThat(new StreamsConfig(ScorerStreams.config(props())).getProducerConfigs("client"))
+        .containsEntry(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, Integer.MAX_VALUE)
+        .containsEntry(ProducerConfig.MAX_BLOCK_MS_CONFIG, Long.MAX_VALUE);
+  }
+
   @Test
   void boundsRocksDbMemoryWithTheSharedSetter() {
     assertThat(ScorerStreams.config(props()).get(StreamsConfig.ROCKSDB_CONFIG_SETTER_CLASS_CONFIG))
