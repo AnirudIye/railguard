@@ -23,7 +23,7 @@ It has the two halves that a bank keeps apart. The first is a streaming scorer i
 | --- | --- |
 | Reported fraud caught in the test week | All 234 payments, with the model alone holding 0.39% of traffic. By holding 0.83%, as the four fraud rules do, logistic regression caught 87.6% and the rules 18.4%. |
 | A new kind of fraud caught, before and after retraining | 20.0% before, 98.2% after, counting unreported fraud |
-| Time from sending a payment to its decision, 99th percentile, at 1,000 payments a second on one laptop | 75 ms on Kafka 4.4.0 (commit 57d83b2), and 87 ms on Kafka 4.2.2 (commit caef2f8), which the project runs now. The target is 100 ms. |
+| Time from sending a payment to its decision, 99th percentile, at 1,000 payments a second on one laptop | 75 ms on Kafka 4.4.0 (commit 57d83b2). The current version, on Kafka 4.2.2, took 87 ms (commit caef2f8), and one of its three runs missed the 100 ms target, with 101 ms. |
 | Decisions lost or repeated when the scorer is killed mid-run | 0 of 57,064 |
 | Live features that differ from the Python reference's | 0 of 50,000 payments sent in order, and 0 of 50,000 sent over six partitions |
 
@@ -171,22 +171,20 @@ Retraining alone wasn't enough. The first model uses the project's first set of 
 
 ### Latency and throughput
 
-`make load` sends payments to the scorer at a steady rate for 10 minutes and times each one from the moment it's sent until its decision arrives. The test has run on two versions of Kafka: on 4.4.0, and again on 4.2.2 after the project went back to it ([Known limits](#known-limits) says why). The project runs on 4.2.2 now, so the rows for 4.2.2 show its current speed.
+`make load` sends payments to the scorer at a steady rate for 10 minutes and times each one from the moment it's sent until its decision arrives. The runs in the table were on Kafka 4.4.0. The project has gone back to 4.2.2 since then ([Known limits](#known-limits) says why), and the figures for that version come after the table.
 
-Both tests used the full world, with a promoted model deciding, which `make load` doesn't set up itself. One scorer with three threads read six partitions from a single broker, and the payments were evenly spaced. The six runs of each test covered the world's first 17 days, starting from an empty state. Each rate runs three times (profiles `steady-500` and `steady-1000`). The table shows the run with the middle 99th percentile, with the lowest and highest of the three in parentheses, and the last column counts all three.
+The runs used the full world, with a promoted model deciding, which `make load` doesn't set up itself. One scorer with three threads read six partitions from a single broker, and the payments were evenly spaced. The six runs covered the world's first 17 days, starting from an empty state. Each rate runs three times (profiles `steady-500` and `steady-1000`, commit 57d83b2). The table shows the run with the middle 99th percentile, and the last column counts all three.
 
-| Payments a second | Kafka version, commit | Median | 95th percentile | 99th percentile | 99th percentile, decision alone | Lost or repeated |
-| --- | --- | --- | --- | --- | --- | --- |
-| 500 | 4.4.0, 57d83b2 | 57 ms | 85 ms | 107 ms (106 to 111) | 0.2 ms | 0 of 900,000 |
-| 500 | 4.2.2, caef2f8 | 62 ms | 98 ms | 134 ms (111 to 221) | 0.2 ms | 0 of 900,000 |
-| 1,000 | 4.4.0, 57d83b2 | 45 ms | 61 ms | 75 ms (72 to 77) | 0.2 ms | 0 of 1,800,000 |
-| 1,000 | 4.2.2, caef2f8 | 47 ms | 64 ms | 87 ms (76 to 101) | 0.1 ms | 0 of 1,800,000 |
+| Payments a second | Median | 95th percentile | 99th percentile | 99th percentile, decision alone | Lost or repeated |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 57 ms | 85 ms | 107 ms | 0.2 ms | 0 of 900,000 |
+| 1,000 | 45 ms | 61 ms | 75 ms | 0.2 ms | 0 of 1,800,000 |
 
-The targets are 100 ms for the 99th percentile at 1,000 payments a second, and 5 ms for the decision alone, which runs from a payment's features to its decision. On each version the middle run meets both, but on 4.2.2 one of the three runs at 1,000 a second missed the first target, at 101 ms. In the middle run on 4.4.0, one payment in a thousand took more than 176 ms, and the slowest took 372. On 4.2.2 those figures were 193 and 382.
+The targets are 100 ms for the 99th percentile at 1,000 payments a second, and 5 ms for the decision alone, which runs from a payment's features to its decision. Every run on 4.4.0 met both. The three at 1,000 a second gave 72, 75, and 77 ms. In the middle one, one payment in a thousand took more than 176 ms, and the slowest took 372.
 
-The two tests don't show which version of Kafka is faster. Other programs kept the laptop busier during the one on 4.2.2, and the deployed model and some of the scorer's code had changed ([PROGRESS.md](PROGRESS.md), 24 December 2026).
+On Kafka 4.2.2, which the project runs now, the same test gave a 99th percentile of 87 ms at 1,000 payments a second and 134 ms at 500 (commit caef2f8). Its three runs at 1,000 gave 76, 87, and 101 ms, so one of them missed the target, and those at 500 gave 111, 134, and 221. None of its 2,700,000 payments was lost or decided twice. The two tests don't show which version of Kafka is faster. Other programs kept the laptop busier during the second one, and the deployed model and some of the scorer's code had changed. The busier laptop doesn't explain it all, because the busiest of the three runs at 1,000 was the fastest ([PROGRESS.md](PROGRESS.md), 24 December 2026).
 
-A second test, the profile `step`, starts at 250 payments a second and adds 250 every two minutes until the 99th percentile passes 250 ms, which is 2.5 times the target. On both versions, the scorer passed at 3,250 a second in two of its three runs. The third run passed at 3,000 on 4.4.0. On 4.2.2 it got no further than 1,750, because the 99th percentile at 2,000 was 802 ms. None of the 9,033,216 payments on 4.4.0 (commits 57d83b2 and 295fb0c) or the 7,382,784 on 4.2.2 (commit caef2f8) was lost or decided twice.
+A second test, the profile `step`, starts at 250 payments a second and adds 250 every two minutes until the 99th percentile passes 250 ms, which is 2.5 times the target. On both versions, the scorer passed at 3,250 a second in two of its three runs. The third run passed at 3,000 on 4.4.0. On 4.2.2 it got no further than 1,750, because the 99th percentile at 2,000 was 802 ms. Those two third runs sent different days of the simulated world. None of the 9,033,216 payments on 4.4.0 (commits 57d83b2 and 295fb0c) or the 7,382,784 on 4.2.2 (commit caef2f8) was lost or decided twice.
 
 An earlier version of the scorer took 341 ms at 1,000 a second (commit 97cb5df, on Kafka 4.4.0), because each payment waited 100 ms at two points in case an earlier one was still on its way. The scorer now tracks how far each of its tasks has read, so it knows when nothing earlier can arrive.
 
