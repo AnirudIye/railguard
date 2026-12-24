@@ -2,7 +2,9 @@
 # Images are pinned by multi-arch digest.
 name: railguard
 
-x-kafka-image: &kafka-image apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+# Kafka stays on 4.2 until 4.4.1 is out: after a stall, a 4.3 or 4.4 broker can leave a transaction
+# open for good (KAFKA-20734). 4.2 can't open a volume that 4.4 wrote; `make kafka-reset` empties it.
+x-kafka-image: &kafka-image apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69
 x-seaweedfs-image: &seaweedfs-image chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
 
 services:

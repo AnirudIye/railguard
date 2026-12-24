@@ -169,7 +169,7 @@ Retraining alone wasn't enough. The first model uses the project's first set of 
 
 ### Latency and throughput
 
-`make load` sends payments to the scorer at a steady rate for 10 minutes and times each one from the moment it's sent until its decision arrives. These runs used the full world, with a promoted model deciding, which `make load` doesn't set up itself. One scorer with three threads read six partitions from a single Kafka broker, and the payments were evenly spaced. The six runs covered the world's first 17 days, starting from an empty state. Each rate runs three times (profiles `steady-500` and `steady-1000`, commit 57d83b2). The table shows the run with the middle 99th percentile, and the last column counts all three.
+`make load` sends payments to the scorer at a steady rate for 10 minutes and times each one from the moment it's sent until its decision arrives. These runs used the full world, with a promoted model deciding, which `make load` doesn't set up itself. One scorer with three threads read six partitions from a single Kafka 4.4.0 broker (the stack has gone back to 4.2.2 since), and the payments were evenly spaced. The six runs covered the world's first 17 days, starting from an empty state. Each rate runs three times (profiles `steady-500` and `steady-1000`, commit 57d83b2). The table shows the run with the middle 99th percentile, and the last column counts all three.
 
 | Payments a second | Median | 95th percentile | 99th percentile | 99th percentile, decision alone | Lost or repeated |
 | --- | --- | --- | --- | --- | --- |
@@ -184,11 +184,13 @@ An earlier version took 341 ms (commit 97cb5df), because each payment waited 100
 
 ### Correctness
 
-`make e2e` sent 56,619 payments, then 566 duplicates and 56 malformed messages. Every payment got exactly one decision, and every malformed message went to the dead-letter topic, which keeps what the scorer can't read. `make e2e-kill` stopped the scorer with SIGKILL partway through 56,708 payments and started it again five seconds later. No decision was lost or repeated. Decisions paused for 17 to 20 seconds in two runs, because Kafka waits 10 seconds before it gives up on a missing scorer.
+`make e2e` sent 56,645 payments, then 566 duplicates and 56 malformed messages. Every payment got exactly one decision, and every malformed message went to the dead-letter topic, which keeps what the scorer can't read. `make e2e-kill` stopped the scorer with SIGKILL partway through 57,064 payments and started it again five seconds later. No decision was lost or repeated. Decisions paused for 18 seconds, because Kafka waits 10 seconds before it gives up on a missing scorer.
 
-On the kind cluster, replacing both scorers one at a time during 145,844 payments lost and repeated nothing either, with a pause of 1.5 seconds. Killing one of two scorers holds up the other one too: for 10 seconds on the cluster, and for 11 and 12 in two runs outside it. All of these runs used the scorer from commit 723b221.
+On the kind cluster, replacing both scorers one at a time during 145,131 payments lost and repeated nothing either, with a pause of 2.1 seconds. Killing one of two scorers holds up the other one too: for 15 seconds on the cluster, and for 12 outside it. The runs on the cluster used commit 7b0ffd3 and the others 4ee71a9, all with Kafka 4.2.2.
 
-The live features also match a separate Python reference, which the training code is tested against too. `make parity` runs 50,000 payments through the scorer's code in order, without Kafka, and none of the 25 features differ (commit 723b221). On the running stack, with six partitions, the scorer can meet payments out of order, so it holds each one until nothing earlier can still be on its way, or until a time limit passes. Nine comparisons of 50,000 payments there found no wrong feature (commits e964ec3, 5d4715a, and 5276c11). Neither did the tests that restarted or killed the scorer partway through, or sent all 50,000 at once (one run each, commit 723b221).
+Kafka can also be the part that stops. In 54 runs it was frozen for 5 seconds to 5.5 minutes, or killed and started again, while the scorer worked through 3,394 payments. Each time, every payment got one decision, with the right features. In the 46 runs that were timed, the scorer had caught up within 31 seconds of Kafka's return (commits 257a907 and 4ee71a9). On the whole stack, four outages of 30 to 90 seconds, each in the middle of about 57,000 payments, lost and repeated nothing either. An earlier version of the scorer often stopped when Kafka was away for more than 10 seconds, and could lose payments for good after more than a minute.
+
+The live features also match a separate Python reference, which the training code is tested against too. `make parity` runs 50,000 payments through the scorer's code in order, without Kafka, and none of the 25 features differ (commit 4ee71a9). On the running stack, with six partitions, the scorer can meet payments out of order, so it holds each one until nothing earlier can still be on its way, or until a time limit passes. Nine comparisons of 50,000 payments there found no wrong feature (commits e964ec3, 5d4715a, and 5276c11). Neither did the tests that restarted or killed the scorer partway through, or sent all 50,000 at once (two runs each, commits 723b221 and 4ee71a9).
 
 ### Reason codes
 
@@ -203,6 +205,8 @@ To explain a held payment, the scorer scores it again with one feature at a time
 - The scorer expects each Kafka partition's payments in time order, as the simulator sends them. With several senders, a late payment could get wrong features.
 - The latency target is met over 10 minutes at 1,000 payments a second, but not everywhere. The step test's two-minute stretches at that rate gave 72 to 113 ms. At 500 a second the 99th percentile was 107 ms, and in the step test's two minutes at 250, the slowest rate measured, it was 135 to 147 ms, because a payment waits until all of the scorer's tasks have read past it, and that takes longer when payments are further apart. A busy laptop is worse: with an Android emulator running beside the scorer, it once reached 15 seconds (commit e964ec3).
 - When a scorer dies, payments wait 10 to 20 seconds for a decision, which is long for an instant payment, and nothing decides them in the meantime.
+- While Kafka doesn't answer, nothing is decided, and the scorer's health check still says it's up. The same happens if a topic that it writes to is missing.
+- The stack stays on Kafka 4.2.2, because Kafka 4.3 and 4.4 have a fault ([KAFKA-20734](https://issues.apache.org/jira/browse/KAFKA-20734)). On 4.4.0, one freeze of 30 seconds made the scorer hang, and two of 40,931 payments were decided twice.
 - Kafka runs as one broker with one copy of each topic, so the latencies include no replication, and nothing here shows what happens when a broker is lost. The runs also don't show how latency changes as the scorer's state grows.
 - The kind cluster runs the rules without a model, and it has no Prometheus or Grafana.
 - An identity is a name on the command line, and nothing checks who typed it. Kafka, `registry-api`, and the scorer accept any caller on the laptop. One person played every role in this project.
@@ -228,7 +232,7 @@ The workbench also validates `credit_default`, a mortgage default model at a low
 - [PROGRESS.md](PROGRESS.md) is the build log: what was done, measured, and left open.
 - [bench/README.md](bench/README.md) has every logged load test.
 
-Comments in the code cite design notes by number, such as ADR-018. Those notes aren't in this repository.
+Comments in the code cite design notes and plans by number, such as ADR-018 or plan D5. Those aren't in this repository.
 
 ## Licence and data
 

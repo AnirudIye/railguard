@@ -115,6 +115,7 @@ for kind, name in (
 
 # Kafka: compose's broker, except the quorum voter, which the pod reaches on localhost.
 kafka = find(everything, "StatefulSet", "kafka")
+check(container(kafka)["image"] == compose["kafka"]["image"], "kafka image differs from compose")
 kenv = env(kafka)
 expected = {k: str(v) for k, v in compose["kafka"]["environment"].items()}
 expected["KAFKA_CONTROLLER_QUORUM_VOTERS"] = "1@localhost:9093"

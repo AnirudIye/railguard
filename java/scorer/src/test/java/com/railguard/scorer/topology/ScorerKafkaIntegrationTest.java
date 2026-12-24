@@ -75,7 +75,7 @@ import tools.jackson.databind.json.JsonMapper;
 class ScorerKafkaIntegrationTest {
 
   private static final String KAFKA_IMAGE =
-      "apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f";
+      "apache/kafka:4.2.2@sha256:1213eb3943d551e5ed1fca7a4e109001cee35770b66a02a0c37a8964efe09b69";
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
   /** application.yml's defaults, as is the commit interval below (ADR-018). */
