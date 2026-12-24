@@ -11,7 +11,7 @@ const LAST = days[days.length - 1].day;
 const STAGES = [
   { from: 85, flap: "V1 LIVE", text: "With the first model, the scorer catches nearly all of the fraud that people report." },
   { from: 100, flap: "NEW FRAUD", text: "Two new mule rings start. The figure covers payments that are 7 to 13 days old, so it takes a week to show them." },
-  { from: 107, flap: "FRAUD MISSED", text: "The first of the new payments are old enough to measure now, and most of them got through." },
+  { from: 107, flap: "CATCHING LESS", text: "The first of the new payments are old enough to measure now, and the share that's caught starts to fall." },
   { from: 110, flap: "FINDING RAISED", text: "The monitor opens a finding of high severity and asks for a new model, which has to wait for enough fraud reports." },
   { from: 116, flap: "V2 IN SHADOW", text: "A second model has been trained and has passed validation with two warnings. It scores every payment and decides none." },
   { from: 120, flap: "V2 LIVE", text: "The second model decides now. None of its payments is old enough to measure yet." },

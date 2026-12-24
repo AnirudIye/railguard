@@ -15,6 +15,9 @@ const room = (panel: Element) => panel.clientWidth - 2 * parseFloat(getComputedS
 export function Approve({ gate }: { gate: HTMLElement }) {
   const [who, setWho] = useState<Who>("developer");
   const [tried, setTried] = useState<Who | null>(null);
+  const panel = gate.querySelector(".try")!, fit = () => Math.min(280, room(panel));
+  const [width, setWidth] = useState(fit);
+  useEffect(() => { const sizes = new ResizeObserver(() => setWidth(fit())); sizes.observe(panel); return () => sizes.disconnect(); }, []);
   useEffect(() => { gate.toggleAttribute("data-clear", tried === "validator"); }, [gate, tried]);
   const approve = () => {
     setTried(who);
@@ -28,7 +31,7 @@ export function Approve({ gate }: { gate: HTMLElement }) {
           <label key={w}><input type="radio" name="who" checked={who === w} onChange={() => { setWho(w); setTried(null); }} />the {w}</label>
         ))}
       </fieldset>
-      <SlideCommit key={who} label="Slide to approve" doneLabel="Approved" errorLabel="Refused" onConfirm={approve} holdMs={0} radius={6} width={Math.min(280, room(gate.querySelector(".try")!))}
+      <SlideCommit key={who} label="Slide to approve" doneLabel="Approved" errorLabel="Refused" onConfirm={approve} holdMs={0} radius={6} width={width}
         trackColor="#403d6e" handleColor="#f4c99e" successColor="#ffffff" dangerColor="#dba29e" />
       <pre className="term reply" aria-live="polite"><code>
         <span>$ rg-wb --as {PEOPLE[who].as} approve fraud_gbm 1 --conditions "..."</span>

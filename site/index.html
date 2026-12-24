@@ -61,7 +61,7 @@
       <tbody role="rowgroup" id="rows"><!--board:rows--></tbody>
     </table>
     <div class="foot">
-      <p id="board-n">Payments in a row from the last full demo, picked because one of them is blocked. Over the whole demo, the scorer held or blocked fewer than 1 payment in 100.</p>
+      <p id="board-n">Payments in a row from the last full demo, picked because one of them is blocked. From day 85 to day 130, the scorer held or blocked fewer than 1 payment in 100.</p>
       <p>It reads each payment as an ISO 20022 message and gives it a score, the model's estimate of the chance that it's fraud. Fraud is so rare here that a payment is held from a score of 0.0006.</p>
       <div id="next"></div>
     </div>
@@ -153,7 +153,7 @@
   <h2 id="results-h">99 payments in 100 decided within 75 ms</h2>
   <p class="note" id="results-n">1,000 payments a second for 10 minutes, on one Apple M5 Pro laptop with one broker on Kafka 4.4 (commit 57d83b2). The project has gone back to Kafka 4.2 since then, and these runs haven't been repeated on it.</p>
   <figure class="range">
-    <figcaption>99th percentile of each run against the 100 ms target, before and after the scorer stopped waiting a fixed time for late payments</figcaption>
+    <figcaption>99th percentile of each run against the 100 ms target, before (commit 97cb5df) and after the scorer stopped waiting a fixed time for late payments</figcaption>
     <div class="lanes">
       <div class="lane"><span>1,000 a second, before</span><p><i style="--x:314"></i><i style="--x:341"></i><i style="--x:353"></i><em class="e" style="--x:314">314 to 353 ms</em></p></div>
       <div class="lane"><span>1,000 a second, after</span><p><i style="--x:72"></i><i style="--x:75"></i><i style="--x:77"></i><em class="l" style="--x:72">72 to 77 ms</em></p></div>
@@ -170,7 +170,7 @@
     </tbody>
   </table>
   </div>
-  <p>Each rate ran three times. The table shows the middle run, and its last column counts all three. At 500 a second the target is missed by a few milliseconds, and at 250, the slowest rate tried, by 35 to 47. A payment waits until the scorer knows that nothing earlier can still arrive, and that takes longer when payments are further apart.</p>
+  <p>Each rate ran three times for 10 minutes. The table shows the middle run, and its last column counts all three. At 500 a second the target is missed by a few milliseconds. In runs of two minutes it was also missed at 250 a second, the slowest rate tried, by 35 to 47, and in one of three at 1,000, by 13. A payment waits until the scorer knows that nothing earlier can still arrive, and that takes longer when payments are further apart.</p>
   <div class="fact">
     <p class="figure">0 of 57,064</p>
     <p>decisions lost or repeated when the scorer, running the fraud rules without a model, was killed partway through and started again five seconds later. Decisions paused for 18 seconds, because Kafka waits 10 seconds before it gives up on a missing scorer.</p>
@@ -201,7 +201,7 @@
     <div><h3>Retraining wasn't enough</h3><p>The first full run found the change, trained a second model, and caught 18.8% of the new fraud instead of 15.7%. Account ages grew with the simulated calendar, so training had to count thousands of unreported fraud payments as legitimate. The features now cap the ages, and training can leave those payments out.</p></div>
     <div><h3>Waiting for stragglers</h3><p>Each payment used to wait 100 ms at two points, in case an earlier one was still on its way. The 99th percentile was 341 ms. Now each part of the scorer reports how far it has read, and a payment leaves as soon as nothing earlier can arrive.</p></div>
     <div><h3>When Kafka stops answering</h3><p>One test failed once, on GitHub's machines. Behind it were real faults: after a long outage the scorer could stop, or skip payments it had already read. It now waits, and starts again from the last commit. Then a freeze hit a known bug in Kafka 4.4 itself, so the project went back to 4.2.</p></div>
-    <div><h3>The alarm that stayed quiet</h3><p>The usual check for drift looks at how a model's scores are spread, and it never reached its limit. A check on the features was over its limit from the first day, so it said nothing either. What raised the alarm, 10 days after the change, was the share of reported fraud that got through.</p></div>
+    <div><h3>The alarm that stayed quiet</h3><p>The usual check for drift looks at how a model's scores are spread, and it never reached its limit. A check on the features was over its limit from the first day, so it said nothing either. The share of payments held went over its limit on day 103, but nearly all of those payments were honest. What showed the new fraud, on day 110, was the share of reported fraud that got through.</p></div>
     <div><h3>Reasons that explained nothing</h3><p>Half of the held payments came without a reason, and the commonest cause, a payee that few people pay, had no reason code. The scorer now scores a held payment again with one value at a time set to normal, and names what raised the score most.</p></div>
     <div><h3>Order in a queue</h3><p>When payments piled up, the scorer could take them out of order. After one kill, 16,606 of 50,000 payments had a wrong feature. It now waits for the queue to clear, and the same test found none.</p></div>
   </div>

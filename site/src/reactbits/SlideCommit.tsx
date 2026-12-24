@@ -31,7 +31,7 @@ export interface SlideCommitProps {
 }
 
 type Sample = [number, number];
-type Grip = { id: number; grab: number; moved: boolean; hist: Sample[] };
+type Grip = { id: number; grab: number; from: number; moved: boolean; hist: Sample[] };
 type MoveEvent = { pointerId: number; clientX: number; timeStamp: number };
 type UpEvent = { pointerId: number; type: string };
 
@@ -251,7 +251,7 @@ const SlideCommit: React.FC<SlideCommitProps> = ({
     if (disabled || grip.current || phase === 'pending' || phase === 'done' || e.button !== 0) return;
     capsuleRef.current?.focus({ preventScroll: true });
     x.stop();
-    grip.current = { id: e.pointerId, grab: local(e.clientX) - x.get(), moved: false, hist: [] };
+    grip.current = { id: e.pointerId, grab: local(e.clientX) - x.get(), from: local(e.clientX), moved: false, hist: [] };
     setHeld(true);
     try {
       trackRef.current?.setPointerCapture(e.pointerId);
@@ -275,7 +275,7 @@ const SlideCommit: React.FC<SlideCommitProps> = ({
     if (!g || g.id !== e.pointerId) return;
     const at = local(e.clientX);
     const next = clamp(at - g.grab, 0, TRAVEL);
-    if (Math.abs(next - x.get()) > 0.5) g.moved = true;
+    if (Math.abs(at - g.from) > 8) g.moved = true; // less is a click by an unsteady hand
     g.hist.push([e.timeStamp, next]);
     if (g.hist.length > 4) g.hist.shift();
     x.set(next);

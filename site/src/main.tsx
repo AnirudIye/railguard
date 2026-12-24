@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Approve } from "./Approve";
 import { Board } from "./Board";
@@ -7,7 +8,8 @@ import { film } from "./film";
 import { Tracks } from "./Tracks";
 
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
-const mount = (id: string, node: ReactNode) => createRoot(byId(id)).render(node);
+// At once, so that the page has its full height by the time a link goes straight to a later section.
+const mount = (id: string, node: ReactNode) => flushSync(() => createRoot(byId(id)).render(node));
 
 const gl = document.createElement("canvas").getContext("webgl2");
 gl?.getExtension("WEBGL_lose_context")?.loseContext();
