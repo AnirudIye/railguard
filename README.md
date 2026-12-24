@@ -227,7 +227,7 @@ The workbench also validates `credit_default`, a mortgage default model at a low
 | `deploy` | Docker Compose, the Helm chart, and the kind cluster |
 | `sim/configs` | The simulated worlds |
 | `scripts`, `bench` | Demos, end-to-end tests, load tests, and their results |
-| `site` | The project's web page. In that folder, `npm ci` and then `npm run dev` starts it |
+| `site` | The project's web page, [published here](https://anirudiye.github.io/railguard/). In that folder, `npm ci` and then `npm run dev` starts it |
 
 ## Documentation
 
