@@ -150,10 +150,11 @@
 </section>
 
 <section id="results" class="rose" aria-labelledby="results-h">
-  <h2 id="results-h">99 payments in 100 decided within 75 ms</h2>
-  <p class="note" id="results-n">1,000 payments a second for 10 minutes, on one Apple M5 Pro laptop with one broker on Kafka 4.4 (commit 57d83b2). The project has gone back to Kafka 4.2 since then, and these runs haven't been repeated on it.</p>
+  <h2 id="results-h">99 payments in 100 decided within 75&nbsp;ms on Kafka&nbsp;4.4.0</h2>
+  <p class="lead">The current version runs on Kafka 4.2.2. It took 87 ms there, and one of its three runs missed the 100 ms target.</p>
+  <p class="note" id="results-n">Both figures are for 1,000 simulated payments a second over 10 minutes, on one Apple M5 Pro laptop with one Kafka broker, and come from the middle of three runs (commit 57d83b2 for 4.4.0, caef2f8 for 4.2.2). The chart and the table show the runs on 4.4.0.</p>
   <figure class="range">
-    <figcaption>99th percentile of each run against the 100 ms target, before (commit 97cb5df) and after the scorer stopped waiting a fixed time for late payments</figcaption>
+    <figcaption>99th percentile of each run on Kafka 4.4.0 against the 100 ms target, before (commit 97cb5df) and after (57d83b2) the scorer stopped waiting a fixed time for late payments</figcaption>
     <div class="lanes">
       <div class="lane"><span>1,000 a second, before</span><p><i style="--x:314"></i><i style="--x:341"></i><i style="--x:353"></i><em class="e" style="--x:314">314 to 353 ms</em></p></div>
       <div class="lane"><span>1,000 a second, after</span><p><i style="--x:72"></i><i style="--x:75"></i><i style="--x:77"></i><em class="l" style="--x:72">72 to 77 ms</em></p></div>
@@ -170,7 +171,9 @@
     </tbody>
   </table>
   </div>
-  <p>Each rate ran three times for 10 minutes. The table shows the middle run, and its last column counts all three. At 500 a second the target is missed by a few milliseconds. In runs of two minutes it was also missed at 250 a second, the slowest rate tried, by 35 to 47, and in one of three at 1,000, by 13. A payment waits until the scorer knows that nothing earlier can still arrive, and that takes longer when payments are further apart.</p>
+  <p>Each rate ran three times for 10 minutes. The table shows the middle run, and its last column counts all three. On 4.4.0 the target was missed at 500 a second, by 6 to 11 ms. In runs of two minutes (commits 57d83b2 and 295fb0c) it was also missed at 250 a second, the slowest rate tried, by 35 to 47, and in one of three at 1,000, by 13. A payment waits until the scorer knows that nothing earlier can still arrive, and that takes longer when payments are further apart.</p>
+  <p>On Kafka 4.2.2 the same test gave 87 ms at 1,000 a second and 134 ms at 500, and no payment was lost or repeated there either. One of its three runs at 1,000 missed the target, by 1 ms. All three at 500 missed it, by 11 to 121, and so did the two-minute runs at 250, by 35 to 136.</p>
+  <p>The two tests don't show which version of Kafka is faster. Other programs kept the laptop busier during the second one, and the deployed model and some of the scorer's code had changed. The busier laptop doesn't explain it all, because the busiest of the three runs at 1,000 was the fastest.</p>
   <div class="fact">
     <p class="figure">0 of 57,064</p>
     <p>decisions lost or repeated when the scorer, running the fraud rules without a model, was killed partway through and started again five seconds later. Decisions paused for 18 seconds, because Kafka waits 10 seconds before it gives up on a missing scorer.</p>
@@ -199,7 +202,7 @@
   <h2 id="lessons-h">What took the longest to get right</h2>
   <div class="lessons">
     <div><h3>Retraining wasn't enough</h3><p>The first full run found the change, trained a second model, and caught 18.8% of the new fraud instead of 15.7%. Account ages grew with the simulated calendar, so training had to count thousands of unreported fraud payments as legitimate. The features now cap the ages, and training can leave those payments out.</p></div>
-    <div><h3>Waiting for stragglers</h3><p>Each payment used to wait 100 ms at two points, in case an earlier one was still on its way. The 99th percentile was 341 ms. Now each part of the scorer reports how far it has read, and a payment leaves as soon as nothing earlier can arrive.</p></div>
+    <div><h3>Waiting for stragglers</h3><p>Each payment used to wait 100 ms at two points, in case an earlier one was still on its way. At 1,000 payments a second the 99th percentile was 341 ms (commit 97cb5df, on Kafka 4.4.0). Now each part of the scorer reports how far it has read, and a payment leaves as soon as nothing earlier can arrive.</p></div>
     <div><h3>When Kafka stops answering</h3><p>One test failed once, on GitHub's machines. Behind it were real faults: after a long outage the scorer could stop, or skip payments it had already read. It now waits, and starts again from the last commit. Then a freeze hit a known bug in Kafka 4.4 itself, so the project went back to 4.2.</p></div>
     <div><h3>The alarm that stayed quiet</h3><p>The usual check for drift looks at how a model's scores are spread, and it never reached its limit. A check on the features was over its limit from the first day, so it said nothing either. The share of payments held went over its limit on day 103, but nearly all of those payments were honest. What showed the new fraud, on day 110, was the share of reported fraud that got through.</p></div>
     <div><h3>Reasons that explained nothing</h3><p>Half of the held payments came without a reason, and the commonest cause, a payee that few people pay, had no reason code. The scorer now scores a held payment again with one value at a time set to normal, and names what raised the score most.</p></div>
