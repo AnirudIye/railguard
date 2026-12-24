@@ -1,5 +1,6 @@
 .env
 /data/
+/docs/
 /artifacts/
 /reports/
 /bench/tmp/
@@ -12,6 +13,7 @@ __pycache__/
 build/
 .gradle/
 node_modules/
+/site/dist/
 .superpowers/
 !**/tests/golden/**
 .coverage

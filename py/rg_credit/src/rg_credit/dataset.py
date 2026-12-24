@@ -69,7 +69,7 @@ def build_loans(raw_dir: Path, out_dir: Path) -> Path:
         if y not in paths
     ]
     if missing:
-        raise ValueError(f"{raw_dir} lacks {', '.join(missing)} (docs/adr/016)")
+        raise ValueError(f"{raw_dir} lacks {', '.join(missing)} (README.md says where to get them)")
     loans = pl.concat(load_year(p) for p in paths.values()).sort("quarter_start", "loan_id")
     repeated = loans.height - loans["loan_id"].n_unique()
     if repeated:

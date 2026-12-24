@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.binder.kafka.KafkaStreamsMetrics;
 import java.time.Duration;
 import java.util.Properties;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.streams.CloseOptions;
 import org.apache.kafka.streams.KafkaStreams;
 import org.apache.kafka.streams.StreamsConfig;
@@ -36,6 +37,10 @@ public final class ScorerStreams implements SmartLifecycle {
     config.put(StreamsConfig.COMMIT_INTERVAL_MS_CONFIG, props.streams().commitIntervalMs());
     config.put(StreamsConfig.STATE_DIR_CONFIG, props.streams().stateDir());
     config.put(StreamsConfig.ROCKSDB_CONFIG_SETTER_CLASS_CONFIG, BoundedRocksDbConfig.class);
+    config.put(StreamsConfig.DEFAULT_CLIENT_SUPPLIER_CONFIG, RejoiningClients.class);
+    // A commit waits until Kafka answers, as sends already do. One that gave up would need a new
+    // producer, and there can't be one while Kafka's name doesn't resolve (ADR-008).
+    config.put(StreamsConfig.producerPrefix(ProducerConfig.MAX_BLOCK_MS_CONFIG), Long.MAX_VALUE);
     // The reorder buffers drain on wall-clock punctuations, which wait for the poll to return.
     config.put(
         StreamsConfig.POLL_MS_CONFIG, Math.min(100L, Math.max(1L, props.reorder().tickMs())));
