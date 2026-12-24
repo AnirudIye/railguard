@@ -332,6 +332,15 @@ Closed by the 22 Dec 2026 entry: 1, 2, 3, 9, 10, 14, 15, 18, 20 and 24, plus 13'
 - Checks: GitHub's `java`, `python`, `contracts`, `secrets` and `e2e` passed at 7b0ffd3, with 950 Python tests. Here, all 295 Java tests passed at the same commit. On Kafka 4.2.2, `make parity`, `make e2e` and `make e2e-kill` (57,064 payments, a pause of 17.6 s) passed at 4ee71a9. So did a restart and a kill partway through 50,000 payments, 50,000 sent at once, two scorers replaced one at a time (a pause of 3.3 s), and one of two killed (11.8 s): no decision was lost or repeated, and no feature was wrong. On the kind cluster at 7b0ffd3, a rolling update during 145,131 payments paused decisions for 2.1 s, and killing one of two scorers during 50,000 for 15.0 s, again with nothing lost, repeated or wrong.
 - Open: 13 and 28.
 
+## 2026-12-23 · The project's web page (`site`)
+
+- `site` holds one static page about the project, built with Vite, React and TypeScript. All of its text is in `index.html`, so it can be read without JavaScript. Four of its parts come from React Bits: the moving lines, the split-flap letters, the day slider and the slide control. Their licence is in `site/src/reactbits` and goes into the build.
+- The film at the top is a 20-second loop of a trading floor in the 1990s, seen from above in slow motion. It was modelled and rendered for this page in Blender 5.3.1, as 480 frames of 1920 by 1080. The amounts and decisions on the tickers come from the last full demo. It shows no real exchange, bank or person. The scripts that make it are on Anirud's laptop, not in the repository.
+- The page's figures come from the README and this log. Its latencies are those of 57d83b2, measured with Kafka 4.4.0.
+- An independent review traced the page's figures to the logs, and found faults in its wording and in its accessibility. The page now says that the chart counts what the scorer caught, fraud rules included. It says that the second model uses a revised set of features, and that a script plays both people in the full demo. The approval slider also takes a click or the Enter key, the button on the film also stops the lines behind the board, and every control shows where the keyboard's focus is.
+- Checks: in Chrome from 320 to 2560 px wide, with reduced motion, without JavaScript, with the film blocked, with text at twice its size, and with wider spacing between letters and lines. In WebKit, Safari's engine, at 1440 and 390 px. The lowest contrast of any text is 4.6:1, except for the headline on a screen 2560 px wide, which has 4.0:1 where text of its size needs 3:1. The page hasn't been tried on a real phone.
+- `.github/workflows/pages.yml` publishes the page on GitHub Pages, but only when someone starts it by hand. Nobody has yet.
+
 ## Open
 
 1. Closed (22 Dec 2026): a limit of Colima, not a fault in the project. The README and the runbook say to keep clones under the home folder. The text below is the original note. Colima shares only `$HOME` with Docker. Keep clones under the home folder.
@@ -919,7 +928,7 @@ Findings it opened (a WARN opens a MEDIUM one, which doesn't block approval):
 2  OPEN  MEDIUM  ROB-001 WARN: Sensitivity: perturb each feature by ±10% (or flip binaries), measure the share of HOLD decisions that change
 3  OPEN  MEDIUM  ROB-002 WARN: Direction check: partial dependence direction matches `expected_direction`
 4  OPEN  MEDIUM  EXPL-002 WARN: Reason-code agreement with SHAP top-3 on held test payments
-opened /private/tmp/claude-501/-Users-anirud-railguard/1b288129-f9e4-4b5b-ab51-b46c662b15f7/scratchpad/m5-clean/reports/fraud_gbm/1/run-1/report.html
+opened reports/fraud_gbm/1/run-1/report.html
 
 == 5. As anirud.dev: approve my own version. The workbench must refuse.
 cannot approve: anirud.dev developed this version; approval must be independent (spec 10.1)

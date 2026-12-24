@@ -22,7 +22,7 @@ It has the two halves that a bank keeps apart. The first is a streaming scorer i
 | Reported fraud caught in the test week | All 234 payments, with the model alone holding 0.39% of traffic. By holding 0.83%, as the four fraud rules do, logistic regression caught 87.6% and the rules 18.4%. |
 | A new kind of fraud caught, before and after retraining | 20.0% before, 98.2% after, counting unreported fraud |
 | Time from sending a payment to its decision, 99th percentile, at 1,000 payments a second on one laptop | 75 ms, against a target of 100 ms |
-| Decisions lost or repeated when the scorer is killed mid-run | 0 of 56,708 |
+| Decisions lost or repeated when the scorer is killed mid-run | 0 of 57,064 |
 | Live features that differ from the Python reference's | 0 of 50,000 payments sent in order, and 0 of 50,000 sent over six partitions |
 
 [Results](#results) has the conditions behind each number, and [Known limits](#known-limits) says what Railguard doesn't do well.
@@ -225,6 +225,7 @@ The workbench also validates `credit_default`, a mortgage default model at a low
 | `deploy` | Docker Compose, the Helm chart, and the kind cluster |
 | `sim/configs` | The simulated worlds |
 | `scripts`, `bench` | Demos, end-to-end tests, load tests, and their results |
+| `site` | The project's web page. In that folder, `npm ci` and then `npm run dev` starts it |
 
 ## Documentation
 
@@ -236,4 +237,4 @@ Comments in the code cite design notes and plans by number, such as ADR-018 or p
 
 ## Licence and data
 
-The code is under the [MIT licence](LICENSE), except for what others made: SWIFT's pacs.008 schema has its own [terms](contracts/iso20022/README.md#licence), and the Gradle wrapper is under the Apache License 2.0. The repository holds no loan data and no model trained on it.
+The code is under the [MIT licence](LICENSE), except for what others made: SWIFT's pacs.008 schema has its own [terms](contracts/iso20022/README.md#licence), the Gradle wrapper is under the Apache License 2.0, and the React Bits components in `site/src/reactbits` have [their own licence](site/src/reactbits/LICENSE.md). The repository holds no loan data and no model trained on it.

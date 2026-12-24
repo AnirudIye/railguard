@@ -1,4 +1,4 @@
-// React Bits FloatingLines, unchanged.
+// React Bits FloatingLines. Changed here: it stops drawing while nothing in it moves.
 
 import { useEffect, useRef, type CSSProperties, type HTMLAttributes } from 'react';
 import './FloatingLines.css';
@@ -582,7 +582,7 @@ const FloatingLines = ({
       }
 
       render();
-      raf = requestAnimationFrame(frame);
+      if (s.animationSpeed * motion || reveal < 1 || s.interactive) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

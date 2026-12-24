@@ -1,4 +1,4 @@
-// React Bits SlideCommit. Changed here: its two icons are drawn inline.
+// React Bits SlideCommit. Changed here: its two icons are drawn inline, and a click, Enter or the space bar commits it too, for people who can't drag.
 
 import React, { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { animate, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform } from 'motion/react';
@@ -293,6 +293,7 @@ const SlideCommit: React.FC<SlideCommitProps> = ({
     if (disabled || e.type === 'pointercancel') goHome(0);
     else if (x.get() >= TRAVEL && g.moved) commit(false);
     else if (g.moved) goHome(velocityOf(g.hist));
+    else commit(true);
   };
   live.current = { move, up };
 
@@ -300,7 +301,7 @@ const SlideCommit: React.FC<SlideCommitProps> = ({
     if (disabled || phase === 'pending' || phase === 'done') return;
     if (grip.current && e.key !== 'Escape' && e.key !== 'Home') return;
     const step = TRAVEL / 10;
-    if (e.key === 'End') {
+    if (e.key === 'End' || e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       commit(true);
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {

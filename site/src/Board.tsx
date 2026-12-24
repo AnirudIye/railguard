@@ -1,5 +1,5 @@
-import { useReducedMotion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useInView, useReducedMotion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { runs } from "./board.json";
 import SplitFlapText from "./reactbits/SplitFlapText";
@@ -13,18 +13,18 @@ const title = ({ day, rows }: (typeof runs)[number]) => `Day ${day}, ${rows[0][0
 
 export function Board({ when, next }: { when: HTMLElement; next: HTMLElement }) {
   const still = !!useReducedMotion();
+  const seen = useInView(useRef(when.closest(".board")), { once: true, margin: "0px 0px -35% 0px" });
   const [at, setAt] = useState(0);
   const [landed, setLanded] = useState(still ? ROWS : 0); // the rows that show their decision
   const run = runs[at % runs.length];
   const plate = at ? "plate turn" : "plate"; // the first names are on the board already
 
   useEffect(() => {
-    if (landed === ROWS) return;
+    if (!seen || landed === ROWS) return;
     const timer = setTimeout(() => setLanded(landed + 1), landed ? 110 : 700);
     return () => clearTimeout(timer);
-  }, [landed]);
+  }, [seen, landed]);
 
-  const count = (d: string) => run.rows.filter((r) => r[4] === d).length;
   return (
     <>
       {run.rows.map(([time, from, to, amount, decision, why], i) => {
@@ -36,7 +36,7 @@ export function Board({ when, next }: { when: HTMLElement; next: HTMLElement }) 
             <td role="cell"><span className={plate} key={from}>{from}</span></td>
             <td role="cell"><span className={plate} key={to}>{to}</span></td>
             <td role="cell"><SplitFlapText {...flap} text={amount} padTo={10} align="right" tileColor="#23284f" textColor="#f4c99e" /></td>
-            <td role="cell"><SplitFlapText {...flap} text={word} padTo={5} tileColor={tileColor} textColor={textColor} /></td>
+            <td role="cell"><SplitFlapText {...flap} text={word} padTo={5} tileColor={tileColor} textColor={textColor} />{!word && <span className="sr">{decision}</span>}</td>
             <td role="cell"><span className="plate turn" key={word && why}>{word && why.split(/(?=: )/).map((s, j) => (j ? <span className="wide" key={s}>{s}</span> : s))}</span></td>
           </tr>
         );
@@ -45,7 +45,7 @@ export function Board({ when, next }: { when: HTMLElement; next: HTMLElement }) 
       {createPortal(
         <>
           <button type="button" className="btn" onClick={() => { setAt(at + 1); setLanded(still ? ROWS : 0); }}>Show the next run</button>
-          <span className="sr" role="status">{landed === ROWS && at > 0 && `${title(run)}: ${count("ALLOW")} allowed, ${count("HOLD")} held, ${count("BLOCK")} blocked`}</span>
+          <span className="sr" role="status">{landed === ROWS && at > 0 && `The board now shows ${title(run)}`}</span>
         </>,
         next,
       )}

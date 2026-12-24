@@ -8,6 +8,9 @@ const PEOPLE = {
 };
 type Who = keyof typeof PEOPLE;
 
+/** The width inside the panel, where the slider has to fit on a small phone. */
+const room = (panel: Element) => panel.clientWidth - 2 * parseFloat(getComputedStyle(panel).paddingLeft);
+
 /** The approval slider. An approval by someone else clears the line for the steps after it. */
 export function Approve({ gate }: { gate: HTMLElement }) {
   const [who, setWho] = useState<Who>("developer");
@@ -25,10 +28,10 @@ export function Approve({ gate }: { gate: HTMLElement }) {
           <label key={w}><input type="radio" name="who" checked={who === w} onChange={() => { setWho(w); setTried(null); }} />the {w}</label>
         ))}
       </fieldset>
-      <SlideCommit key={who} label="Slide to approve" doneLabel="Approved" errorLabel="Refused" onConfirm={approve} holdMs={0} radius={6}
+      <SlideCommit key={who} label="Slide to approve" doneLabel="Approved" errorLabel="Refused" onConfirm={approve} holdMs={0} radius={6} width={Math.min(280, room(gate.querySelector(".try")!))}
         trackColor="#403d6e" handleColor="#f4c99e" successColor="#ffffff" dangerColor="#dba29e" />
       <pre className="term reply" aria-live="polite"><code>
-        <span>$ rg-wb --as {PEOPLE[who].as} approve fraud_gbm 1</span>
+        <span>$ rg-wb --as {PEOPLE[who].as} approve fraud_gbm 1 --conditions "..."</span>
         {tried && <b>{PEOPLE[tried].reply}</b>}
       </code></pre>
     </>

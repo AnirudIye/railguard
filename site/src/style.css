@@ -2,7 +2,7 @@
 @import "@fontsource-variable/sofia-sans-semi-condensed/wght.css";
 @import "@fontsource-variable/geist-mono/wght.css";
 
-/* A station at dusk, in the five colours of the "Indigo hour" card: the board, the tracks, and one line with stops. */
+/* A trading floor and a station at dusk, in the five colours of the "Indigo hour" card: the film, the board, and one line with stops. */
 :root {
   --night: #23284f;
   --plum: #403d6e;
@@ -13,7 +13,7 @@
   --text: "Sofia Sans Variable", system-ui, sans-serif;
   --mono: "Geist Mono Variable", ui-monospace, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --pad: max(1.25rem, 4vw, (100vw - 80rem) / 2);
+  --pad: max(1.25rem, 4vw, (100vw - 80rem) / 2, env(safe-area-inset-left), env(safe-area-inset-right));
   --nav: 4rem;
   --still: url(./tracks.svg);
   scrollbar-color: var(--mauve) var(--night);
@@ -40,28 +40,46 @@ code, pre { font-family: var(--mono); font-size: 0.86em; }
 .night { --ink: var(--peach); --ink-2: var(--rose); --rule: rgb(219 162 158 / 0.35); background: var(--night); color: #fff; color-scheme: dark; }
 .mauve { --ink: #fff; --ink-2: #fff; --rule: rgb(255 255 255 / 0.4); background: var(--mauve); color: #fff; color-scheme: dark; }
 
-/* Hero: the board hangs from the roof, and the tracks run behind it. */
-.hero { position: relative; isolation: isolate; min-height: 65svh; padding: 0 var(--pad) clamp(5rem, 15svh, 11rem); background: var(--night); color: #fff; color-scheme: dark; }
+/* Hero: a film of a trading floor from above. The ground behind the words is laid over it, eased so that it has no edge. */
+.hero { position: relative; isolation: isolate; overflow: clip; display: grid; grid-template-rows: auto 1fr; min-height: calc(100svh - var(--nav)); padding: 1.5rem var(--pad) 3rem; background: var(--night); color: #fff; color-scheme: dark; }
+.film, .film::after, .film :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.film { z-index: -1; }
+.film :is(img, video) { width: 110%; object-fit: cover; object-position: 62% 50%; } /* the extra width moves the trading post clear of the words */
+.film video { opacity: 0; transition: opacity 400ms ease; }
+.film video.on { opacity: 1; }
+.film::after { content: ""; background: linear-gradient(90deg, rgb(35 40 79 / 0.88), rgb(35 40 79 / 0.84) 26%, rgb(35 40 79 / 0.66) 42%, rgb(35 40 79 / 0.3) 56%, rgb(35 40 79 / 0.08) 66%, rgb(35 40 79 / 0) 74%); }
+.claim { align-self: center; max-width: min(41rem, 50vw - var(--pad)); padding-block: 1.5rem; }
+.claim h1 { font-size: clamp(2.5rem, 1.2rem + 3.7vw, 5.25rem); }
+.claim .lead { max-width: 36rem; margin-top: 1.25rem; }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; margin-top: 1.75rem; }
+.go a:not(.btn) { padding: 0.6rem 0; }
+.pause { position: absolute; right: max(1.25rem, env(safe-area-inset-right)); bottom: 1.25rem; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; background: var(--night); color: #fff; cursor: pointer; touch-action: manipulation; transition: scale 140ms var(--ease-out); }
+.pause:active { scale: 0.94; }
+.pause svg { display: block; width: 1.25rem; margin: auto; fill: none; stroke: currentColor; stroke-width: 3; }
+.pause .play { fill: currentColor; stroke: none; }
+.pause[data-playing] .play, .pause:not([data-playing]) .bars { display: none; }
+
+/* Decisions: the board hangs from the line, and the tracks run behind it. */
+.decisions { position: relative; isolation: isolate; padding: 0 var(--pad) clamp(5rem, 15svh, 11rem); }
 .tracks { position: absolute; inset: 0; z-index: -1; background: center / cover no-repeat; }
+.decisions > .board { margin: 0; }
 .board { container-type: inline-size; position: relative; padding: 0 1.25rem 1rem; background: var(--plum); border-radius: 0 0 6px 6px; box-shadow: 0 1.5rem 3rem rgb(18 20 44 / 0.5); }
-.sign { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 3.5rem; }
-.sign > :last-child { justify-self: end; padding: 0.6rem 0; }
-.name { font: 650 1.75rem/1 var(--sign); letter-spacing: -0.01em; }
+.sign { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 0.5rem; min-height: 3.5rem; }
+.name { font: 650 1.75rem/1 var(--sign); letter-spacing: -0.01em; color: #fff; }
 #when { font: 500 1.125rem/1 var(--sign); font-variant-numeric: tabular-nums; }
 .board table { --f: clamp(1.1rem, 2cqw, 1.75rem); --cell: calc(var(--f) * 0.62 + 2px); --wide: calc(var(--f) * 0.9 + 2px); --p: var(--f); display: block; width: 100%; font-size: var(--f); }
 .board thead, .board tbody { display: grid; gap: 3px; }
 .board tr { display: grid; grid-template-columns: calc(8 * var(--cell)) minmax(0, 1fr) minmax(0, 1fr) calc(10 * var(--cell)) calc(5 * var(--wide)) minmax(0, 1.2fr); column-gap: 1rem; }
 .board th { padding: 0 0 0.4rem; font: 400 0.9375rem/1 var(--text); color: #fff; text-align: left; }
 .board td { min-width: 0; padding: 0; }
-.plate { position: relative; display: block; height: 1.36em; padding: 0 0.4em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 var(--p)/1.36 var(--sign); font-variant-numeric: tabular-nums; color: var(--peach); border-radius: 2px; background: var(--night); }
+.plate { position: relative; display: block; min-height: 1.36em; padding: 0 0.4em; overflow-wrap: anywhere; font: 500 var(--p)/1.36 var(--sign); font-variant-numeric: tabular-nums; color: var(--peach); border-radius: 2px; background: var(--night); }
 .turn { transform-origin: 50% 0; animation: drop 180ms var(--ease-out); }
 .board td:nth-child(-n + 3) .plate { color: #fff; }
 @keyframes drop { from { transform: rotateX(-80deg); } }
 /* Before the board starts, its decisions stay blank. They show by themselves if it never does. */
 .still td:nth-child(n + 5) .plate { animation: late 1ms 4s backwards; }
 @keyframes late { from { color: transparent; } }
-.foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 2rem; align-items: center; padding-top: 0.9rem; font-size: 1rem; line-height: 1.4; }
-.foot p { max-width: 74ch; }
+.foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 0.75rem 2rem; align-items: start; padding-top: 0.9rem; font-size: 1rem; line-height: 1.4; }
 
 /* The flaps are React Bits' own, made flat: one ink, one ground, and the hinge. */
 body .split-flap-text { display: flex; font-family: var(--sign); font-weight: 600; letter-spacing: 0; }
@@ -85,10 +103,7 @@ body .split-flap-text__tile::after { display: none; }
 /* Sections */
 section { padding: clamp(3.75rem, 6.5vw, 6.25rem) var(--pad); }
 section > * + * { margin-top: 1.25rem; }
-.platform { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1.5rem clamp(2rem, 5vw, 5rem); padding-block: clamp(2rem, 3.4vw, 3.5rem) 0; }
-.platform > * + * { margin: 0; }
-h1 { font-size: clamp(2.25rem, 1.3rem + 3.6vw, 4.25rem); line-height: 1; letter-spacing: -0.018em; }
-h1 { grid-column: 1 / -1; }
+h1 { line-height: 1; letter-spacing: -0.018em; }
 h2 { max-width: 30ch; font-size: clamp(2.25rem, 1.3rem + 3.6vw, 4.25rem); line-height: 1; letter-spacing: -0.018em; color: var(--ink); }
 h3 { font-size: 1.5rem; line-height: 1.15; letter-spacing: -0.005em; color: var(--ink); }
 section > p { max-width: 66ch; }
@@ -172,6 +187,8 @@ figcaption { color: var(--ink-2); font-size: 1rem; margin-bottom: 1.75rem; }
 
 .btn { appearance: none; font: 600 1.125rem/1 var(--sign); color: var(--night); background: var(--peach); border: 0; border-radius: 4px; min-height: 2.75rem; min-width: min(11rem, 100%); padding: 0.5rem 1.1rem; cursor: pointer; touch-action: manipulation; transition: scale 140ms var(--ease-out), background-color 140ms ease; }
 .btn:active { scale: 0.97; }
+.btn:focus-visible { outline-color: #fff; } /* its own text colour would vanish into the ground */
+a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { .btn:hover { background: #fff; } a:hover { text-decoration-thickness: 2px; } .line a:hover { color: #fff; } }
 
 /* Gate: five stops. The line is closed after the third until someone else approves. */
@@ -208,18 +225,18 @@ figcaption { color: var(--ink-2); font-size: 1rem; margin-bottom: 1.75rem; }
 .reply { min-height: 6.4em; }
 
 /* Results: distance along a track is time. */
-.range { margin-block: clamp(2.5rem, 5vw, 4rem) 0; }
+.range { --max: 360; margin-block: clamp(2.5rem, 5vw, 4rem) 0; }
 .lane { display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: center; }
 .lane > span { font: 600 1.25rem/1.2 var(--sign); }
 .lane p { position: relative; height: 4rem; margin-right: 1.25rem; background: linear-gradient(var(--rule), var(--rule)) 0 50% / 100% 6px no-repeat; }
-.lane p::before { content: ""; position: absolute; left: calc(100 / 350 * 100%); top: 0; bottom: 0; width: 2px; background: var(--night); }
-.lane i { position: absolute; left: calc(var(--x) / 350 * 100%); top: 50%; width: 20px; height: 20px; margin: -10px; border-radius: 50%; border: 5px solid var(--night); background: var(--rose); }
-.lane em { position: absolute; left: calc(var(--x) / 350 * 100% + 1.1rem); top: 50%; translate: 0 -50%; padding: 0 0.4rem; background: var(--rose); font: 600 1.25rem/1.2 var(--sign); font-variant-numeric: tabular-nums; }
-.lane .l { left: calc(100 / 350 * 100% + 0.5rem); }
-.lane .e { left: auto; right: calc((1 - var(--x) / 350) * 100% + 1.1rem); }
+.lane p::before { content: ""; position: absolute; left: calc(100 / var(--max) * 100%); top: 0; bottom: 0; width: 2px; background: var(--night); }
+.lane i { position: absolute; left: calc(var(--x) / var(--max) * 100%); top: 50%; width: 20px; height: 20px; margin: -10px; border-radius: 50%; border: 5px solid var(--night); background: var(--rose); }
+.lane em { position: absolute; left: calc(var(--x) / var(--max) * 100% + 1.1rem); top: 50%; translate: 0 -50%; padding: 0 0.4rem; background: var(--rose); font: 600 1.25rem/1.2 var(--sign); font-variant-numeric: tabular-nums; }
+.lane .l { left: calc(100 / var(--max) * 100% + 0.5rem); }
+.lane .e { left: auto; right: calc((1 - var(--x) / var(--max)) * 100% + 1.1rem); }
 .scale p { height: 1.75rem; background: none; font-size: 1rem; line-height: 1.75rem; }
 .scale p::before { bottom: auto; height: 6px; }
-.scale u { position: absolute; left: calc(var(--x) / 350 * 100%); translate: -50% 6px; text-decoration: none; white-space: nowrap; }
+.scale u { position: absolute; left: calc(var(--x) / var(--max) * 100%); translate: -50% 6px; text-decoration: none; white-space: nowrap; }
 .scale u:first-child { translate: 0 6px; }
 
 /* Lessons, stack */
@@ -231,17 +248,16 @@ figcaption { color: var(--ink-2); font-size: 1rem; margin-bottom: 1.75rem; }
 .stack li + li { margin-top: 0.5rem; }
 
 /* The line ends here, at a buffer stop. */
-footer { position: relative; overflow: clip; display: grid; gap: 0.5rem; padding: 8rem max(var(--pad), env(safe-area-inset-right)) max(3rem, env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left)); }
+footer { position: relative; overflow: clip; display: grid; gap: 0.5rem; padding: 8rem var(--pad) max(3rem, env(safe-area-inset-bottom)); }
 .terminus { font: 600 clamp(1.75rem, 1.2rem + 2vw, 2.75rem) / 1.05 var(--sign); letter-spacing: -0.01em; }
 .terminus::before { content: ""; position: absolute; top: 4rem; left: 0; width: calc(var(--pad) + 11rem); height: 10px; background: var(--rose); }
 .terminus::after { content: ""; position: absolute; top: calc(4rem + 5px - 1.25rem); left: calc(var(--pad) + 11rem); width: 10px; height: 2.5rem; background: #fff; }
 footer p a { display: inline-block; max-width: 100%; padding: 0.35rem 0; overflow-wrap: anywhere; }
 footer .note { margin-top: 1.25rem; }
-footer .note a { display: inline; padding: 0; }
 
 /* A narrow board shows five payments, each on two lines. */
 .wide { white-space: pre; }
-@container (width < 52rem) {
+@container (width < 58rem) {
   .board table { --f: min(2rem, (100cqw - 3.8rem) / 16); --p: min(1.6rem, (100cqw - 0.9rem) / 21.4); }
   .board tbody { gap: 0.6rem; }
   .board tr { display: flex; flex-wrap: wrap; gap: 3px 0.4rem; }
@@ -253,13 +269,13 @@ footer .note a { display: inline; padding: 0; }
   .board tr > :nth-child(6) { order: 1; flex: none; width: calc(5.9 * var(--p)); }
   .board th { padding: 0 0 0.25rem; font-size: 0.875rem; }
   .plate { padding-inline: 0.25em; }
-  .plate .wide { position: absolute; clip-path: inset(50%); }
+  .plate .wide { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* Very narrow, or with very large text: three lines for each payment. */
 @container (width < 17rem) {
   .name { font-size: 1.25rem; }
-  .board table { --f: min(2rem, (100cqw - 2.2rem) / 9.7); --p: min(1.6rem, (100cqw - 0.5rem) / 15.7); }
+  .board table { --f: min(2rem, (100cqw - 2.2rem) / 9.7); --p: min(1.6rem, (100cqw - 0.5rem) / 16.3); }
   .board tr > :nth-child(5) { margin-left: auto; }
   .board tr > :nth-child(4) { order: 2; flex-grow: 0; }
   .board tr > :nth-child(6) { order: 2; flex: 1 1 calc(5.4 * var(--p)); }
@@ -270,14 +286,23 @@ footer .note a { display: inline; padding: 0; }
 @container (width < 44rem) { .stop span { font-size: 0; } .stop b { font-size: 1rem; } }
 @container (width < 17rem) { .stop span { display: none; } }
 
+/* Below this width the film stands above the words, not behind them. Its shade is a pixel taller than the film, or a thin line shows. */
+@media (width < 64rem) {
+  .hero { grid-template-rows: auto auto; padding-bottom: 2.5rem; }
+  .film { height: min(56svh, 118vw); }
+  .film :is(img, video) { width: 100%; }
+  .film::after { height: calc(100% + 1px); background: radial-gradient(17rem 8rem at 4rem 2.25rem, rgb(35 40 79 / 0.84) 24%, rgb(35 40 79 / 0)), linear-gradient(rgb(35 40 79 / 0) 58%, rgb(35 40 79 / 0.3) 72%, rgb(35 40 79 / 0.8) 88%, var(--night)); }
+  .claim { max-width: 40rem; padding-block: calc(min(56svh, 118vw) - 5.5rem) 0; }
+  .pause { top: 1rem; bottom: auto; }
+  .foot { grid-template-columns: minmax(0, 1fr); }
+  .foot .btn { width: 100%; }
+}
+
 @media (width < 48rem) {
   .board { padding: 0 0.75rem 0.75rem; }
-  .sign { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 0.5rem; }
   .name { font-size: 1.5rem; }
   #when { font-size: 0.9375rem; }
   #next { min-height: 2.75rem; }
-  .foot { grid-template-columns: minmax(0, 1fr); }
-  .btn { width: 100%; }
   .line { font-size: 0.9375rem; }
   .line ol { display: flex; justify-content: space-between; column-gap: 0.75rem; overflow-x: auto; scrollbar-width: none; }
   .line a { padding-right: 0; }
@@ -292,7 +317,7 @@ footer .note a { display: inline; padding: 0; }
   .now, .try, .fact, .lessons > div, .lane { grid-template-columns: minmax(0, 1fr); }
   .try .note, #approve > pre { grid-area: auto; }
   .fact { gap: 0.75rem; }
-  .key { margin: 0 1.25rem 0 0; }
+  .key { margin: 0 1.25rem 0 0; white-space: normal; }
   .key.k1 { display: table; margin-top: 0.5rem; }
   .plot { grid-template-columns: 2.9rem minmax(0, 1fr); }
   .axis span { right: 0.5rem; }
